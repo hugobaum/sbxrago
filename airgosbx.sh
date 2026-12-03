@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.3 (20261203.01)'
+AIRGOSBX_VERSION='v1.3.3 (20261203.02)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -9903,7 +9903,6 @@ else
 fi
 
 echo "NaiveProxy(Caddy) 已部署：https://$naive"
-show_caddy_pqc_status 18 "$naive" inline
 }
 
 #============================================================
@@ -14928,11 +14927,6 @@ kctl(){
       if { pidof systemd >/dev/null 2>&1 && systemctl is-active --quiet "$sd"; } || \
          { ! pidof systemd >/dev/null 2>&1 && agsbx_component_running "${bin##*/}"; }; then
         [ "$action" = start ] && echo "${name}：已启动 ✓" || echo "${name}：已重启 ✓"
-        case "$kernel" in
-          xray)  show_xray_pqc_status 18 inline ;;
-          sb)    show_singbox_pqc_status 18 inline ;;
-          caddy) show_caddy_pqc_status 18 "" inline ;;
-        esac
       else
         echo "${name}：${action} 后进程未起来 ✗，请查看日志定位原因："
         if pidof systemd >/dev/null 2>&1; then
@@ -14973,7 +14967,6 @@ kctl(){
           }
         fi
         echo "Caddy：配置校验通过，已热重载（连接不断）✓"
-        show_caddy_pqc_status 18 "" inline
       else
         echo "${name}：不支持未经状态确认的热重载，请使用 restart。"; return 1
       fi ;;
@@ -15368,10 +15361,6 @@ if ! verify_install_required_components yes; then
   exit 1
 fi
 rep_commit_transaction || exit 1
-if has_pqc_checked_cores; then
-  subsection "后量子加密状态"
-  show_all_pqc_status 18
-fi
 printf '\n%s\n' "${C_GREEN}${C_BOLD}Airgosbx 必需组件的本地启动检查通过；客户端连通性仍需确认。${C_RESET}"
 sleep 2
 showmode
