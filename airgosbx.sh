@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.2 (20261121)'
+AIRGOSBX_VERSION='v1.3.3 (20261203)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -428,10 +428,10 @@ component_cron_line(){
   [ "$mode" = native ] || return 1
   case "$component" in
     xray|sing-box)
-      printf '@reboot sleep 10 && /bin/sh -c "nohup $HOME/agsbx/%s run -c $HOME/agsbx/%s.json > $HOME/agsbx/%s.log 2>&1 &"' \
+      printf '@reboot sleep 10 && /bin/sh -c "unset GODEBUG; nohup $HOME/agsbx/%s run -c $HOME/agsbx/%s.json > $HOME/agsbx/%s.log 2>&1 &"' \
         "$component" "$([ "$component" = xray ] && printf xr || printf sb)" "$component" ;;
     caddy)
-      printf '%s' '@reboot sleep 10 && /bin/sh -c "rm -f $HOME/agsbx/caddy-admin.sock; nohup $HOME/agsbx/caddy run --config $HOME/agsbx/Caddyfile > $HOME/agsbx/caddy.log 2>&1 &"' ;;
+      printf '%s' '@reboot sleep 10 && /bin/sh -c "unset GODEBUG; rm -f $HOME/agsbx/caddy-admin.sock; nohup $HOME/agsbx/caddy run --config $HOME/agsbx/Caddyfile > $HOME/agsbx/caddy.log 2>&1 &"' ;;
     *) return 1 ;;
   esac
 }
@@ -445,7 +445,10 @@ legacy_naive_cron_matches(){
 }
 
 filter_component_cron(){
-  local source="$1" destination="$2" mode="$3" line component expected managed script
+  local source="$1" destination="$2" mode="$3" line component expected managed script legacy_caddy_cron legacy_xray_cron legacy_sb_cron
+  legacy_xray_cron='@reboot sleep 10 && /bin/sh -c "nohup $HOME/agsbx/xray run -c $HOME/agsbx/xr.json > $HOME/agsbx/xray.log 2>&1 &"'
+  legacy_sb_cron='@reboot sleep 10 && /bin/sh -c "nohup $HOME/agsbx/sing-box run -c $HOME/agsbx/sb.json > $HOME/agsbx/sing-box.log 2>&1 &"'
+  legacy_caddy_cron='@reboot sleep 10 && /bin/sh -c "rm -f $HOME/agsbx/caddy-admin.sock; nohup $HOME/agsbx/caddy run --config $HOME/agsbx/Caddyfile > $HOME/agsbx/caddy.log 2>&1 &"'
   : > "$destination" || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     managed=no
@@ -454,6 +457,20 @@ filter_component_cron(){
       expected=$(component_cron_line "$component") || return 1
       if [ "$line" = "$expected" ] || [ "$line" = "$expected # AIRGOSBX_CORE" ]; then managed=yes; break; fi
     done
+    if [ "$managed" = no ]; then
+      if [ "$line" = "$legacy_xray_cron" ] || [ "$line" = "$legacy_xray_cron # AIRGOSBX_CORE" ] || \
+         [ "$line" = "$legacy_sb_cron" ] || [ "$line" = "$legacy_sb_cron # AIRGOSBX_CORE" ]; then
+        managed=yes
+      else
+        case "$mode" in
+          rep|runtime-rep) ;;
+          *)
+            if [ "$line" = "$legacy_caddy_cron" ] || [ "$line" = "$legacy_caddy_cron # AIRGOSBX_CORE" ]; then
+              managed=yes
+            fi ;;
+        esac
+      fi
+    fi
     # 不依赖当前桥状态/当前快捷路径；回滚、改回原生或卸载时仍能精确识别此前生成的桥任务。
     for script in /usr/local/bin/agsbx /usr/bin/agsbx "$HOME/bin/agsbx"; do
       expected=$(component_cron_line xray bridge "$script") || return 1
@@ -1756,7 +1773,7 @@ kv_row "说明：" "端口类变量留空（如 vlpt）即自动随机分配；�
 
 vg "① Xray 内核协议（端口留空＝自动分配）"
 vrow "xhpt"     "VLESS Encryption＋XHTTP＋REALITY＋Vision（默认无 extra/FM）"
-vrow "vlpt"     "VLESS＋TCP/RAW＋REALITY＋Vision（默认无 FM）"
+vrow "vlpt"     "VLESS Encryption＋TCP/RAW＋REALITY＋Vision（默认无 FM）"
 vrow "xhextra"  "仅 xhpt：y 启用内置 XHTTP 扩展参数；n/未设置＝关闭"
 vrow "xhfm"     "xhpt 的 FM：sudoku、fragment，逗号多选；none＝关闭"
 vrow "vlfm"     "vlpt 的 FM：sudoku、fragment，逗号多选；none＝关闭"
@@ -4314,11 +4331,11 @@ refresh_runtime_cron(){
   if [ "$install_required_argo" = yes ]; then
     if [ -s "$argo_token_file" ]; then
       if ! pidof systemd >/dev/null 2>&1 && ! command -v rc-service >/dev/null 2>&1; then
-        printf '%s\n' '@reboot sleep 10 && /bin/sh -c "nohup $HOME/agsbx/cloudflared tunnel --no-autoupdate --edge-ip-version auto --protocol http2 run --token-file $HOME/agsbx/sbargotoken.log > $HOME/agsbx/argo.log 2>&1 &" # AIRGOSBX_ARGO' >> "$after"
+        printf '%s\n' '@reboot sleep 10 && /bin/sh -c "unset GODEBUG; nohup $HOME/agsbx/cloudflared tunnel --no-autoupdate --edge-ip-version auto --protocol http2 run --token-file $HOME/agsbx/sbargotoken.log > $HOME/agsbx/argo.log 2>&1 &" # AIRGOSBX_ARGO' >> "$after"
       fi
     else
       valid_port "$argoport" || { rm -f "$before" "$after"; return 1; }
-      printf '@reboot sleep 10 && %s/agsbx/cloudflared tunnel --url %s://%s:%s %s--edge-ip-version auto --no-autoupdate --protocol http2 > %s/agsbx/argo.log 2>&1 # AIRGOSBX_ARGO\n' \
+      printf '@reboot sleep 10 && env -u GODEBUG %s/agsbx/cloudflared tunnel --url %s://%s:%s %s--edge-ip-version auto --no-autoupdate --protocol http2 > %s/agsbx/argo.log 2>&1 # AIRGOSBX_ARGO\n' \
         "$HOME" "$argoscheme" "$argo_origin_host" "$argoport" "$argoxtls" "$HOME" >> "$after"
     fi
   fi
@@ -4623,12 +4640,19 @@ ss2022_key_valid(){
 }
 
 load_ss_key(){
-  ss_method='2022-blake3-aes-128-gcm'
-  [ -f "$HOME/agsbx/sskey" ] && [ ! -L "$HOME/agsbx/sskey" ] && \
-    sskey=$(cat "$HOME/agsbx/sskey") && ss2022_key_valid "$ss_method" "$sskey" || {
+  ss_method=''
+  [ -f "$HOME/agsbx/sskey" ] && [ ! -L "$HOME/agsbx/sskey" ] && sskey=$(cat "$HOME/agsbx/sskey") || {
     echo "错误：已有 Shadowsocks-2022 密钥缺失或无效，未重置密钥、未生成配置或链接。"
     return 1
   }
+  if ss2022_key_valid 2022-blake3-aes-256-gcm "$sskey"; then
+    ss_method='2022-blake3-aes-256-gcm'
+  elif ss2022_key_valid 2022-blake3-aes-128-gcm "$sskey"; then
+    ss_method='2022-blake3-aes-128-gcm'
+  else
+    echo "错误：已有 Shadowsocks-2022 密钥缺失或无效，未重置密钥、未生成配置或链接。"
+    return 1
+  fi
 }
 
 # B 端分享链接与 A 的 securl 使用同一长度上限；可省略备注，但不截断认证或地址。
@@ -6615,6 +6639,521 @@ case "$cert_source_now" in acme-*) kv_row "ACME 工作目录：" "$HOME/agsbx/ac
 [ "$cert_mode_now" = "caddy" ] && kv_row "Caddy 证书目录：" "$HOME/agsbx/caddy_storage/caddy/certificates" 18
 hr
 }
+# 检测 Caddy 后量子 TLS 握手状态（只读，不修改 Caddyfile，不影响主流程返回值）。
+# 优先用支持 ML-KEM 的本机 OpenSSL 向 127.0.0.1/[::1]:443 发起真实 TLS 1.3 握手实测；
+# 若系统 OpenSSL 过旧不支持 ML-KEM，则回退为“Caddy 版本 + Go 版本 + 生效配置 + 进程环境”四项兜底核验。
+show_caddy_pqc_status(){
+  local label_width="${1:-18}" sni="${2:-}"
+  local caddy_bin="$HOME/agsbx/caddy" caddy_cfg="$HOME/agsbx/Caddyfile"
+  local caddy_ver_raw="" caddy_ver="" go_ver_raw="" go_ver="" build_info=""
+  local caddy_ok=unknown go_ok=unknown
+  local adapted_json="" cfg_adapt_ok=yes cfg_tls13_blocked=no cfg_curves_custom=no cfg_curves_blocked=no
+  local caddy_running=no caddy_pid="" proc_godebug="" godebug_blocked=no godebug_secp_disabled=no
+  local openssl_ver="" openssl_has_mlkem=no tls_groups_out="" probe_groups="" g=""
+  local probe_state=skipped negotiated_group="" endpoint="" probe_out=""
+  local pqc_default_desc="X25519MLKEM768" curve_list="" reason="" ver_info="" extra="" note=""
+
+  # 未配置且无 Caddy 二进制时不输出，避免干扰未启用 NaiveProxy 的部署。
+  [ -s "$caddy_cfg" ] || [ -s "$caddy_bin" ] || return 0
+
+  if [ ! -x "$caddy_bin" ]; then
+    kv_row "Caddy 后量子加密：" "${C_YELLOW}未就绪${C_RESET}（未检测到可执行 Caddy 内核）" "$label_width"
+    return 0
+  fi
+
+  build_info=$("$caddy_bin" build-info 2>/dev/null)
+  caddy_ver_raw=$("$caddy_bin" version 2>/dev/null | awk '{print $1; exit}')
+  caddy_ver=$(printf '%s' "$caddy_ver_raw" | sed -E 's/^v//; s/[^0-9.].*$//')
+  if [[ ! "$caddy_ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] && [ -n "$build_info" ]; then
+    caddy_ver=$(printf '%s\n' "$build_info" | awk '($1=="mod" || $1=="dep") && $2=="github.com/caddyserver/caddy/v2"{print $3; exit}' | sed -E 's/^v//; s/[^0-9.].*$//')
+  fi
+  [[ "$caddy_ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] || caddy_ver=""
+
+  go_ver_raw=$(printf '%s\n' "$build_info" | awk '$1=="go"{print $2; exit}')
+  go_ver=$(printf '%s' "$go_ver_raw" | sed -E 's/^go//; s/[^0-9.].*$//')
+  [[ "$go_ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] || go_ver=""
+
+  if [ -n "$caddy_ver" ]; then
+    if [ "$(vercmp "$caddy_ver" "2.10.0")" != "lt" ]; then caddy_ok=yes; else caddy_ok=no; fi
+  fi
+  if [ -n "$go_ver" ]; then
+    if [ "$(vercmp "$go_ver" "1.24.0")" != "lt" ]; then go_ok=yes; else go_ok=no; fi
+    if [ "$(vercmp "$go_ver" "1.26.0")" != "lt" ]; then
+      pqc_default_desc="X25519MLKEM768 等混合后量子算法"
+    fi
+  fi
+
+  ver_info="Caddy ${caddy_ver:+v$caddy_ver}"
+  [ -n "$caddy_ver" ] || ver_info="Caddy 版本未知"
+  [ -n "$go_ver" ] && ver_info="${ver_info} / Go ${go_ver}"
+
+  if [ ! -s "$caddy_cfg" ]; then
+    if [ "$caddy_ok" = yes ] && [ "$go_ok" = yes ]; then
+      kv_row "Caddy 后量子加密：" "${C_DIM}内核已支持但未启用${C_RESET}（${ver_info}；尚未生成 Caddyfile）" "$label_width"
+    else
+      kv_row "Caddy 后量子加密：" "${C_DIM}未配置${C_RESET}（${ver_info}）" "$label_width"
+    fi
+    return 0
+  fi
+
+  # 解析实际生效配置（caddy adapt），排查是否被手动锁死 TLS 1.2 或写死不含 ML-KEM 的 curves。
+  adapted_json=$("$caddy_bin" adapt --config "$caddy_cfg" --adapter caddyfile 2>/dev/null)
+  if [ -z "$adapted_json" ]; then
+    cfg_adapt_ok=no
+  else
+    if printf '%s' "$adapted_json" | grep -qE '"protocol_max"[[:space:]]*:[[:space:]]*"tls1\.[012]"'; then
+      cfg_tls13_blocked=yes
+    fi
+    while IFS= read -r curve_list; do
+      [ -n "$curve_list" ] || continue
+      cfg_curves_custom=yes
+      if ! printf '%s' "$curve_list" | grep -qi 'mlkem'; then
+        cfg_curves_blocked=yes
+      fi
+    done < <(printf '%s' "$adapted_json" | grep -oE '"curves"[[:space:]]*:[[:space:]]*\[[^]]*\]')
+  fi
+
+  # 检查正在运行的 Caddy 进程环境是否被注入 GODEBUG=tlsmlkem=0。
+  caddy_pid=$(agsbx_component_pids caddy | head -1)
+  if [ -n "$caddy_pid" ]; then
+    caddy_running=yes
+    if [ -r "/proc/$caddy_pid/environ" ]; then
+      proc_godebug=$(tr '\0' '\n' < "/proc/$caddy_pid/environ" 2>/dev/null | awk -F= '$1=="GODEBUG"{sub(/^[^=]*=/,""); print; exit}')
+      if printf '%s' "$proc_godebug" | grep -qE '(^|,)tlsmlkem=0(,|$)'; then
+        godebug_blocked=yes
+      fi
+      if printf '%s' "$proc_godebug" | grep -qE '(^|,)tlssecpmlkem=0(,|$)'; then
+        godebug_secp_disabled=yes
+      fi
+    fi
+  fi
+
+  # 汇总已发现的明确阻塞项（任一项都会导致默认后量子握手无法生效）。
+  if [ "$caddy_ok" = no ]; then
+    reason="${reason:+${reason}；}Caddy 版本低于 v2.10（当前 v${caddy_ver}），请更新内核（naivebuild=dl 或 naivebuild=build）"
+  fi
+  if [ "$go_ok" = no ]; then
+    reason="${reason:+${reason}；}编译用 Go 版本低于 1.24（当前 Go ${go_ver}），请更新内核（naivebuild=dl 或 naivebuild=build）"
+  fi
+  if [ "$cfg_adapt_ok" = no ]; then
+    reason="${reason:+${reason}；}Caddyfile 配置解析失败，请检查 $caddy_cfg"
+  fi
+  if [ "$cfg_tls13_blocked" = yes ]; then
+    reason="${reason:+${reason}；}Caddyfile 将最高 TLS 版本限制在 1.3 以下"
+  fi
+  if [ "$cfg_curves_blocked" = yes ]; then
+    reason="${reason:+${reason}；}Caddyfile 手动限制了 curves 且未包含 ML-KEM"
+  fi
+  if [ "$godebug_blocked" = yes ]; then
+    reason="${reason:+${reason}；}运行中 Caddy 进程带有 GODEBUG=tlsmlkem=0，请执行 agsbx restart caddy"
+  fi
+
+  # 若 Caddy 运行中且本机 OpenSSL 支持 ML-KEM 混合组，直接向本机 443 发起真实 TLS 1.3 握手实测。
+  [ -n "$sni" ] || sni=$(cat "$HOME/agsbx/naive_domain" 2>/dev/null)
+  if command -v openssl >/dev/null 2>&1; then
+    openssl_ver=$(openssl version 2>/dev/null | awk '{print $2}')
+    tls_groups_out=$(openssl list -tls-groups 2>/dev/null)
+    for g in X25519MLKEM768 SecP256r1MLKEM768 SecP384r1MLKEM1024; do
+      if printf '%s\n' "$tls_groups_out" | grep -qiE "(^|[^A-Za-z0-9_])${g}([^A-Za-z0-9_]|$)"; then
+        probe_groups="${probe_groups:+${probe_groups}:}${g}"
+      fi
+    done
+    if [ -n "$probe_groups" ]; then
+      openssl_has_mlkem=yes
+      probe_groups="${probe_groups}:X25519"
+    fi
+  fi
+
+  if [ "$caddy_running" = yes ] && [ "$openssl_has_mlkem" = yes ] && command -v timeout >/dev/null 2>&1 && valid_domain "$sni"; then
+    probe_state=connect_failed
+    for endpoint in "127.0.0.1:443" "[::1]:443"; do
+      probe_out=$(timeout -k 1 5 openssl s_client -connect "$endpoint" -servername "$sni" -tls1_3 -groups "$probe_groups" </dev/null 2>&1)
+      if printf '%s\n' "$probe_out" | grep -qE 'New, TLSv1\.3|Protocol[[:space:]]*:[[:space:]]*TLSv1\.3'; then
+        negotiated_group=$(printf '%s\n' "$probe_out" | awk -F: '
+          /Negotiated TLS1\.3 group/ { val=$2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", val); if (val != "") { print val; exit } }
+        ')
+        if [ -z "$negotiated_group" ]; then
+          negotiated_group=$(printf '%s\n' "$probe_out" | awk -F: '
+            /(Server|Peer) Temp Key/ { val=$2; sub(/,.*$/, "", val); gsub(/^[[:space:]]+|[[:space:]]+$/, "", val); if (val != "") { print val; exit } }
+          ')
+        fi
+        if printf '%s' "$negotiated_group" | grep -qi 'mlkem'; then
+          probe_state=pqc_ok
+        else
+          probe_state=classical_fallback
+        fi
+        break
+      fi
+    done
+  fi
+
+  # 按证据等级输出直观状态结论（严格区分真实握手实测与版本/配置兜底核验）。
+  if [ "$probe_state" = pqc_ok ]; then
+    if [ "$cfg_curves_custom" = yes ] && [ "$cfg_curves_blocked" = no ]; then
+      extra="；已手动配置 curves"
+    elif [ "$godebug_secp_disabled" = yes ]; then
+      extra="；注：进程设置了 tlssecpmlkem=0"
+    fi
+    kv_row "Caddy 后量子加密：" "${C_GREEN}已启用 ✓${C_RESET}（本机 TLS 1.3 握手实测：${negotiated_group}；${ver_info}${extra}）" "$label_width"
+  elif [ "$probe_state" = classical_fallback ]; then
+    kv_row "Caddy 后量子加密：" "${C_RED}未启用 ✗${C_RESET}（本机 TLS 1.3 握手回退为 ${negotiated_group:-古典曲线}；${reason:-${ver_info}}）" "$label_width"
+  elif [ -n "$reason" ]; then
+    kv_row "Caddy 后量子加密：" "${C_RED}未就绪 ✗${C_RESET}（${reason}）" "$label_width"
+  elif [ "$caddy_running" != yes ]; then
+    if [ "$caddy_ok" = yes ] && [ "$go_ok" = yes ]; then
+      kv_row "Caddy 后量子加密：" "${C_YELLOW}进程未运行${C_RESET}（内核已支持 ${pqc_default_desc}；${ver_info}，启动后自动生效）" "$label_width"
+    else
+      kv_row "Caddy 后量子加密：" "${C_YELLOW}进程未运行且无法确认版本${C_RESET}（${ver_info}）" "$label_width"
+    fi
+  elif [ "$caddy_ok" = yes ] && [ "$go_ok" = yes ]; then
+    if [ "$godebug_secp_disabled" = yes ]; then
+      pqc_default_desc="X25519MLKEM768"
+      extra="；注：进程设置了 tlssecpmlkem=0"
+    fi
+    if [ "$openssl_has_mlkem" != yes ]; then
+      note="本机 OpenSSL${openssl_ver:+ $openssl_ver} 不支持 ML-KEM，未做握手实测"
+    elif [ "$probe_state" = connect_failed ]; then
+      note="本机 443 回环探测未连通，未完成握手实测"
+    else
+      note="未做本机握手实测"
+    fi
+    if [ "$cfg_curves_custom" = yes ]; then
+      kv_row "Caddy 后量子加密：" "${C_GREEN}已就绪 ✓${C_RESET}（${ver_info}，Caddyfile 已显式含 ML-KEM${extra}；${note}）" "$label_width"
+    else
+      kv_row "Caddy 后量子加密：" "${C_GREEN}已就绪 ✓${C_RESET}（${ver_info}，默认开启 ${pqc_default_desc}${extra}；${note}）" "$label_width"
+    fi
+  else
+    kv_row "Caddy 后量子加密：" "${C_YELLOW}无法确认${C_RESET}（${ver_info}，且未完成本机握手实测）" "$label_width"
+  fi
+  return 0
+}
+
+# 共用只读助手：读取运行中 Go 进程的 GODEBUG，排查是否被外部环境禁用了 ML-KEM。
+pqc_check_proc_godebug(){
+  local pid="$1" proc_godebug=""
+  pqc_godebug_blocked=no
+  pqc_godebug_secp_disabled=no
+  if [ -n "$pid" ] && [ -r "/proc/$pid/environ" ]; then
+    proc_godebug=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | awk -F= '$1=="GODEBUG"{sub(/^[^=]*=/,""); print; exit}')
+    if printf '%s' "$proc_godebug" | grep -qE '(^|,)tlsmlkem=0(,|$)'; then
+      pqc_godebug_blocked=yes
+    fi
+    if printf '%s' "$proc_godebug" | grep -qE '(^|,)tlssecpmlkem=0(,|$)'; then
+      pqc_godebug_secp_disabled=yes
+    fi
+  fi
+}
+
+# 共用只读助手：在系统 OpenSSL 支持 ML-KEM 时，对本机标准 TCP TLS 端口发起 TLS 1.3 握手实测。
+pqc_probe_local_tls13(){
+  local port="$1" sni="${2:-}" tls_groups_out="" probe_groups="" g="" endpoint="" probe_out=""
+  local -a sni_args=()
+  pqc_probe_state=skipped
+  pqc_probe_group=""
+  pqc_probe_openssl_ver=""
+  pqc_openssl_has_mlkem=no
+
+  if command -v openssl >/dev/null 2>&1; then
+    pqc_probe_openssl_ver=$(openssl version 2>/dev/null | awk '{print $2}')
+    tls_groups_out=$(openssl list -tls-groups 2>/dev/null)
+    for g in X25519MLKEM768 SecP256r1MLKEM768 SecP384r1MLKEM1024; do
+      if printf '%s\n' "$tls_groups_out" | grep -qiE "(^|[^A-Za-z0-9_])${g}([^A-Za-z0-9_]|$)"; then
+        probe_groups="${probe_groups:+${probe_groups}:}${g}"
+      fi
+    done
+    if [ -n "$probe_groups" ]; then
+      pqc_openssl_has_mlkem=yes
+      probe_groups="${probe_groups}:X25519"
+    fi
+  fi
+
+  [ "$pqc_openssl_has_mlkem" = yes ] && command -v timeout >/dev/null 2>&1 && valid_port "$port" || return 0
+  if valid_domain "$sni"; then
+    sni_args=(-servername "$sni")
+  fi
+  pqc_probe_state=connect_failed
+  for endpoint in "127.0.0.1:$port" "[::1]:$port"; do
+    probe_out=$(timeout -k 1 5 openssl s_client -connect "$endpoint" "${sni_args[@]}" -tls1_3 -groups "$probe_groups" </dev/null 2>&1)
+    if printf '%s\n' "$probe_out" | grep -qE 'New, TLSv1\.3|Protocol[[:space:]]*:[[:space:]]*TLSv1\.3'; then
+      pqc_probe_group=$(printf '%s\n' "$probe_out" | awk -F: '
+        /Negotiated TLS1\.3 group/ { val=$2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", val); if (val != "") { print val; exit } }
+      ')
+      if [ -z "$pqc_probe_group" ]; then
+        pqc_probe_group=$(printf '%s\n' "$probe_out" | awk -F: '
+          /(Server|Peer) Temp Key/ { val=$2; sub(/,.*$/, "", val); gsub(/^[[:space:]]+|[[:space:]]+$/, "", val); if (val != "") { print val; exit } }
+        ')
+      fi
+      if printf '%s' "$pqc_probe_group" | grep -qi 'mlkem'; then
+        pqc_probe_state=pqc_ok
+      else
+        pqc_probe_state=classical_fallback
+      fi
+      break
+    fi
+  done
+}
+
+# 检测 Xray 后量子加密状态（覆盖 VLESS Encryption mlkem768x25519plus 与标准 TLS/QUIC 层）。
+show_xray_pqc_status(){
+  local label_width="${1:-18}"
+  local xr_bin="$HOME/agsbx/xray" xr_cfg="$HOME/agsbx/xr.json"
+  local xr_out="" xr_ver="" go_ver="" go_ok=unknown pqc_default_desc="X25519MLKEM768"
+  local has_vless_enc=no has_legacy_vlpt=no has_std_tls=no cfg_tls_blocked=no curve_list=""
+  local xr_pid="" xr_running=no probe_port="" probe_sni="" ver_info="" reason="" detail=""
+
+  [ -s "$xr_cfg" ] || return 0
+  if [ ! -x "$xr_bin" ]; then
+    kv_row "Xray 后量子加密：" "${C_YELLOW}未就绪${C_RESET}（未检测到可执行 Xray 内核）" "$label_width"
+    return 0
+  fi
+
+  xr_out=$("$xr_bin" version 2>/dev/null)
+  xr_ver=$(printf '%s\n' "$xr_out" | awk '/^Xray/{print $2; exit}' | sed -E 's/^v//; s/[^0-9.].*$//')
+  go_ver=$(printf '%s\n' "$xr_out" | grep -oE 'go[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 | sed 's/^go//')
+  [[ "$xr_ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] || xr_ver=""
+  [[ "$go_ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] || go_ver=""
+
+  if [ -n "$go_ver" ]; then
+    if [ "$(vercmp "$go_ver" "1.24.0")" != "lt" ]; then go_ok=yes; else go_ok=no; fi
+    if [ "$(vercmp "$go_ver" "1.26.0")" != "lt" ]; then
+      pqc_default_desc="X25519MLKEM768 等混合后量子算法"
+    fi
+  fi
+  ver_info="Xray ${xr_ver:+v$xr_ver}"
+  [ -n "$xr_ver" ] || ver_info="Xray 版本未知"
+  [ -n "$go_ver" ] && ver_info="${ver_info} / Go ${go_ver}"
+
+  grep -q '"decryption"[[:space:]]*:[[:space:]]*"mlkem768x25519plus\.' "$xr_cfg" 2>/dev/null && has_vless_enc=yes
+  if awk '
+    /"tag"[[:space:]]*:[[:space:]]*"reality-vision"/ { in_vl=1 }
+    in_vl && /"decryption"[[:space:]]*:[[:space:]]*"none"/ { found=1; exit }
+    in_vl && /"streamSettings"/ { exit }
+    END { exit !found }
+  ' "$xr_cfg" 2>/dev/null; then
+    has_legacy_vlpt=yes
+  fi
+  grep -q '"security"[[:space:]]*:[[:space:]]*"tls"' "$xr_cfg" 2>/dev/null && has_std_tls=yes
+  if grep -qE '"maxVersion"[[:space:]]*:[[:space:]]*"1\.[012]"' "$xr_cfg" 2>/dev/null; then
+    cfg_tls_blocked=yes
+  fi
+  while IFS= read -r curve_list; do
+    [ -n "$curve_list" ] || continue
+    if ! printf '%s' "$curve_list" | grep -qi 'mlkem'; then
+      cfg_tls_blocked=yes
+    fi
+  done < <(grep -oE '"curvePreferences"[[:space:]]*:[[:space:]]*\[[^]]*\]' "$xr_cfg" 2>/dev/null)
+
+  xr_pid=$(agsbx_component_pids xray | head -1)
+  if [ -n "$xr_pid" ]; then xr_running=yes; fi
+  pqc_check_proc_godebug "$xr_pid"
+
+  pqc_probe_state=skipped; pqc_probe_group=""; pqc_probe_openssl_ver=""; pqc_openssl_has_mlkem=no
+  if [ "$xr_running" = yes ] && [ "$has_std_tls" = yes ]; then
+    if grep -q '"tag"[[:space:]]*:[[:space:]]*"vlessenc-xhttp-cdn"' "$xr_cfg" 2>/dev/null; then
+      probe_port=$(cat "$HOME/agsbx/port_xvcdn" 2>/dev/null)
+      probe_sni=$(cat "$HOME/agsbx/cdnym" 2>/dev/null)
+      [ -n "$probe_sni" ] || probe_sni=$(cat "$HOME/agsbx/sni.txt" 2>/dev/null)
+    elif grep -q '"tag"[[:space:]]*:[[:space:]]*"sub-https-proxy"' "$xr_cfg" 2>/dev/null; then
+      probe_port=$(cat "$HOME/agsbx/subport.log" 2>/dev/null)
+      probe_sni=$(cat "$HOME/agsbx/sni.txt" 2>/dev/null)
+    fi
+    if valid_port "$probe_port"; then
+      pqc_probe_local_tls13 "$probe_port" "$probe_sni"
+    fi
+  fi
+
+  if [ "$go_ok" = no ]; then
+    reason="${reason:+${reason}；}编译用 Go 版本低于 1.24（当前 Go ${go_ver}），请执行 agsbx upx 升级"
+  fi
+  if [ "$cfg_tls_blocked" = yes ]; then
+    reason="${reason:+${reason}；}xr.json 手动限制了 TLS 版本或不含 ML-KEM 的 curvePreferences"
+  fi
+  if [ "$pqc_godebug_blocked" = yes ]; then
+    reason="${reason:+${reason}；}运行中 Xray 进程带有 GODEBUG=tlsmlkem=0，请执行 agsbx restart xray"
+  fi
+
+  if [ "$pqc_probe_state" = classical_fallback ]; then
+    kv_row "Xray 后量子加密：" "${C_RED}TLS 未启用 ✗${C_RESET}（本机 TLS 1.3 握手回退为 ${pqc_probe_group:-古典曲线}；${reason:-${ver_info}}）" "$label_width"
+  elif [ -n "$reason" ]; then
+    kv_row "Xray 后量子加密：" "${C_RED}存在异常 ✗${C_RESET}（${reason}）" "$label_width"
+  elif [ "$xr_running" != yes ]; then
+    local stopped_enc_note=""
+    [ "$has_vless_enc" = yes ] && stopped_enc_note="；已含 VLESS ENC mlkem768x25519plus"
+    kv_row "Xray 后量子加密：" "${C_YELLOW}进程未运行${C_RESET}（${ver_info}${stopped_enc_note}）" "$label_width"
+  else
+    [ "$has_vless_enc" = yes ] && detail="VLESS ENC mlkem768x25519plus"
+    if [ "$pqc_probe_state" = pqc_ok ]; then
+      detail="${detail:+${detail}；}TLS 实测：${pqc_probe_group}"
+    elif [ "$go_ok" = yes ]; then
+      if [ "$pqc_godebug_secp_disabled" = yes ]; then
+        pqc_default_desc="X25519MLKEM768"
+      fi
+      detail="${detail:+${detail}；}TLS 默认开启 ${pqc_default_desc}"
+    fi
+    [ "$pqc_godebug_secp_disabled" = yes ] && detail="${detail:+${detail}；}注：进程设置了 tlssecpmlkem=0"
+    if [ "$has_legacy_vlpt" = yes ]; then
+      kv_row "Xray 后量子加密：" "${C_YELLOW}部分未升级 !${C_RESET}（${detail:+${detail}；}旧 vlpt 仍为 decryption=none，可执行 agsbx rep 升级；${ver_info}）" "$label_width"
+    elif [ "$has_vless_enc" = yes ] || [ "$pqc_probe_state" = pqc_ok ]; then
+      kv_row "Xray 后量子加密：" "${C_GREEN}已启用 ✓${C_RESET}（${detail}；${ver_info}）" "$label_width"
+    elif [ "$go_ok" = yes ]; then
+      kv_row "Xray 后量子加密：" "${C_GREEN}已就绪 ✓${C_RESET}（${detail}；${ver_info}）" "$label_width"
+    else
+      kv_row "Xray 后量子加密：" "${C_YELLOW}无法确认${C_RESET}（${ver_info}）" "$label_width"
+    fi
+  fi
+  return 0
+}
+
+# 检测 Sing-box 后量子加密状态（覆盖标准 TLS/QUIC、SS-2022 密钥强度，并如实标注 Any-Reality 边界）。
+show_singbox_pqc_status(){
+  local label_width="${1:-18}"
+  local sb_bin="$HOME/agsbx/sing-box" sb_cfg="$HOME/agsbx/sb.json"
+  local sb_out="" sb_ver="" go_ver="" go_ok=unknown pqc_default_desc="X25519MLKEM768"
+  local has_std_tls=no has_arpt=no has_ss256=no has_ss128=no cfg_tls_blocked=no curve_list=""
+  local sb_pid="" sb_running=no probe_port="" probe_sni="" ver_info="" reason="" detail="" extra=""
+
+  [ -s "$sb_cfg" ] || return 0
+  if [ ! -x "$sb_bin" ]; then
+    kv_row "Sing-box 后量子加密：" "${C_YELLOW}未就绪${C_RESET}（未检测到可执行 Sing-box 内核）" "$label_width"
+    return 0
+  fi
+
+  sb_out=$("$sb_bin" version 2>/dev/null)
+  sb_ver=$(printf '%s\n' "$sb_out" | awk '/^sing-box version/{print $3; exit}' | sed -E 's/^v//; s/[^0-9.].*$//')
+  go_ver=$(printf '%s\n' "$sb_out" | grep -oE 'go[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 | sed 's/^go//')
+  [[ "$sb_ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] || sb_ver=""
+  [[ "$go_ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] || go_ver=""
+
+  if [ -n "$go_ver" ]; then
+    if [ "$(vercmp "$go_ver" "1.24.0")" != "lt" ]; then go_ok=yes; else go_ok=no; fi
+    if [ "$(vercmp "$go_ver" "1.26.0")" != "lt" ]; then
+      pqc_default_desc="X25519MLKEM768 等混合后量子算法"
+    fi
+  fi
+  ver_info="Sing-box ${sb_ver:+v$sb_ver}"
+  [ -n "$sb_ver" ] || ver_info="Sing-box 版本未知"
+  [ -n "$go_ver" ] && ver_info="${ver_info} / Go ${go_ver}"
+
+  grep -qE '"tag"[[:space:]]*:[[:space:]]*"(hy2-sb|tuic5-sb|anytls-sb|sub-https-proxy)"' "$sb_cfg" 2>/dev/null && has_std_tls=yes
+  grep -q '"tag"[[:space:]]*:[[:space:]]*"anyreality-sb"' "$sb_cfg" 2>/dev/null && has_arpt=yes
+  grep -q '"method"[[:space:]]*:[[:space:]]*"2022-blake3-aes-256-gcm"' "$sb_cfg" 2>/dev/null && has_ss256=yes
+  grep -q '"method"[[:space:]]*:[[:space:]]*"2022-blake3-aes-128-gcm"' "$sb_cfg" 2>/dev/null && has_ss128=yes
+
+  if grep -qE '"max_version"[[:space:]]*:[[:space:]]*"1\.[012]"' "$sb_cfg" 2>/dev/null; then
+    cfg_tls_blocked=yes
+  fi
+  while IFS= read -r curve_list; do
+    [ -n "$curve_list" ] || continue
+    if ! printf '%s' "$curve_list" | grep -qi 'mlkem'; then
+      cfg_tls_blocked=yes
+    fi
+  done < <(grep -oE '"curve_preferences"[[:space:]]*:[[:space:]]*\[[^]]*\]' "$sb_cfg" 2>/dev/null)
+
+  sb_pid=$(agsbx_component_pids sing-box | head -1)
+  if [ -n "$sb_pid" ]; then sb_running=yes; fi
+  pqc_check_proc_godebug "$sb_pid"
+
+  pqc_probe_state=skipped; pqc_probe_group=""; pqc_probe_openssl_ver=""; pqc_openssl_has_mlkem=no
+  if [ "$sb_running" = yes ] && [ "$has_std_tls" = yes ]; then
+    probe_sni=$(cat "$HOME/agsbx/sni.txt" 2>/dev/null)
+    if grep -q '"tag"[[:space:]]*:[[:space:]]*"anytls-sb"' "$sb_cfg" 2>/dev/null; then
+      probe_port=$(cat "$HOME/agsbx/port_an" 2>/dev/null)
+    elif grep -q '"tag"[[:space:]]*:[[:space:]]*"sub-https-proxy"' "$sb_cfg" 2>/dev/null; then
+      probe_port=$(cat "$HOME/agsbx/subport.log" 2>/dev/null)
+    fi
+    if valid_port "$probe_port"; then
+      pqc_probe_local_tls13 "$probe_port" "$probe_sni"
+    fi
+  fi
+
+  if [ "$go_ok" = no ] && [ "$has_std_tls" = yes ]; then
+    reason="${reason:+${reason}；}编译用 Go 版本低于 1.24（当前 Go ${go_ver}），请执行 agsbx ups 升级"
+  fi
+  if [ "$cfg_tls_blocked" = yes ]; then
+    reason="${reason:+${reason}；}sb.json 手动限制了 TLS 版本或不含 ML-KEM 的 curve_preferences"
+  fi
+  if [ "$pqc_godebug_blocked" = yes ] && [ "$has_std_tls" = yes ]; then
+    reason="${reason:+${reason}；}运行中 Sing-box 进程带有 GODEBUG=tlsmlkem=0，请执行 agsbx restart sb"
+  fi
+
+  [ "$has_ss256" = yes ] && extra="${extra:+${extra}；}SS-2022 为 256 位"
+  [ "$has_ss128" = yes ] && extra="${extra:+${extra}；}SS-2022 沿用旧 128 位密钥"
+  [ "$has_arpt" = yes ] && extra="${extra:+${extra}；}注：Any-Reality 受限于上游 REALITY"
+  [ "$pqc_godebug_secp_disabled" = yes ] && extra="${extra:+${extra}；}注：进程设置了 tlssecpmlkem=0"
+
+  if [ "$pqc_probe_state" = classical_fallback ]; then
+    kv_row "Sing-box 后量子加密：" "${C_RED}未启用 ✗${C_RESET}（本机 TLS 1.3 握手回退为 ${pqc_probe_group:-古典曲线}；${reason:-${ver_info}}）" "$label_width"
+  elif [ -n "$reason" ]; then
+    kv_row "Sing-box 后量子加密：" "${C_RED}存在异常 ✗${C_RESET}（${reason}）" "$label_width"
+  elif [ "$sb_running" != yes ]; then
+    kv_row "Sing-box 后量子加密：" "${C_YELLOW}进程未运行${C_RESET}（${ver_info}${extra:+；${extra}}）" "$label_width"
+  elif [ "$pqc_probe_state" = pqc_ok ]; then
+    kv_row "Sing-box 后量子加密：" "${C_GREEN}已启用 ✓${C_RESET}（本机 TLS 1.3 握手实测：${pqc_probe_group}；${ver_info}${extra:+；${extra}}）" "$label_width"
+  elif [ "$has_std_tls" = yes ] && [ "$go_ok" = yes ]; then
+    if [ "$pqc_godebug_secp_disabled" = yes ]; then
+      pqc_default_desc="X25519MLKEM768"
+    fi
+    detail="TLS/QUIC 默认开启 ${pqc_default_desc}"
+    if [ "$pqc_openssl_has_mlkem" != yes ] && valid_port "$probe_port"; then
+      detail="${detail}；本机 OpenSSL${pqc_probe_openssl_ver:+ $pqc_probe_openssl_ver} 不支持实测"
+    fi
+    kv_row "Sing-box 后量子加密：" "${C_GREEN}已就绪 ✓${C_RESET}（${detail}；${ver_info}${extra:+；${extra}}）" "$label_width"
+  elif [ "$has_ss256" = yes ] && [ "$has_arpt" != yes ]; then
+    kv_row "Sing-box 后量子加密：" "${C_GREEN}已就绪 ✓${C_RESET}（${extra}；${ver_info}）" "$label_width"
+  elif [ "$has_arpt" = yes ]; then
+    kv_row "Sing-box 后量子加密：" "${C_YELLOW}受限于上游${C_RESET}（${extra}；${ver_info}）" "$label_width"
+  elif [ "$has_ss128" = yes ]; then
+    kv_row "Sing-box 后量子加密：" "${C_YELLOW}建议升级密钥${C_RESET}（${extra}；${ver_info}）" "$label_width"
+  else
+    kv_row "Sing-box 后量子加密：" "${C_DIM}当前无公网 TLS/PQC 入站${C_RESET}（${ver_info}）" "$label_width"
+  fi
+  return 0
+}
+
+# 检测 Cloudflared (Argo) 后量子加密状态（只读检查进程 GODEBUG、版本与内层 ENC 叠加情况）。
+show_cloudflared_pqc_status(){
+  local label_width="${1:-18}"
+  local cf_bin="$HOME/agsbx/cloudflared" cf_pid="" cf_ver="" cf_go="" argo_port="" inner_note=""
+  if [ ! -s "$HOME/agsbx/argoport.log" ] && ! agsbx_component_running cloudflared; then
+    return 0
+  fi
+  if [ ! -x "$cf_bin" ]; then
+    kv_row "Argo 后量子加密：" "${C_YELLOW}未就绪${C_RESET}（未检测到可执行 cloudflared 内核）" "$label_width"
+    return 0
+  fi
+  cf_ver=$("$cf_bin" --version 2>/dev/null | awk '{print $3; exit}')
+  cf_go=$(grep -oE 'GOVersion:[[:space:]]*go[0-9]+\.[0-9]+(\.[0-9]+)?' "$HOME/agsbx/argo.log" 2>/dev/null | tail -1 | awk '{print $NF}')
+  cf_pid=$(agsbx_component_pids cloudflared | head -1)
+  pqc_check_proc_godebug "$cf_pid"
+
+  argo_port=$(cat "$HOME/agsbx/argoport.log" 2>/dev/null)
+  if [ -n "$argo_port" ] && [ -s "$HOME/agsbx/xr.json" ]; then
+    if [ -s "$HOME/agsbx/port_xvargo" ] && [ "$(cat "$HOME/agsbx/port_xvargo" 2>/dev/null)" = "$argo_port" ]; then
+      inner_note="＋内层 VLESS ENC mlkem768x25519plus"
+    elif [ -s "$HOME/agsbx/port_vw" ] && [ "$(cat "$HOME/agsbx/port_vw" 2>/dev/null)" = "$argo_port" ]; then
+      inner_note="＋内层 VLESS ENC mlkem768x25519plus"
+    fi
+  fi
+
+  if [ "$pqc_godebug_blocked" = yes ]; then
+    kv_row "Argo 后量子加密：" "${C_RED}存在异常 ✗${C_RESET}（运行中 cloudflared 带有 GODEBUG=tlsmlkem=0，请重启 Argo 服务）" "$label_width"
+  elif [ -n "$cf_pid" ]; then
+    kv_row "Argo 后量子加密：" "${C_GREEN}已就绪 ✓${C_RESET}（CF 边缘默认 X25519MLKEM768${inner_note}；cloudflared${cf_ver:+ $cf_ver}${cf_go:+ / $cf_go}，未见 GODEBUG 禁用项）" "$label_width"
+  else
+    kv_row "Argo 后量子加密：" "${C_YELLOW}进程未运行${C_RESET}（cloudflared${cf_ver:+ $cf_ver}${inner_note}）" "$label_width"
+  fi
+  return 0
+}
+
+# 汇总输出当前已配置内核的后量子加密状态（只读，不中断主流程）。
+show_all_pqc_status(){
+  local label_width="${1:-18}"
+  show_xray_pqc_status "$label_width"
+  show_singbox_pqc_status "$label_width"
+  [ ! -s "$HOME/agsbx/Caddyfile" ] || show_caddy_pqc_status "$label_width"
+  show_cloudflared_pqc_status "$label_width"
+  return 0
+}
 setup_selfsigned_certificate(){
   [ "$sub" != yes ] || { echo "错误：订阅分享不能使用自签证书，必须复用或申请公信 CA 证书。"; return 1; }
   local directory="$HOME/agsbx/openssl" cert="$HOME/agsbx/openssl/cert.pem" key="$HOME/agsbx/openssl/private.key" identifier tmp
@@ -8246,7 +8785,7 @@ private_key_x=$(cat "$HOME/agsbx/xrk/private_key")
 public_key_x=$(cat "$HOME/agsbx/xrk/public_key")
 short_id_x=$(cat "$HOME/agsbx/xrk/short_id")
 fi
-if [ -n "$xhp" ] || [ -n "$vxp" ] || [ -n "$vwp" ] || [ "$xvcdn" = yes ] || [ "$xvargo" = yes ] || [ "$xdns" = yes ] || [ "$xicp" = yes ] || [ "$xdrp" = yes ]; then
+if [ -n "$xhp" ] || [ -n "$vlp" ] || [ -n "$vxp" ] || [ -n "$vwp" ] || [ "$xvcdn" = yes ] || [ "$xvargo" = yes ] || [ "$xdns" = yes ] || [ "$xicp" = yes ] || [ "$xdrp" = yes ]; then
 [ ! -L "$HOME/agsbx/xrk/dekey" ] && [ ! -L "$HOME/agsbx/xrk/enkey" ] || { echo "错误：ENC 密钥文件不能是符号链接。"; return 1; }
 if [ ! -e "$HOME/agsbx/xrk/dekey" ] && [ ! -e "$HOME/agsbx/xrk/enkey" ]; then
 vlkey=$("$HOME/agsbx/xray" vlessenc) || { echo "错误：无法生成 VLESS Encryption 密钥。"; return 1; }
@@ -8394,7 +8933,7 @@ if [ -n "$vlp" ]; then
 vlp=vlpt
 port_vl_re=$(init_port "$port_vl_re" port_vl_re)
 prepare_xray_profile vl || return 1
-echo "VLESS＋TCP/RAW＋REALITY＋Vision 端口：$port_vl_re（FM=$vlfm）"
+echo "VLESS Encryption＋TCP/RAW＋REALITY＋Vision 端口：$port_vl_re（FM=$vlfm）"
 cat >> "$HOME/agsbx/xr.json" <<EOF
         {
             "tag":"reality-vision",
@@ -8409,7 +8948,7 @@ cat >> "$HOME/agsbx/xr.json" <<EOF
                         "flow": "xtls-rprx-vision"
                     }
                 ],
-                "decryption": "none"
+                "decryption": "${dekey}"
             },
             "streamSettings": {
                 "network": "tcp",
@@ -8927,8 +9466,8 @@ fi
 if [ -n "$ssp" ]; then
 ssp=sspt
 if [ ! -e "$HOME/agsbx/sskey" ] && [ ! -L "$HOME/agsbx/sskey" ]; then
-sskey=$("$HOME/agsbx/sing-box" generate rand 16 --base64) && \
-  ss2022_key_valid 2022-blake3-aes-128-gcm "$sskey" || {
+sskey=$("$HOME/agsbx/sing-box" generate rand 32 --base64) && \
+  ss2022_key_valid 2022-blake3-aes-256-gcm "$sskey" || {
   echo "错误：Shadowsocks-2022 密钥生成失败，未写入密钥文件。"; return 1
 }
 atomic_text_file "$HOME/agsbx/sskey" "$sskey" || return 1
@@ -9229,6 +9768,7 @@ LimitNPROC=512
 TimeoutStartSec=0
 TimeoutStopSec=5s
 WorkingDirectory=$HOME/agsbx
+UnsetEnvironment=GODEBUG
 ExecStartPre=-/bin/rm -f $caddy_admin_socket
 ExecStart=$HOME/agsbx/caddy run --config $HOME/agsbx/Caddyfile
 ExecReload=$HOME/agsbx/caddy reload --config $HOME/agsbx/Caddyfile --address $caddy_admin_address --force
@@ -9269,6 +9809,7 @@ command_args="run --config $HOME/agsbx/Caddyfile"
 command_background=yes
 pidfile="/run/agsbx-caddy.pid"
 start_pre() {
+    unset GODEBUG
     rm -f "$caddy_admin_socket"
 }
 depend() {
@@ -9289,7 +9830,7 @@ else
 rm -f "$caddy_admin_socket"
 stop_component_processes caddy || return 1
 sleep 1
-nohup "$HOME/agsbx/caddy" run --config "$HOME/agsbx/Caddyfile" 8>&- > "$HOME/agsbx/caddy.log" 2>&1 &
+env -u GODEBUG nohup "$HOME/agsbx/caddy" run --config "$HOME/agsbx/Caddyfile" 8>&- > "$HOME/agsbx/caddy.log" 2>&1 &
 sleep 1
 if ! agsbx_component_running caddy; then
   echo "错误：Caddy 后台进程启动失败，请查看 $HOME/agsbx/caddy.log。"
@@ -9346,6 +9887,7 @@ else
 fi
 
 echo "NaiveProxy(Caddy) 已部署：https://$naive"
+show_caddy_pqc_status 18 "$naive"
 }
 
 #============================================================
@@ -11467,6 +12009,7 @@ UMask=0077
 LimitNOFILE=1048576
 TimeoutStartSec=0
 TimeoutStopSec=10s
+UnsetEnvironment=GODEBUG
 ExecStart=$binary run -c $config
 Restart=on-failure
 RestartSec=5s
@@ -11492,6 +12035,9 @@ command="$binary"
 command_args="run -c $config"
 command_background=yes
 pidfile="/run/${init_name}.pid"
+start_pre() {
+    unset GODEBUG
+}
 depend() {
 need net
 $rc_bridge
@@ -11505,7 +12051,7 @@ EOF
     rc-update add "$init_name" default >/dev/null 2>&1 || { echo "错误：无法启用 OpenRC $init_name 服务。"; return 1; }
     rc-service "$init_name" start 8>&- >/dev/null 2>&1 || { echo "错误：无法启动 OpenRC $init_name 服务。"; return 1; }
   else
-    nohup "$binary" run -c "$config" 8>&- > "$HOME/agsbx/${core}.log" 2>&1 &
+    env -u GODEBUG nohup "$binary" run -c "$config" 8>&- > "$HOME/agsbx/${core}.log" 2>&1 &
     core_pid=$!
     sleep 1
     kill -0 "$core_pid" >/dev/null 2>&1 || { echo "错误：$core 后台进程启动失败。"; return 1; }
@@ -11933,6 +12479,7 @@ UMask=0077
 LimitNOFILE=1048576
 TimeoutStartSec=0
 TimeoutStopSec=10s
+UnsetEnvironment=GODEBUG
 ExecStart=$HOME/agsbx/cloudflared tunnel --no-autoupdate --edge-ip-version auto --protocol http2 run --token-file "$argo_token_file"
 Restart=on-failure
 RestartSec=5s
@@ -11952,6 +12499,9 @@ command="$HOME/agsbx/cloudflared"
 command_args="tunnel --no-autoupdate --edge-ip-version auto --protocol http2 run --token-file $argo_token_file"
 pidfile="/run/argo.pid"
 command_background="yes"
+start_pre() {
+    unset GODEBUG
+}
 depend() {
 need net
 }
@@ -12037,7 +12587,7 @@ write_argo_noinit_cron(){
   filtered_tmp=$(mktemp) || { rm -f "$cron_tmp"; return 1; }
   if ! read_crontab_or_empty "$cron_tmp" \
     || ! filter_managed_argo_cron "$cron_tmp" "$filtered_tmp" \
-    || ! echo '@reboot sleep 10 && /bin/sh -c "nohup $HOME/agsbx/cloudflared tunnel --no-autoupdate --edge-ip-version auto --protocol http2 run --token-file $HOME/agsbx/sbargotoken.log > $HOME/agsbx/argo.log 2>&1 &" # AIRGOSBX_ARGO' >> "$filtered_tmp" \
+    || ! echo '@reboot sleep 10 && /bin/sh -c "unset GODEBUG; nohup $HOME/agsbx/cloudflared tunnel --no-autoupdate --edge-ip-version auto --protocol http2 run --token-file $HOME/agsbx/sbargotoken.log > $HOME/agsbx/argo.log 2>&1 &" # AIRGOSBX_ARGO' >> "$filtered_tmp" \
     || ! crontab "$filtered_tmp" >/dev/null 2>&1; then
     rm -f "$cron_tmp" "$filtered_tmp"
     return 1
@@ -12337,7 +12887,7 @@ write_argo_openrc_service || { echo "错误：无法写入 OpenRC argo 服务。
 rc-update add argo default >/dev/null 2>&1 || { echo "错误：无法启用 OpenRC argo 服务。"; return 1; }
 rc-service argo start 8>&- >/dev/null 2>&1 || { echo "错误：无法启动 OpenRC argo 服务。"; return 1; }
 else
-nohup "$HOME/agsbx/cloudflared" tunnel --no-autoupdate --edge-ip-version auto --protocol http2 run --token-file "$argo_token_file" 8>&- > "$HOME/agsbx/argo.log" 2>&1 &
+env -u GODEBUG nohup "$HOME/agsbx/cloudflared" tunnel --no-autoupdate --edge-ip-version auto --protocol http2 run --token-file "$argo_token_file" 8>&- > "$HOME/agsbx/argo.log" 2>&1 &
 argo_pid=$!
 sleep 1
 kill -0 "$argo_pid" >/dev/null 2>&1 || { echo "错误：Cloudflared Argo 后台进程启动失败。"; return 1; }
@@ -12346,7 +12896,7 @@ echo "${ARGO_DOMAIN}" > "$HOME/agsbx/sbargoym.log"
 [ "$argo" = "xvargopt" ] && echo "固定隧道回源需配置为 http://127.0.0.1:${argoport}（HTTP，无需 noTLSVerify 或 HTTP/2 回源）。"
 else
 argoname='临时'
-nohup "$HOME/agsbx/cloudflared" tunnel --url "${argoscheme}://${argo_origin_host}:${argoport}" ${argoxtls}--edge-ip-version auto --no-autoupdate --protocol http2 8>&- > "$HOME/agsbx/argo.log" 2>&1 &
+env -u GODEBUG nohup "$HOME/agsbx/cloudflared" tunnel --url "${argoscheme}://${argo_origin_host}:${argoport}" ${argoxtls}--edge-ip-version auto --no-autoupdate --protocol http2 8>&- > "$HOME/agsbx/argo.log" 2>&1 &
 argo_pid=$!
 sleep 1
 kill -0 "$argo_pid" >/dev/null 2>&1 || { echo "错误：临时 Argo 后台进程启动失败。"; return 1; }
@@ -12432,9 +12982,13 @@ kstat(){
   fi
 }
 kstat "Sing-box"    "$HOME/agsbx/sing-box"    "$HOME/agsbx/sb.json"      'agsbx/sing-box'    sb   "$HOME/agsbx/sing-box.log"
+[ ! -s "$HOME/agsbx/sb.json" ] || show_singbox_pqc_status 18
 kstat "Xray"        "$HOME/agsbx/xray"        "$HOME/agsbx/xr.json"      'agsbx/xray'        xray "$HOME/agsbx/xray.log"
+[ ! -s "$HOME/agsbx/xr.json" ] || show_xray_pqc_status 18
 kstat "Caddy"       "$HOME/agsbx/caddy"       "$HOME/agsbx/Caddyfile"    'agsbx/caddy'       caddy "$HOME/agsbx/caddy.log"
+[ ! -s "$HOME/agsbx/Caddyfile" ] || show_caddy_pqc_status 18
 kstat "Cloudflared" "$HOME/agsbx/cloudflared" "$HOME/agsbx/argoport.log" 'agsbx/cloudflared' argo "$HOME/agsbx/argo.log"
+show_cloudflared_pqc_status 18
 if [ -f "$HOME/agsbx/mita_managed" ]; then
   if [ ! -s "$HOME/agsbx/mita.json" ]; then
     kv_row "Mita：" "${C_DIM}已安装但未启用（执行 mieru=y agsbx rep 可重新启用）${C_RESET}" 18
@@ -12800,7 +13354,20 @@ done
 direct_xh_options="$profile_xh_options"
 direct_xh_title="${sxname}vlessenc-${profile_xh_transport}-reality-vision${profile_xh_suffix}-$hostname"
 direct_vl_options="$profile_vl_options"
-direct_vl_title="${sxname}vless-tcp-reality-vision${profile_vl_suffix}-$hostname"
+local vl_has_enc=no vl_enc_param='none'
+if awk '
+  /"tag"[[:space:]]*:[[:space:]]*"reality-vision"/ { in_vl=1 }
+  in_vl && /"decryption"[[:space:]]*:[[:space:]]*"mlkem768x25519plus\./ { found=1; exit }
+  in_vl && /"streamSettings"/ { exit }
+  END { exit !found }
+' "$HOME/agsbx/xr.json" 2>/dev/null; then
+  vl_has_enc=yes
+fi
+if [ "$vl_has_enc" = yes ]; then
+  direct_vl_title="${sxname}vlessenc-tcp-reality-vision${profile_vl_suffix}-$hostname"
+else
+  direct_vl_title="${sxname}vless-tcp-reality-vision${profile_vl_suffix}-$hostname"
+fi
 [ -n "$profile_vl_fm" ] || direct_vl_export_yaml=yes
 # 配套状态全部读取成功后才重建聚合链接，避免状态损坏时清空旧节点文件。
 node_links=''
@@ -12818,9 +13385,15 @@ fi
 fi
 if grep -q reality-vision "$HOME/agsbx/xr.json" 2>/dev/null; then
 proto_gap
+if [ "$vl_has_enc" = yes ]; then
+  case "$enkey" in
+    mlkem768x25519plus.*) vl_enc_param="$enkey" ;;
+    *) echo "错误：vlpt 已启用 VLESS Encryption，但缺少有效 ENC 公钥。"; return 1 ;;
+  esac
+fi
 node_title "💣【 $direct_vl_title 】" "$(protocol_outbound_badge vlpt xray)"
 port_vl_re=$(cat "$HOME/agsbx/port_vl_re")
-vl_link="vless://$(uri_percent_encode "$uuid")@$server_ip:$port_vl_re?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$(uri_percent_encode "$ym_vl_re")&fp=chrome&pbk=$(uri_percent_encode "$public_key_x")&sid=$(uri_percent_encode "$short_id_x")&type=tcp&headerType=none${direct_vl_options}#$(uri_percent_encode "$direct_vl_title")"
+vl_link="vless://$(uri_percent_encode "$uuid")@$server_ip:$port_vl_re?encryption=$(uri_percent_encode "$vl_enc_param")&flow=xtls-rprx-vision&security=reality&sni=$(uri_percent_encode "$ym_vl_re")&fp=chrome&pbk=$(uri_percent_encode "$public_key_x")&sid=$(uri_percent_encode "$short_id_x")&type=tcp&headerType=none${direct_vl_options}#$(uri_percent_encode "$direct_vl_title")"
 append_node_link "$vl_link" || return 1
 echo "$vl_link"
 if [ "$sub" = yes ] && [ "$direct_vl_export_yaml" = yes ]; then
@@ -12831,6 +13404,11 @@ cat <<EOF
   server: "$(json_escape "$server_host")"
   port: $port_vl_re
   uuid: "$(json_escape "$uuid")"
+EOF
+if [ "$vl_has_enc" = yes ]; then
+  printf '  encryption: "%s"\n' "$(json_escape "$vl_enc_param")"
+fi
+cat <<EOF
   network: tcp
   udp: true
   tls: true
@@ -12845,6 +13423,7 @@ EOF
 clvlpt1(){
 printf -- '- "%s"\n' "$(json_escape "$direct_vl_title")"
 }
+[ "$vl_has_enc" != yes ] || note_line "vlpt 已启用 VLESS Encryption（mlkem768x25519plus）；Clash/Mihomo 订阅需使用支持 VLESS Encryption 的新版内核。"
 elif [ "$sub" = yes ]; then
 note_line "带 FM 的 vlpt 请使用完整 VLESS URL 或聚合订阅；当前 Clash 模板不输出缺少掩码的节点。"
 fi
@@ -13362,6 +13941,9 @@ if [ "$has_secondary_entry" = yes ]; then
   ss_link="ss://$(uri_percent_encode "$ss_method"):$(uri_percent_encode "$sskey")@$server_ip:$port_ss"
   ss_link=$(secondary_share_link "$ss_link" "${sxname}Shadowsocks-2022-$hostname") || return 1
   echo "$ss_link"
+  if [ "$ss_method" = "2022-blake3-aes-128-gcm" ]; then
+    note_line "当前复用已有 128 位旧密钥（2022-blake3-aes-128-gcm）；如需升级为 256 位后量子安全等级，可删除 $HOME/agsbx/sskey 后执行 sspt=... agsbx rep。"
+  fi
   note_line "在 A VPS 配置 secp 时粘贴上方完整 URL；此入口不加入聚合或 Clash/Mihomo 订阅。"
   note_line "默认使用原生 TCP/UDP；需要 UoT 时在 A 显式选择 secuot=on，仅支持 Sing-box 出站与兼容的 B。"
   if secondary_saved_protocol_is_selected sspt; then
@@ -14033,7 +14615,7 @@ rep_restore_argo_runtime(){
       rc-service argo "$action" 8>&- >/dev/null 2>&1 || return 1
       ;;
     cron)
-      nohup "$HOME/agsbx/cloudflared" tunnel --no-autoupdate --edge-ip-version auto --protocol http2 run \
+      env -u GODEBUG nohup "$HOME/agsbx/cloudflared" tunnel --no-autoupdate --edge-ip-version auto --protocol http2 run \
         --token-file "$argo_token_file" 8>&- > "$HOME/agsbx/argo.log" 2>&1 &
       ;;
     *) echo "错误：固定 Argo 持久化载体无法识别。"; return 1 ;;
@@ -14046,7 +14628,7 @@ rep_restore_argo_runtime(){
     cron)
       restored_argo_port=$(cat "$HOME/agsbx/argoport.log" 2>/dev/null)
       argo_origin_from_state
-      nohup "$HOME/agsbx/cloudflared" tunnel --url "${argoscheme}://${argo_origin_host}:${restored_argo_port}" \
+      env -u GODEBUG nohup "$HOME/agsbx/cloudflared" tunnel --url "${argoscheme}://${argo_origin_host}:${restored_argo_port}" \
         $argoxtls --edge-ip-version auto --no-autoupdate --protocol http2 8>&- > "$HOME/agsbx/argo.log" 2>&1 &
       ;;
     *) echo "错误：临时 Argo 持久化载体无法识别。"; return 1 ;;
@@ -14322,7 +14904,7 @@ kctl(){
         else
           stop_component_processes "${bin##*/}" || return 1
           [ "$kernel" = caddy ] && rm -f "$HOME/agsbx/caddy-admin.sock"
-          nohup "$bin" run "$runflag" "$cfg" 8>&- > "$log" 2>&1 &
+          env -u GODEBUG nohup "$bin" run "$runflag" "$cfg" 8>&- > "$log" 2>&1 &
         fi
       fi
       sleep 1
@@ -14330,6 +14912,11 @@ kctl(){
       if { pidof systemd >/dev/null 2>&1 && systemctl is-active --quiet "$sd"; } || \
          { ! pidof systemd >/dev/null 2>&1 && agsbx_component_running "${bin##*/}"; }; then
         [ "$action" = start ] && echo "${name}：已启动 ✓" || echo "${name}：已重启 ✓"
+        case "$kernel" in
+          xray)  show_xray_pqc_status 18 ;;
+          sb)    show_singbox_pqc_status 18 ;;
+          caddy) show_caddy_pqc_status 18 ;;
+        esac
       else
         echo "${name}：${action} 后进程未起来 ✗，请查看日志定位原因："
         if pidof systemd >/dev/null 2>&1; then
@@ -14370,6 +14957,7 @@ kctl(){
           }
         fi
         echo "Caddy：配置校验通过，已热重载（连接不断）✓"
+        show_caddy_pqc_status 18
       else
         echo "${name}：不支持未经状态确认的热重载，请使用 restart。"; return 1
       fi ;;
@@ -14505,6 +15093,7 @@ for kv in "xray:Xray:$HOME/agsbx/xray:$HOME/agsbx/xr.json" \
   printf "  %-12s %-7s %-7s %-11s %-9s %-6s\n" "$label" "$pid" "$cpu" "$rss" "$up" "${conn:-0}"
 done
 [ "$any" = 0 ] && note_line "各内核进程均未运行。"
+show_all_pqc_status 18
 echo
 printf '%s\n' "${C_GREEN}${C_BOLD}【系统概况】${C_RESET}"
 kv_row "系统负载：" "$(awk '{print $1", "$2", "$3}' /proc/loadavg 2>/dev/null)（1 / 5 / 15 分钟）" 12
@@ -14759,6 +15348,8 @@ if ! verify_install_required_components yes; then
   exit 1
 fi
 rep_commit_transaction || exit 1
+subsection "后量子加密状态检测"
+show_all_pqc_status 18
 printf '\n%s\n' "${C_GREEN}${C_BOLD}Airgosbx 必需组件的本地启动检查通过；客户端连通性仍需确认。${C_RESET}"
 sleep 2
 showmode
