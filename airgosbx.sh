@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.3 (20261203)'
+AIRGOSBX_VERSION='v1.3.3 (20261203.01)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -6639,11 +6639,27 @@ case "$cert_source_now" in acme-*) kv_row "ACME 工作目录：" "$HOME/agsbx/ac
 [ "$cert_mode_now" = "caddy" ] && kv_row "Caddy 证书目录：" "$HOME/agsbx/caddy_storage/caddy/certificates" 18
 hr
 }
+# 统一后量子状态输出：inline 顶格左对齐（跟在部署/启停单行提示后）；section 按独立分区 kv_row 对齐。
+pqc_emit_line(){
+  local mode="$1" core_label="$2" value="$3" width="${4:-18}"
+  if [ "$mode" = inline ]; then
+    printf '%s 后量子加密：%s\n' "$core_label" "$value"
+  else
+    kv_row "${core_label}：" "$value" "$width"
+  fi
+}
+
+has_pqc_checked_cores(){
+  [ -s "$HOME/agsbx/xr.json" ] || [ -s "$HOME/agsbx/sb.json" ] || \
+    [ -s "$HOME/agsbx/Caddyfile" ] || [ -s "$HOME/agsbx/argoport.log" ] || \
+    agsbx_component_running cloudflared
+}
+
 # 检测 Caddy 后量子 TLS 握手状态（只读，不修改 Caddyfile，不影响主流程返回值）。
 # 优先用支持 ML-KEM 的本机 OpenSSL 向 127.0.0.1/[::1]:443 发起真实 TLS 1.3 握手实测；
 # 若系统 OpenSSL 过旧不支持 ML-KEM，则回退为“Caddy 版本 + Go 版本 + 生效配置 + 进程环境”四项兜底核验。
 show_caddy_pqc_status(){
-  local label_width="${1:-18}" sni="${2:-}"
+  local label_width="${1:-18}" sni="${2:-}" mode="${3:-section}"
   local caddy_bin="$HOME/agsbx/caddy" caddy_cfg="$HOME/agsbx/Caddyfile"
   local caddy_ver_raw="" caddy_ver="" go_ver_raw="" go_ver="" build_info=""
   local caddy_ok=unknown go_ok=unknown
@@ -6657,7 +6673,7 @@ show_caddy_pqc_status(){
   [ -s "$caddy_cfg" ] || [ -s "$caddy_bin" ] || return 0
 
   if [ ! -x "$caddy_bin" ]; then
-    kv_row "Caddy 后量子加密：" "${C_YELLOW}未就绪${C_RESET}（未检测到可执行 Caddy 内核）" "$label_width"
+    pqc_emit_line "$mode" "Caddy" "${C_YELLOW}未就绪${C_RESET}（未检测到可执行 Caddy 内核）" "$label_width"
     return 0
   fi
 
@@ -6689,9 +6705,9 @@ show_caddy_pqc_status(){
 
   if [ ! -s "$caddy_cfg" ]; then
     if [ "$caddy_ok" = yes ] && [ "$go_ok" = yes ]; then
-      kv_row "Caddy 后量子加密：" "${C_DIM}内核已支持但未启用${C_RESET}（${ver_info}；尚未生成 Caddyfile）" "$label_width"
+      pqc_emit_line "$mode" "Caddy" "${C_DIM}内核已支持但未启用${C_RESET}（${ver_info}；尚未生成 Caddyfile）" "$label_width"
     else
-      kv_row "Caddy 后量子加密：" "${C_DIM}未配置${C_RESET}（${ver_info}）" "$label_width"
+      pqc_emit_line "$mode" "Caddy" "${C_DIM}未配置${C_RESET}（${ver_info}）" "$label_width"
     fi
     return 0
   fi
@@ -6794,16 +6810,16 @@ show_caddy_pqc_status(){
     elif [ "$godebug_secp_disabled" = yes ]; then
       extra="；注：进程设置了 tlssecpmlkem=0"
     fi
-    kv_row "Caddy 后量子加密：" "${C_GREEN}已启用 ✓${C_RESET}（本机 TLS 1.3 握手实测：${negotiated_group}；${ver_info}${extra}）" "$label_width"
+    pqc_emit_line "$mode" "Caddy" "${C_GREEN}已启用 ✓${C_RESET}（本机 TLS 1.3 握手实测：${negotiated_group}；${ver_info}${extra}）" "$label_width"
   elif [ "$probe_state" = classical_fallback ]; then
-    kv_row "Caddy 后量子加密：" "${C_RED}未启用 ✗${C_RESET}（本机 TLS 1.3 握手回退为 ${negotiated_group:-古典曲线}；${reason:-${ver_info}}）" "$label_width"
+    pqc_emit_line "$mode" "Caddy" "${C_RED}未启用 ✗${C_RESET}（本机 TLS 1.3 握手回退为 ${negotiated_group:-古典曲线}；${reason:-${ver_info}}）" "$label_width"
   elif [ -n "$reason" ]; then
-    kv_row "Caddy 后量子加密：" "${C_RED}未就绪 ✗${C_RESET}（${reason}）" "$label_width"
+    pqc_emit_line "$mode" "Caddy" "${C_RED}未就绪 ✗${C_RESET}（${reason}）" "$label_width"
   elif [ "$caddy_running" != yes ]; then
     if [ "$caddy_ok" = yes ] && [ "$go_ok" = yes ]; then
-      kv_row "Caddy 后量子加密：" "${C_YELLOW}进程未运行${C_RESET}（内核已支持 ${pqc_default_desc}；${ver_info}，启动后自动生效）" "$label_width"
+      pqc_emit_line "$mode" "Caddy" "${C_YELLOW}进程未运行${C_RESET}（内核已支持 ${pqc_default_desc}；${ver_info}，启动后自动生效）" "$label_width"
     else
-      kv_row "Caddy 后量子加密：" "${C_YELLOW}进程未运行且无法确认版本${C_RESET}（${ver_info}）" "$label_width"
+      pqc_emit_line "$mode" "Caddy" "${C_YELLOW}进程未运行且无法确认版本${C_RESET}（${ver_info}）" "$label_width"
     fi
   elif [ "$caddy_ok" = yes ] && [ "$go_ok" = yes ]; then
     if [ "$godebug_secp_disabled" = yes ]; then
@@ -6818,12 +6834,12 @@ show_caddy_pqc_status(){
       note="未做本机握手实测"
     fi
     if [ "$cfg_curves_custom" = yes ]; then
-      kv_row "Caddy 后量子加密：" "${C_GREEN}已就绪 ✓${C_RESET}（${ver_info}，Caddyfile 已显式含 ML-KEM${extra}；${note}）" "$label_width"
+      pqc_emit_line "$mode" "Caddy" "${C_GREEN}已就绪 ✓${C_RESET}（${ver_info}，Caddyfile 已显式含 ML-KEM${extra}；${note}）" "$label_width"
     else
-      kv_row "Caddy 后量子加密：" "${C_GREEN}已就绪 ✓${C_RESET}（${ver_info}，默认开启 ${pqc_default_desc}${extra}；${note}）" "$label_width"
+      pqc_emit_line "$mode" "Caddy" "${C_GREEN}已就绪 ✓${C_RESET}（${ver_info}，默认开启 ${pqc_default_desc}${extra}；${note}）" "$label_width"
     fi
   else
-    kv_row "Caddy 后量子加密：" "${C_YELLOW}无法确认${C_RESET}（${ver_info}，且未完成本机握手实测）" "$label_width"
+    pqc_emit_line "$mode" "Caddy" "${C_YELLOW}无法确认${C_RESET}（${ver_info}，且未完成本机握手实测）" "$label_width"
   fi
   return 0
 }
@@ -6895,7 +6911,7 @@ pqc_probe_local_tls13(){
 
 # 检测 Xray 后量子加密状态（覆盖 VLESS Encryption mlkem768x25519plus 与标准 TLS/QUIC 层）。
 show_xray_pqc_status(){
-  local label_width="${1:-18}"
+  local label_width="${1:-18}" mode="${2:-section}"
   local xr_bin="$HOME/agsbx/xray" xr_cfg="$HOME/agsbx/xr.json"
   local xr_out="" xr_ver="" go_ver="" go_ok=unknown pqc_default_desc="X25519MLKEM768"
   local has_vless_enc=no has_legacy_vlpt=no has_std_tls=no cfg_tls_blocked=no curve_list=""
@@ -6903,7 +6919,7 @@ show_xray_pqc_status(){
 
   [ -s "$xr_cfg" ] || return 0
   if [ ! -x "$xr_bin" ]; then
-    kv_row "Xray 后量子加密：" "${C_YELLOW}未就绪${C_RESET}（未检测到可执行 Xray 内核）" "$label_width"
+    pqc_emit_line "$mode" "Xray" "${C_YELLOW}未就绪${C_RESET}（未检测到可执行 Xray 内核）" "$label_width"
     return 0
   fi
 
@@ -6973,13 +6989,13 @@ show_xray_pqc_status(){
   fi
 
   if [ "$pqc_probe_state" = classical_fallback ]; then
-    kv_row "Xray 后量子加密：" "${C_RED}TLS 未启用 ✗${C_RESET}（本机 TLS 1.3 握手回退为 ${pqc_probe_group:-古典曲线}；${reason:-${ver_info}}）" "$label_width"
+    pqc_emit_line "$mode" "Xray" "${C_RED}TLS 未启用 ✗${C_RESET}（本机 TLS 1.3 握手回退为 ${pqc_probe_group:-古典曲线}；${reason:-${ver_info}}）" "$label_width"
   elif [ -n "$reason" ]; then
-    kv_row "Xray 后量子加密：" "${C_RED}存在异常 ✗${C_RESET}（${reason}）" "$label_width"
+    pqc_emit_line "$mode" "Xray" "${C_RED}存在异常 ✗${C_RESET}（${reason}）" "$label_width"
   elif [ "$xr_running" != yes ]; then
     local stopped_enc_note=""
     [ "$has_vless_enc" = yes ] && stopped_enc_note="；已含 VLESS ENC mlkem768x25519plus"
-    kv_row "Xray 后量子加密：" "${C_YELLOW}进程未运行${C_RESET}（${ver_info}${stopped_enc_note}）" "$label_width"
+    pqc_emit_line "$mode" "Xray" "${C_YELLOW}进程未运行${C_RESET}（${ver_info}${stopped_enc_note}）" "$label_width"
   else
     [ "$has_vless_enc" = yes ] && detail="VLESS ENC mlkem768x25519plus"
     if [ "$pqc_probe_state" = pqc_ok ]; then
@@ -6992,13 +7008,13 @@ show_xray_pqc_status(){
     fi
     [ "$pqc_godebug_secp_disabled" = yes ] && detail="${detail:+${detail}；}注：进程设置了 tlssecpmlkem=0"
     if [ "$has_legacy_vlpt" = yes ]; then
-      kv_row "Xray 后量子加密：" "${C_YELLOW}部分未升级 !${C_RESET}（${detail:+${detail}；}旧 vlpt 仍为 decryption=none，可执行 agsbx rep 升级；${ver_info}）" "$label_width"
+      pqc_emit_line "$mode" "Xray" "${C_YELLOW}部分未升级 !${C_RESET}（${detail:+${detail}；}旧 vlpt 仍为 decryption=none，可执行 agsbx rep 升级；${ver_info}）" "$label_width"
     elif [ "$has_vless_enc" = yes ] || [ "$pqc_probe_state" = pqc_ok ]; then
-      kv_row "Xray 后量子加密：" "${C_GREEN}已启用 ✓${C_RESET}（${detail}；${ver_info}）" "$label_width"
+      pqc_emit_line "$mode" "Xray" "${C_GREEN}已启用 ✓${C_RESET}（${detail}；${ver_info}）" "$label_width"
     elif [ "$go_ok" = yes ]; then
-      kv_row "Xray 后量子加密：" "${C_GREEN}已就绪 ✓${C_RESET}（${detail}；${ver_info}）" "$label_width"
+      pqc_emit_line "$mode" "Xray" "${C_GREEN}已就绪 ✓${C_RESET}（${detail}；${ver_info}）" "$label_width"
     else
-      kv_row "Xray 后量子加密：" "${C_YELLOW}无法确认${C_RESET}（${ver_info}）" "$label_width"
+      pqc_emit_line "$mode" "Xray" "${C_YELLOW}无法确认${C_RESET}（${ver_info}）" "$label_width"
     fi
   fi
   return 0
@@ -7006,7 +7022,7 @@ show_xray_pqc_status(){
 
 # 检测 Sing-box 后量子加密状态（覆盖标准 TLS/QUIC、SS-2022 密钥强度，并如实标注 Any-Reality 边界）。
 show_singbox_pqc_status(){
-  local label_width="${1:-18}"
+  local label_width="${1:-18}" mode="${2:-section}"
   local sb_bin="$HOME/agsbx/sing-box" sb_cfg="$HOME/agsbx/sb.json"
   local sb_out="" sb_ver="" go_ver="" go_ok=unknown pqc_default_desc="X25519MLKEM768"
   local has_std_tls=no has_arpt=no has_ss256=no has_ss128=no cfg_tls_blocked=no curve_list=""
@@ -7014,7 +7030,7 @@ show_singbox_pqc_status(){
 
   [ -s "$sb_cfg" ] || return 0
   if [ ! -x "$sb_bin" ]; then
-    kv_row "Sing-box 后量子加密：" "${C_YELLOW}未就绪${C_RESET}（未检测到可执行 Sing-box 内核）" "$label_width"
+    pqc_emit_line "$mode" "Sing-box" "${C_YELLOW}未就绪${C_RESET}（未检测到可执行 Sing-box 内核）" "$label_width"
     return 0
   fi
 
@@ -7082,13 +7098,13 @@ show_singbox_pqc_status(){
   [ "$pqc_godebug_secp_disabled" = yes ] && extra="${extra:+${extra}；}注：进程设置了 tlssecpmlkem=0"
 
   if [ "$pqc_probe_state" = classical_fallback ]; then
-    kv_row "Sing-box 后量子加密：" "${C_RED}未启用 ✗${C_RESET}（本机 TLS 1.3 握手回退为 ${pqc_probe_group:-古典曲线}；${reason:-${ver_info}}）" "$label_width"
+    pqc_emit_line "$mode" "Sing-box" "${C_RED}未启用 ✗${C_RESET}（本机 TLS 1.3 握手回退为 ${pqc_probe_group:-古典曲线}；${reason:-${ver_info}}）" "$label_width"
   elif [ -n "$reason" ]; then
-    kv_row "Sing-box 后量子加密：" "${C_RED}存在异常 ✗${C_RESET}（${reason}）" "$label_width"
+    pqc_emit_line "$mode" "Sing-box" "${C_RED}存在异常 ✗${C_RESET}（${reason}）" "$label_width"
   elif [ "$sb_running" != yes ]; then
-    kv_row "Sing-box 后量子加密：" "${C_YELLOW}进程未运行${C_RESET}（${ver_info}${extra:+；${extra}}）" "$label_width"
+    pqc_emit_line "$mode" "Sing-box" "${C_YELLOW}进程未运行${C_RESET}（${ver_info}${extra:+；${extra}}）" "$label_width"
   elif [ "$pqc_probe_state" = pqc_ok ]; then
-    kv_row "Sing-box 后量子加密：" "${C_GREEN}已启用 ✓${C_RESET}（本机 TLS 1.3 握手实测：${pqc_probe_group}；${ver_info}${extra:+；${extra}}）" "$label_width"
+    pqc_emit_line "$mode" "Sing-box" "${C_GREEN}已启用 ✓${C_RESET}（本机 TLS 1.3 握手实测：${pqc_probe_group}；${ver_info}${extra:+；${extra}}）" "$label_width"
   elif [ "$has_std_tls" = yes ] && [ "$go_ok" = yes ]; then
     if [ "$pqc_godebug_secp_disabled" = yes ]; then
       pqc_default_desc="X25519MLKEM768"
@@ -7097,28 +7113,28 @@ show_singbox_pqc_status(){
     if [ "$pqc_openssl_has_mlkem" != yes ] && valid_port "$probe_port"; then
       detail="${detail}；本机 OpenSSL${pqc_probe_openssl_ver:+ $pqc_probe_openssl_ver} 不支持实测"
     fi
-    kv_row "Sing-box 后量子加密：" "${C_GREEN}已就绪 ✓${C_RESET}（${detail}；${ver_info}${extra:+；${extra}}）" "$label_width"
+    pqc_emit_line "$mode" "Sing-box" "${C_GREEN}已就绪 ✓${C_RESET}（${detail}；${ver_info}${extra:+；${extra}}）" "$label_width"
   elif [ "$has_ss256" = yes ] && [ "$has_arpt" != yes ]; then
-    kv_row "Sing-box 后量子加密：" "${C_GREEN}已就绪 ✓${C_RESET}（${extra}；${ver_info}）" "$label_width"
+    pqc_emit_line "$mode" "Sing-box" "${C_GREEN}已就绪 ✓${C_RESET}（${extra}；${ver_info}）" "$label_width"
   elif [ "$has_arpt" = yes ]; then
-    kv_row "Sing-box 后量子加密：" "${C_YELLOW}受限于上游${C_RESET}（${extra}；${ver_info}）" "$label_width"
+    pqc_emit_line "$mode" "Sing-box" "${C_YELLOW}受限于上游${C_RESET}（${extra}；${ver_info}）" "$label_width"
   elif [ "$has_ss128" = yes ]; then
-    kv_row "Sing-box 后量子加密：" "${C_YELLOW}建议升级密钥${C_RESET}（${extra}；${ver_info}）" "$label_width"
+    pqc_emit_line "$mode" "Sing-box" "${C_YELLOW}建议升级密钥${C_RESET}（${extra}；${ver_info}）" "$label_width"
   else
-    kv_row "Sing-box 后量子加密：" "${C_DIM}当前无公网 TLS/PQC 入站${C_RESET}（${ver_info}）" "$label_width"
+    pqc_emit_line "$mode" "Sing-box" "${C_DIM}当前无公网 TLS/PQC 入站${C_RESET}（${ver_info}）" "$label_width"
   fi
   return 0
 }
 
 # 检测 Cloudflared (Argo) 后量子加密状态（只读检查进程 GODEBUG、版本与内层 ENC 叠加情况）。
 show_cloudflared_pqc_status(){
-  local label_width="${1:-18}"
+  local label_width="${1:-18}" mode="${2:-section}"
   local cf_bin="$HOME/agsbx/cloudflared" cf_pid="" cf_ver="" cf_go="" argo_port="" inner_note=""
   if [ ! -s "$HOME/agsbx/argoport.log" ] && ! agsbx_component_running cloudflared; then
     return 0
   fi
   if [ ! -x "$cf_bin" ]; then
-    kv_row "Argo 后量子加密：" "${C_YELLOW}未就绪${C_RESET}（未检测到可执行 cloudflared 内核）" "$label_width"
+    pqc_emit_line "$mode" "Argo" "${C_YELLOW}未就绪${C_RESET}（未检测到可执行 cloudflared 内核）" "$label_width"
     return 0
   fi
   cf_ver=$("$cf_bin" --version 2>/dev/null | awk '{print $3; exit}')
@@ -7136,11 +7152,11 @@ show_cloudflared_pqc_status(){
   fi
 
   if [ "$pqc_godebug_blocked" = yes ]; then
-    kv_row "Argo 后量子加密：" "${C_RED}存在异常 ✗${C_RESET}（运行中 cloudflared 带有 GODEBUG=tlsmlkem=0，请重启 Argo 服务）" "$label_width"
+    pqc_emit_line "$mode" "Argo" "${C_RED}存在异常 ✗${C_RESET}（运行中 cloudflared 带有 GODEBUG=tlsmlkem=0，请重启 Argo 服务）" "$label_width"
   elif [ -n "$cf_pid" ]; then
-    kv_row "Argo 后量子加密：" "${C_GREEN}已就绪 ✓${C_RESET}（CF 边缘默认 X25519MLKEM768${inner_note}；cloudflared${cf_ver:+ $cf_ver}${cf_go:+ / $cf_go}，未见 GODEBUG 禁用项）" "$label_width"
+    pqc_emit_line "$mode" "Argo" "${C_GREEN}已就绪 ✓${C_RESET}（CF 边缘默认 X25519MLKEM768${inner_note}；cloudflared${cf_ver:+ $cf_ver}${cf_go:+ / $cf_go}，未见 GODEBUG 禁用项）" "$label_width"
   else
-    kv_row "Argo 后量子加密：" "${C_YELLOW}进程未运行${C_RESET}（cloudflared${cf_ver:+ $cf_ver}${inner_note}）" "$label_width"
+    pqc_emit_line "$mode" "Argo" "${C_YELLOW}进程未运行${C_RESET}（cloudflared${cf_ver:+ $cf_ver}${inner_note}）" "$label_width"
   fi
   return 0
 }
@@ -9887,7 +9903,7 @@ else
 fi
 
 echo "NaiveProxy(Caddy) 已部署：https://$naive"
-show_caddy_pqc_status 18 "$naive"
+show_caddy_pqc_status 18 "$naive" inline
 }
 
 #============================================================
@@ -12982,13 +12998,9 @@ kstat(){
   fi
 }
 kstat "Sing-box"    "$HOME/agsbx/sing-box"    "$HOME/agsbx/sb.json"      'agsbx/sing-box'    sb   "$HOME/agsbx/sing-box.log"
-[ ! -s "$HOME/agsbx/sb.json" ] || show_singbox_pqc_status 18
 kstat "Xray"        "$HOME/agsbx/xray"        "$HOME/agsbx/xr.json"      'agsbx/xray'        xray "$HOME/agsbx/xray.log"
-[ ! -s "$HOME/agsbx/xr.json" ] || show_xray_pqc_status 18
 kstat "Caddy"       "$HOME/agsbx/caddy"       "$HOME/agsbx/Caddyfile"    'agsbx/caddy'       caddy "$HOME/agsbx/caddy.log"
-[ ! -s "$HOME/agsbx/Caddyfile" ] || show_caddy_pqc_status 18
 kstat "Cloudflared" "$HOME/agsbx/cloudflared" "$HOME/agsbx/argoport.log" 'agsbx/cloudflared' argo "$HOME/agsbx/argo.log"
-show_cloudflared_pqc_status 18
 if [ -f "$HOME/agsbx/mita_managed" ]; then
   if [ ! -s "$HOME/agsbx/mita.json" ]; then
     kv_row "Mita：" "${C_DIM}已安装但未启用（执行 mieru=y agsbx rep 可重新启用）${C_RESET}" 18
@@ -13030,6 +13042,10 @@ if secondary_saved_protocol_is_selected naive; then
   fi
 fi
 show_secondary_backend_status
+if has_pqc_checked_cores; then
+  subsection "后量子加密状态"
+  show_all_pqc_status 18
+fi
 }
 # 从磁盘已保存的 xr.json / sb.json 路由规则准确判定各内核默认出站是否走 WARP（both / v4 / v6 / direct）。
 core_warp_route_mode(){
@@ -14913,9 +14929,9 @@ kctl(){
          { ! pidof systemd >/dev/null 2>&1 && agsbx_component_running "${bin##*/}"; }; then
         [ "$action" = start ] && echo "${name}：已启动 ✓" || echo "${name}：已重启 ✓"
         case "$kernel" in
-          xray)  show_xray_pqc_status 18 ;;
-          sb)    show_singbox_pqc_status 18 ;;
-          caddy) show_caddy_pqc_status 18 ;;
+          xray)  show_xray_pqc_status 18 inline ;;
+          sb)    show_singbox_pqc_status 18 inline ;;
+          caddy) show_caddy_pqc_status 18 "" inline ;;
         esac
       else
         echo "${name}：${action} 后进程未起来 ✗，请查看日志定位原因："
@@ -14957,7 +14973,7 @@ kctl(){
           }
         fi
         echo "Caddy：配置校验通过，已热重载（连接不断）✓"
-        show_caddy_pqc_status 18
+        show_caddy_pqc_status 18 "" inline
       else
         echo "${name}：不支持未经状态确认的热重载，请使用 restart。"; return 1
       fi ;;
@@ -15093,7 +15109,11 @@ for kv in "xray:Xray:$HOME/agsbx/xray:$HOME/agsbx/xr.json" \
   printf "  %-12s %-7s %-7s %-11s %-9s %-6s\n" "$label" "$pid" "$cpu" "$rss" "$up" "${conn:-0}"
 done
 [ "$any" = 0 ] && note_line "各内核进程均未运行。"
-show_all_pqc_status 18
+if has_pqc_checked_cores; then
+  echo
+  printf '%s\n' "${C_GREEN}${C_BOLD}【后量子加密】${C_RESET}"
+  show_all_pqc_status 12
+fi
 echo
 printf '%s\n' "${C_GREEN}${C_BOLD}【系统概况】${C_RESET}"
 kv_row "系统负载：" "$(awk '{print $1", "$2", "$3}' /proc/loadavg 2>/dev/null)（1 / 5 / 15 分钟）" 12
@@ -15348,8 +15368,10 @@ if ! verify_install_required_components yes; then
   exit 1
 fi
 rep_commit_transaction || exit 1
-subsection "后量子加密状态检测"
-show_all_pqc_status 18
+if has_pqc_checked_cores; then
+  subsection "后量子加密状态"
+  show_all_pqc_status 18
+fi
 printf '\n%s\n' "${C_GREEN}${C_BOLD}Airgosbx 必需组件的本地启动检查通过；客户端连通性仍需确认。${C_RESET}"
 sleep 2
 showmode
