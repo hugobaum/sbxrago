@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.3 (20261203.03)'
+AIRGOSBX_VERSION='v1.3.3 (20261203.04)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -3850,6 +3850,101 @@ show_deps_check(){
   fi
 }
 
+# 只读提取 OpenSSH 公钥文件中的算法类型（对 RSA/DSA 额外仅提取位数）；
+# 绝不读取私钥，也不在管道之外保留或输出任何公钥本体、指纹或备注。
+ssh_pubkey_file_types(){
+  local file="$1" out=""
+  [ -r "$file" ] && [ -s "$file" ] || return 0
+  if command -v ssh-keygen >/dev/null 2>&1; then
+    out=$(ssh-keygen -lf "$file" 2>/dev/null | awk '
+      /^[0-9]+[[:space:]]+/ {
+        bits = $1
+        if (match($0, /\([^()]+\)[[:space:]]*$/)) {
+          t = substr($0, RSTART + 1, RLENGTH - 2)
+          sub(/[[:space:]]*$/, "", t)
+          sub(/\)$/, "", t)
+          if (t != "") print toupper(t) "|" bits
+        }
+      }
+    ')
+  fi
+  if [ -z "$out" ]; then
+    out=$(awk '
+      /^[[:space:]]*($|#)/ { next }
+      {
+        if (match($0, /(^|[[:space:]])(sk-ssh-ed25519@openssh\.com|sk-ssh-ed25519-cert-v01@openssh\.com|ssh-ed25519-cert-v01@openssh\.com|ssh-ed25519|ssh-mldsa44-ed25519-cert-v01@openssh\.com|ssh-mldsa44-ed25519@openssh\.com|ssh-mldsa44-ed25519|ssh-rsa-cert-v01@openssh\.com|ssh-rsa|sk-ecdsa-sha2-nistp256@openssh\.com|sk-ecdsa-sha2-nistp256-cert-v01@openssh\.com|ecdsa-sha2-nistp(256|384|521)(-cert-v01@openssh\.com)?|ssh-dss(-cert-v01@openssh\.com)?)([[:space:]]|$)/)) {
+          tok = substr($0, RSTART, RLENGTH)
+          gsub(/^[[:space:]]+|[[:space:]]+$/, "", tok)
+          if (tok == "ssh-ed25519") print "ED25519|0"
+          else if (tok == "sk-ssh-ed25519@openssh.com") print "ED25519-SK|0"
+          else if (tok == "ssh-ed25519-cert-v01@openssh.com") print "ED25519-CERT|0"
+          else if (tok == "sk-ssh-ed25519-cert-v01@openssh.com") print "ED25519-SK-CERT|0"
+          else if (tok ~ /^ssh-mldsa44-ed25519/) print "MLDSA44-ED25519|0"
+          else if (tok == "ssh-rsa") print "RSA|0"
+          else if (tok == "ssh-rsa-cert-v01@openssh.com") print "RSA-CERT|0"
+          else if (tok ~ /^sk-ecdsa-/) print "ECDSA-SK|0"
+          else if (tok ~ /^ecdsa-sha2-/) print "ECDSA|0"
+          else if (tok ~ /^ssh-dss/) print "DSA|0"
+        }
+      }
+    ' "$file" 2>/dev/null)
+  fi
+  [ -n "$out" ] && printf '%s\n' "$out"
+}
+
+ssh_format_pubkey_summary(){
+  local raw="$1" with_counts="${2:-yes}"
+  awk -F'|' -v wc="$with_counts" '
+    NF >= 1 && $1 != "" {
+      t = $1; b = ($2 + 0)
+      lbl = tolower(t)
+      tier = "legacy"
+      if (t == "ED25519") { lbl = "ssh-ed25519"; tier = "rec" }
+      else if (t == "ED25519-SK") { lbl = "ed25519-sk"; tier = "rec" }
+      else if (t == "ED25519-CERT") { lbl = "ssh-ed25519-cert"; tier = "rec" }
+      else if (t == "ED25519-SK-CERT") { lbl = "ed25519-sk-cert"; tier = "rec" }
+      else if (t ~ /^MLDSA44-ED25519/) { lbl = "ssh-mldsa44-ed25519"; tier = "rec" }
+      else if (t == "RSA" || t == "RSA-CERT") {
+        lbl = (t == "RSA-CERT" ? "ssh-rsa-cert" : "ssh-rsa")
+        if (b > 0) lbl = lbl "(" b "位)"
+        tier = (b > 0 && b < 3072) ? "weak" : "legacy"
+      }
+      else if (t == "ECDSA" || t == "ECDSA-CERT") {
+        lbl = (t == "ECDSA-CERT" ? "ecdsa-cert" : "ecdsa")
+        tier = "legacy"
+      }
+      else if (t == "ECDSA-SK" || t == "ECDSA-SK-CERT") {
+        lbl = "ecdsa-sk"; tier = "legacy"
+      }
+      else if (t == "DSA" || t == "DSA-CERT") {
+        lbl = "ssh-dss(DSA)"; tier = "weak"
+      }
+      if (!(lbl in cnt)) order[++n] = lbl
+      cnt[lbl]++
+      if (tier == "rec") has_rec = 1
+      else if (tier == "weak") has_weak = 1
+      else has_legacy = 1
+      total++
+    }
+    END {
+      if (total == 0) exit
+      out = ""
+      for (i = 1; i <= n; i++) {
+        k = order[i]
+        item = (wc == "yes" ? k " × " cnt[k] : k)
+        out = (out == "" ? item : out ", " item)
+      }
+      if (has_weak) grade = "weak"
+      else if (has_rec && !has_legacy) grade = "all_rec"
+      else if (has_rec && has_legacy) grade = "mixed_rec"
+      else grade = "legacy_ok"
+      print grade "|" total "|" out
+    }
+  ' <<EOF
+$raw
+EOF
+}
+
 show_crypto_ssh_check(){
   ensure_pkg_cache_loaded
   local pm="$PKG_CACHE_PM"
@@ -3857,7 +3952,10 @@ show_crypto_ssh_check(){
   local tls_groups="" matched_groups="" g=""
   local sshd_bin="" ssh_bin="" sshd_ver="" ssh_ver=""
   local sshd_pkg="" ssh_pkg="" sshd_rec="" ssh_rec="" sshd_inst="" sshd_cand="" sshd_state="" ssh_inst="" ssh_cand="" ssh_state=""
-  local ssh_upd_parts="" sshd_kex="" ssh_kex="" kex_src="" kex_scope="" ssh_keys="" ssh_pqc_note="" ssh_key_note=""
+  local ssh_upd_parts="" sshd_cfg="" sshd_kex="" ssh_kex="" kex_src="" kex_scope="" ssh_keys="" ssh_pqc_note=""
+  local auth_files="" auth_seen=" " auth_raw="" auth_entry="" auth_path="" auth_real="" auth_user="" auth_home=""
+  local auth_res="" auth_grade="" auth_total="" auth_summary="" auth_verdict="" pq_key_hint=""
+  local host_files="" host_seen=" " host_raw="" host_path="" host_real="" host_res="" _hg="" _ht="" host_summary=""
 
   subsection "OpenSSL 与 OpenSSH 检测"
 
@@ -3933,7 +4031,8 @@ show_crypto_ssh_check(){
   fi
 
   if [ -n "$sshd_bin" ] && is_root; then
-    sshd_kex=$("$sshd_bin" -T 2>/dev/null | awk '$1=="kexalgorithms"{print $2; exit}')
+    sshd_cfg=$("$sshd_bin" -T 2>/dev/null)
+    sshd_kex=$(printf '%s\n' "$sshd_cfg" | awk '$1=="kexalgorithms"{print $2; exit}')
   fi
   if [ -n "$ssh_bin" ]; then
     ssh_kex=$("$ssh_bin" -Q kex 2>/dev/null | tr '\n' ',')
@@ -3965,15 +4064,96 @@ show_crypto_ssh_check(){
     kv_row "OpenSSH 后量子：" "$ssh_pqc_note" 18
   fi
 
+  # 3) 检测本机实际配置的登录公钥类型（仅提取算法类型与 RSA 位数，绝不输出公钥内容/指纹/备注）
   if [ -n "$ssh_keys" ]; then
     if printf '%s\n' "$ssh_keys" | grep -qx 'ssh-mldsa44-ed25519'; then
-      ssh_key_note="支持 ssh-ed25519 与正式混合后量子密钥 ssh-mldsa44-ed25519（OpenSSH 10.6+）"
+      pq_key_hint="；本机 OpenSSH 10.6+ 已支持混合后量子密钥 ssh-mldsa44-ed25519"
     elif printf '%s\n' "$ssh_keys" | grep -qx 'ssh-mldsa44-ed25519@openssh.com'; then
-      ssh_key_note="推荐 ssh-ed25519（含 10.4/10.5 实验性 ssh-mldsa44-ed25519@openssh.com，暂不建议生成）"
-    elif printf '%s\n' "$ssh_keys" | grep -qx 'ssh-ed25519'; then
-      ssh_key_note="推荐 ssh-ed25519（当前版本不含后量子签名密钥，日常登入继续用 ed25519 即可）"
+      pq_key_hint="；当前版仅含实验性 mldsa44-ed25519@openssh.com，暂不建议生成"
     fi
-    [ -n "$ssh_key_note" ] && kv_row "OpenSSH 密钥：" "$ssh_key_note" 18
+  fi
+
+  auth_user=$(id -un 2>/dev/null || echo root)
+  auth_home="$HOME"
+  if [ -n "$sshd_cfg" ]; then
+    auth_files=$(printf '%s\n' "$sshd_cfg" | awk '$1=="authorizedkeysfile"{for(i=2;i<=NF;i++) if($i!="none") print $i}')
+  fi
+  [ -n "$auth_files" ] || auth_files=".ssh/authorized_keys
+.ssh/authorized_keys2"
+
+  while IFS= read -r auth_entry; do
+    [ -n "$auth_entry" ] || continue
+    auth_path="${auth_entry//%h/$auth_home}"
+    auth_path="${auth_path//%u/$auth_user}"
+    case "$auth_path" in
+      *%*) continue ;;
+      /*) ;;
+      *) auth_path="${auth_home}/${auth_path}" ;;
+    esac
+    [ -r "$auth_path" ] && [ -s "$auth_path" ] || continue
+    auth_real=$(readlink -f "$auth_path" 2>/dev/null || printf '%s' "$auth_path")
+    case "$auth_seen" in *"|${auth_real}|"*) continue ;; esac
+    auth_seen="${auth_seen}|${auth_real}|"
+    auth_raw="${auth_raw}$(ssh_pubkey_file_types "$auth_path")
+"
+  done <<EOF
+$auth_files
+EOF
+
+  # 若以 sudo 运行且 root 无授权公钥，仅回退检查当前 sudo 调用者的 authorized_keys
+  if [ -z "$(printf '%s' "$auth_raw" | tr -d '[:space:]')" ] && is_root && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+    auth_home=$(awk -F: -v u="$SUDO_USER" '$1==u{print $6; exit}' /etc/passwd 2>/dev/null)
+    if [ -n "$auth_home" ] && [ -d "$auth_home" ]; then
+      auth_user="$SUDO_USER"
+      for auth_entry in "$auth_home/.ssh/authorized_keys" "$auth_home/.ssh/authorized_keys2"; do
+        [ -r "$auth_entry" ] && [ -s "$auth_entry" ] || continue
+        auth_real=$(readlink -f "$auth_entry" 2>/dev/null || printf '%s' "$auth_entry")
+        case "$auth_seen" in *"|${auth_real}|"*) continue ;; esac
+        auth_seen="${auth_seen}|${auth_real}|"
+        auth_raw="${auth_raw}$(ssh_pubkey_file_types "$auth_entry")
+"
+      done
+    fi
+  fi
+
+  auth_res=$(ssh_format_pubkey_summary "$auth_raw" yes)
+  if [ -n "$auth_res" ]; then
+    IFS='|' read -r auth_grade auth_total auth_summary <<< "$auth_res"
+    case "$auth_grade" in
+      all_rec)   auth_verdict="${C_GREEN}已配置${C_RESET} ${auth_summary}（已符合推荐类型 ✓${pq_key_hint}；仅统计类型，不输出公钥内容）" ;;
+      mixed_rec) auth_verdict="${C_GREEN}已配置${C_RESET} ${auth_summary}（已含推荐类型 ✓，其余旧类型可按需清理${pq_key_hint}）" ;;
+      legacy_ok) auth_verdict="${C_GREEN}已配置${C_RESET} ${auth_summary}（当前可用，后续新建建议优先 ssh-ed25519${pq_key_hint}）" ;;
+      weak)      auth_verdict="${C_YELLOW}已配置${C_RESET} ${auth_summary}（含较弱或老旧密钥，建议更换为 ssh-ed25519）" ;;
+    esac
+    kv_row "OpenSSH 登录钥：" "$auth_verdict" 18
+  elif [ -n "$sshd_bin" ] || [ -n "$ssh_bin" ]; then
+    kv_row "OpenSSH 登录钥：" "${C_YELLOW}未检测到授权公钥${C_RESET}（${auth_user} 的 authorized_keys 为空或不存在；建议配置 ssh-ed25519 公钥登录）" 18
+  fi
+
+  # 4) 检测 VPS 主机公钥类型（仅读取 .pub 公钥算法类型，不触碰私钥）
+  if [ -n "$sshd_cfg" ]; then
+    host_files=$(printf '%s\n' "$sshd_cfg" | awk '$1=="hostkey"{print $2 ".pub"}')
+  fi
+  if [ -z "$host_files" ]; then
+    for host_path in /etc/ssh/ssh_host_*_key.pub; do
+      [ -r "$host_path" ] && host_files="${host_files}${host_path}
+"
+    done
+  fi
+  while IFS= read -r host_path; do
+    [ -r "$host_path" ] && [ -s "$host_path" ] || continue
+    host_real=$(readlink -f "$host_path" 2>/dev/null || printf '%s' "$host_path")
+    case "$host_seen" in *"|${host_real}|"*) continue ;; esac
+    host_seen="${host_seen}|${host_real}|"
+    host_raw="${host_raw}$(ssh_pubkey_file_types "$host_path")
+"
+  done <<EOF
+$host_files
+EOF
+  host_res=$(ssh_format_pubkey_summary "$host_raw" no)
+  if [ -n "$host_res" ]; then
+    IFS='|' read -r _hg _ht host_summary <<< "$host_res"
+    kv_row "OpenSSH 主机钥：" "${host_summary}（VPS 主机公钥，仅显示类型）" 18
   fi
 }
 
