@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.3 (20261204)'
+AIRGOSBX_VERSION='v1.3.3 (20261204.01)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -10374,8 +10374,6 @@ cat > "$caddyfile_tmp" <<EOF
 {
   # 认证代理请求必须最先进入 forward_proxy；未认证请求再落到后面的统一伪装站路由。
   order forward_proxy first
-  # 对齐 CNSA 1.0 与 Chrome 2027 建议，新签服务器证书私钥使用 ECDSA P-384。
-  key_type p384
   # 管理 API 仅绑定在 /root/agsbx 的权限化 Unix socket；不再暴露默认 localhost:2019。
   admin ${caddy_admin_address}|0600
   storage file_system "$HOME/agsbx/caddy_storage"
@@ -10384,7 +10382,9 @@ cat > "$caddyfile_tmp" <<EOF
   }
 }
 :443, $naive {
-  tls $naivemail
+  tls $naivemail {
+    key_type p384
+  }
   encode
 
   # 1. 防收录标记与基础指纹收敛；保留 Caddy 默认 Server 头以对齐常见 Caddy 站点外观。
