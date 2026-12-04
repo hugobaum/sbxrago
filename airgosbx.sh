@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.3 (20261203.04)'
+AIRGOSBX_VERSION='v1.3.3 (20261204)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -7324,6 +7324,32 @@ cert_mode_now=$(cat "$HOME/agsbx/cert_mode" 2>/dev/null)
 cert_source_now=$(cat "$HOME/agsbx/cert_source" 2>/dev/null)
 cert_issuer=$(openssl x509 -noout -issuer -in "$cert_file" 2>/dev/null | sed 's/^issuer=//')
 cert_subject=$(openssl x509 -noout -subject -in "$cert_file" 2>/dev/null | sed 's/^subject=//')
+cert_key_algo=$(openssl x509 -noout -text -in "$cert_file" 2>/dev/null | awk '
+  /Public Key Algorithm:/ {
+    alg = $0; sub(/^.*Public Key Algorithm:[[:space:]]*/, "", alg)
+  }
+  /Public-Key:/ && match($0, /\([0-9]+ bit\)/) {
+    bits = substr($0, RSTART + 1, RLENGTH - 2)
+  }
+  /ASN1 OID:/ {
+    oid = $0; sub(/^.*ASN1 OID:[[:space:]]*/, "", oid)
+  }
+  /NIST CURVE:/ {
+    curve = $0; sub(/^.*NIST CURVE:[[:space:]]*/, "", curve)
+  }
+  END {
+    if (alg == "id-ecPublicKey") {
+      if (curve != "" && oid != "") print "ECDSA " curve " (" oid ")"
+      else if (oid != "") print "ECDSA (" oid ")"
+      else if (bits != "") print "ECDSA (" bits ")"
+      else print "ECDSA"
+    } else if (alg == "rsaEncryption") {
+      print (bits != "" ? "RSA (" bits ")" : "RSA")
+    } else if (alg != "") {
+      print (bits != "" ? alg " (" bits ")" : alg)
+    }
+  }
+')
 cert_not_before=$(openssl x509 -noout -startdate -in "$cert_file" 2>/dev/null | sed 's/^notBefore=//')
 cert_not_after=$(openssl x509 -noout -enddate -in "$cert_file" 2>/dev/null | sed 's/^notAfter=//')
 cert_serial=$(openssl x509 -noout -serial -in "$cert_file" 2>/dev/null | sed 's/^serial=//')
@@ -7351,6 +7377,7 @@ case "$cert_mode_now" in
   *)          kv_row "签发方式：" "未知" 18 ;;
 esac
 kv_row "颁发机构：" "${cert_issuer:-未知}" 18
+kv_row "密钥算法：" "${cert_key_algo:-未知}" 18
 kv_row "证书主体：" "${cert_subject:-未知}" 18
 kv_row "有效期开始：" "${cert_not_before:-未知}" 18
 kv_row "有效期结束：" "${cert_not_after:-未知}" 18
@@ -7915,7 +7942,7 @@ setup_selfsigned_certificate(){
     mkdir -p "$directory" || return 1
     tmp=$(mktemp -d "$directory/.new.XXXXXX") || return 1
     identifier="$(openssl rand -hex 8).invalid"
-    if ! openssl ecparam -genkey -name prime256v1 -out "$tmp/key" \
+    if ! openssl ecparam -genkey -name secp384r1 -out "$tmp/key" \
       || ! openssl req -new -x509 -days 36500 -key "$tmp/key" -out "$tmp/cert" -subj "/CN=$identifier" -addext "subjectAltName=DNS:$identifier" \
       || ! validate_certificate_bundle "$tmp/cert" "$tmp/key" selfsigned "$identifier"; then
       rm -rf -- "$tmp"; return 1
@@ -8831,7 +8858,7 @@ if [ "$ca_status" -ne 0 ]; then
   return 10
 fi
 
-issue_args=(--home "$acme_home" --issue --server "$ca_server" --keylength ec-256)
+issue_args=(--home "$acme_home" --issue --server "$ca_server" --keylength ec-384)
 case "$mode" in
   ip)
     issue_args+=(--standalone --certificate-profile shortlived --days 4)
@@ -10347,6 +10374,8 @@ cat > "$caddyfile_tmp" <<EOF
 {
   # 认证代理请求必须最先进入 forward_proxy；未认证请求再落到后面的统一伪装站路由。
   order forward_proxy first
+  # 对齐 CNSA 1.0 与 Chrome 2027 建议，新签服务器证书私钥使用 ECDSA P-384。
+  key_type p384
   # 管理 API 仅绑定在 /root/agsbx 的权限化 Unix socket；不再暴露默认 localhost:2019。
   admin ${caddy_admin_address}|0600
   storage file_system "$HOME/agsbx/caddy_storage"
