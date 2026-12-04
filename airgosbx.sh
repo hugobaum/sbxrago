@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.3 (20261203.02)'
+AIRGOSBX_VERSION='v1.3.3 (20261203.03)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -2013,6 +2013,7 @@ vrow "del"      "卸载 agsbx（清进程/服务/定时任务/文件）" 10
 vg "② 查看 / 信息"
 vrow "list"     "只读展示节点与已发布订阅（ippz=4或6 可只看单栈）" 10
 vrow "status"   "内核资源 + 流量监控（别名 stats / top）" 10
+vrow "check"    "只读检测 VPS 配置、依赖版本/更新、OpenSSL 与 OpenSSH（别名 env）" 10
 vrow "vars"     "变量速查表" 10
 vrow "cmds"     "命令速查表（本表）" 10
 vrow "help"     "完整帮助（vars + cmds）" 10
@@ -2044,7 +2045,7 @@ case "$1" in
   help|--help|-h)     showvars; showcmds; exit 0 ;;
 esac
 
-if ! is_root; then
+if ! is_root && [ "$1" != check ] && [ "$1" != env ]; then
   echo "安全保护：部署 airgosbx 脚本需要 root 系统权限以注册系统服务（systemd/openrc）或执行依赖项更新！请使用 sudo 或以 root 身份运行本脚本。"
   exit 1
 fi
@@ -3257,7 +3258,7 @@ esac
 [ -z "${xvargopt+x}" ] || { xvargo=yes; vmag=yes; }
 case "$1" in
   ''|rep) validate_xray_options || exit 1 ;;
-  del|list|status|stats|top|update|res|cert|start|stop|restart|reload|upx|ups|downx|downs|__cert_renew|__cert_reload|__restore_hops) ;;
+  del|list|status|stats|top|check|env|update|res|cert|start|stop|restart|reload|upx|ups|downx|downs|__cert_renew|__cert_reload|__restore_hops) ;;
   *) echo "错误：未知命令 $1，请使用 agsbx help。"; exit 1 ;;
 esac
 # 布尔开关 sub 归一化：仅 sub=y/yes/1 视为显式启用，其余值或空/未设一律=关闭，统一规范（禁用 sub=on 之类写法）。
@@ -3310,7 +3311,7 @@ if [ "$1" = "rep" ]; then
 [ -n "$naive" ] || [ "$mierup" = yes ] || [ "$vwp" = yes ] || [ "$sop" = yes ] || [ "$vxp" = yes ] || [ "$ssp" = yes ] || [ "$vlp" = yes ] || [ "$vmp" = yes ] || [ "$hyp" = yes ] || [ "$tup" = yes ] || [ "$xhp" = yes ] || [ "$anp" = yes ] || [ "$arp" = yes ] || [ "$xhyp" = yes ] || [ "$xdns" = yes ] || [ "$xicp" = yes ] || [ "$xdrp" = yes ] || [ "$xvcdn" = yes ] || [ "$xvargo" = yes ] || { echo "提示：rep重置协议时，请在脚本前至少设置一个协议变量哦! 💣"; exit; }
 fi
 else
-[ "$1" = "del" ] || [ "$1" = cert ] || [ "$1" = __cert_renew ] || [ -n "$naive" ] || [ "$mierup" = yes ] || [ "$vwp" = yes ] || [ "$sop" = yes ] || [ "$vxp" = yes ] || [ "$ssp" = yes ] || [ "$vlp" = yes ] || [ "$vmp" = yes ] || [ "$hyp" = yes ] || [ "$tup" = yes ] || [ "$xhp" = yes ] || [ "$anp" = yes ] || [ "$arp" = yes ] || [ "$xhyp" = yes ] || [ "$xdns" = yes ] || [ "$xicp" = yes ] || [ "$xdrp" = yes ] || [ "$xvcdn" = yes ] || [ "$xvargo" = yes ] || { echo "提示：未安装airgosbx脚本，请在脚本前至少设置一个协议变量哦！💣"; exit; }
+[ "$1" = "del" ] || [ "$1" = cert ] || [ "$1" = __cert_renew ] || [ "$1" = check ] || [ "$1" = env ] || [ -n "$naive" ] || [ "$mierup" = yes ] || [ "$vwp" = yes ] || [ "$sop" = yes ] || [ "$vxp" = yes ] || [ "$ssp" = yes ] || [ "$vlp" = yes ] || [ "$vmp" = yes ] || [ "$hyp" = yes ] || [ "$tup" = yes ] || [ "$xhp" = yes ] || [ "$anp" = yes ] || [ "$arp" = yes ] || [ "$xhyp" = yes ] || [ "$xdns" = yes ] || [ "$xicp" = yes ] || [ "$xdrp" = yes ] || [ "$xvcdn" = yes ] || [ "$xvargo" = yes ] || { echo "提示：未安装airgosbx脚本，请在脚本前至少设置一个协议变量哦！💣"; exit; }
 fi
 uuid=${uuid:-''}
 obfs_pass=${obfs_pass:-''}
@@ -3400,7 +3401,7 @@ agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/he
 showmode(){
 subsection "核心命令速查"
 kv_row "主脚本："   "bash <(curl -Ls $agsbxurl)  或  bash <(wget -qO- $agsbxurl)" 12
-kv_row "查看信息：" "agsbx list（节点与订阅） ｜ agsbx status（资源/流量）" 12
+kv_row "查看信息：" "agsbx list（节点与订阅） ｜ agsbx status（资源/流量） ｜ agsbx check（环境/依赖/SSH）" 12
 kv_row "重置维护：" "变量组 agsbx rep（重置） ｜ agsbx cert（证书维护）" 12
 kv_row "脚本管理：" "agsbx update（更新脚本） ｜ agsbx del（卸载）" 12
 kv_row "内核启停：" "agsbx start｜stop｜restart｜reload [xray｜sb｜caddy｜mita｜all]" 12
@@ -3435,32 +3436,557 @@ amd64|x86_64) cpu=amd64;;
 esac
 umask 077
 argo_token_file="$HOME/agsbx/sbargotoken.log"
+# 识别系统包管理器（只读，不修改系统）
+detect_pkg_manager(){
+  if command -v apt-get >/dev/null 2>&1; then echo apt
+  elif command -v dnf >/dev/null 2>&1; then echo dnf
+  elif command -v yum >/dev/null 2>&1; then echo yum
+  elif command -v pacman >/dev/null 2>&1; then echo pacman
+  elif command -v apk >/dev/null 2>&1; then echo apk
+  elif command -v zypper >/dev/null 2>&1; then echo zypper
+  fi
+}
+
+# 取某命令在当前包管理器下的包名（差异项分系处理，其余与命令同名）
+dep_pkg_name(){
+  local pm="$1" cmd="$2"
+  case "$cmd" in
+    ip|ss)   case "$pm" in dnf|yum) echo iproute ;; *) echo iproute2 ;; esac ;;
+    pgrep)   case "$pm" in dnf|yum|pacman) echo procps-ng ;; *) echo procps ;; esac ;;
+    crontab) case "$pm" in apt) echo cron ;; dnf|yum|pacman) echo cronie ;; zypper) echo cron ;; *) echo "" ;; esac ;;
+    xz)      case "$pm" in apt) echo xz-utils ;; *) echo xz ;; esac ;;
+    flock)   echo util-linux ;;
+    busybox) case "$pm" in apk) echo busybox-extras ;; *) echo busybox ;; esac ;;
+    sshd)    case "$pm" in pacman) echo openssh ;; *) echo openssh-server ;; esac ;;
+    ssh)     case "$pm" in dnf|yum) echo openssh-clients ;; pacman|zypper) echo openssh ;; *) echo openssh-client ;; esac ;;
+    *)       echo "$cmd" ;;
+  esac
+}
+
+# 只读包缓存状态（不执行 apt update / dnf makecache / pacman -Sy / apk update）
+PKG_CACHE_LOADED=no
+PKG_CACHE_PM=""
+PKG_CACHE_READY=unknown
+PKG_CACHE_ROWS=""
+deps_check_shown=no
+
+pkg_cache_collect(){
+  local pm="$1"; shift
+  local raw="" line="" pkg="" inst="" cand="" state="" rc=0
+  local rpm_inst="" pm_upd="" pac_inst="" pac_cand="" apk_upd="" zyp_upd="" cmp=""
+  PKG_CACHE_PM="$pm"
+  PKG_CACHE_READY=unknown
+  PKG_CACHE_ROWS=""
+  [ -n "$pm" ] || { PKG_CACHE_READY=none; return 0; }
+  [ "$#" -gt 0 ] || return 0
+  case "$pm" in
+    apt)
+      if find /var/lib/apt/lists -maxdepth 1 -type f -name '*_Packages*' 2>/dev/null | grep -q .; then
+        PKG_CACHE_READY=yes
+      else
+        PKG_CACHE_READY=empty
+      fi
+      raw=$(LC_ALL=C apt-cache policy "$@" 2>/dev/null | awk '
+        /^[^[:space:]][^:]*:$/ {
+          if (pkg != "") print pkg "|" inst "|" cand
+          pkg = $1; sub(/:$/, "", pkg); inst = ""; cand = ""
+          next
+        }
+        /^[[:space:]]+Installed:/ {
+          v = $2; if (v == "(none)") v = ""; inst = v; next
+        }
+        /^[[:space:]]+Candidate:/ {
+          v = $2; if (v == "(none)") v = ""; cand = v; next
+        }
+        END { if (pkg != "") print pkg "|" inst "|" cand }
+      ')
+      while IFS='|' read -r pkg inst cand; do
+        [ -n "$pkg" ] || continue
+        if [ -z "$inst" ]; then
+          state=not_installed
+        elif [ "$PKG_CACHE_READY" != yes ] || [ -z "$cand" ]; then
+          state=nocache
+        elif [ "$inst" = "$cand" ]; then
+          state=latest
+        elif dpkg --compare-versions "$cand" gt "$inst" 2>/dev/null; then
+          state=upgradable
+        elif dpkg --compare-versions "$inst" gt "$cand" 2>/dev/null; then
+          state=newer_local
+        else
+          state=latest
+        fi
+        PKG_CACHE_ROWS="${PKG_CACHE_ROWS}${pkg}|${inst}|${cand}|${state}
+"
+      done <<EOF
+$raw
+EOF
+      ;;
+    dnf|yum)
+      rpm_inst=$(rpm -q --qf '%{NAME}|%{VERSION}-%{RELEASE}\n' "$@" 2>/dev/null | grep -v 'is not installed')
+      pm_upd=$(LC_ALL=C "$pm" -C -q check-update "$@" 2>/dev/null)
+      rc=$?
+      if [ "$rc" = 0 ] || [ "$rc" = 100 ]; then
+        PKG_CACHE_READY=yes
+      else
+        PKG_CACHE_READY=empty
+        pm_upd=""
+      fi
+      pm_upd=$(printf '%s\n' "$pm_upd" | awk '
+        /^(Obsoleting|Security:)/ { exit }
+        NF >= 3 && $1 ~ /\./ {
+          n = $1; sub(/\.[^.]+$/, "", n)
+          print n "|" $2
+        }
+      ')
+      for pkg in "$@"; do
+        inst=$(printf '%s\n' "$rpm_inst" | awk -F'|' -v p="$pkg" '$1==p{print $2; exit}')
+        cand=$(printf '%s\n' "$pm_upd" | awk -F'|' -v p="$pkg" '$1==p{print $2; exit}')
+        if [ -z "$inst" ]; then
+          state=not_installed
+        elif [ -n "$cand" ]; then
+          state=upgradable
+        elif [ "$PKG_CACHE_READY" = yes ]; then
+          state=latest
+        else
+          state=nocache
+        fi
+        PKG_CACHE_ROWS="${PKG_CACHE_ROWS}${pkg}|${inst}|${cand}|${state}
+"
+      done
+      ;;
+    pacman)
+      if ls /var/lib/pacman/sync/*.db >/dev/null 2>&1; then
+        PKG_CACHE_READY=yes
+      else
+        PKG_CACHE_READY=empty
+      fi
+      pac_inst=$(pacman -Q "$@" 2>/dev/null)
+      if [ "$PKG_CACHE_READY" = yes ]; then
+        pac_cand=$(LC_ALL=C pacman -Si "$@" 2>/dev/null | awk '
+          /^Name[[:space:]]*:/ { n=$NF; next }
+          /^Version[[:space:]]*:/ { if (n != "") { print n "|" $NF; n="" } }
+        ')
+      fi
+      for pkg in "$@"; do
+        inst=$(printf '%s\n' "$pac_inst" | awk -v p="$pkg" '$1==p{print $2; exit}')
+        cand=$(printf '%s\n' "$pac_cand" | awk -F'|' -v p="$pkg" '$1==p{print $2; exit}')
+        if [ -z "$inst" ]; then
+          state=not_installed
+        elif [ "$PKG_CACHE_READY" != yes ] || [ -z "$cand" ]; then
+          state=nocache
+        elif [ "$inst" = "$cand" ]; then
+          state=latest
+        else
+          cmp=$(command vercmp "$cand" "$inst" 2>/dev/null || echo 0)
+          if [ "${cmp:-0}" -gt 0 ] 2>/dev/null; then
+            state=upgradable
+          elif [ "${cmp:-0}" -lt 0 ] 2>/dev/null; then
+            state=newer_local
+          else
+            state=latest
+          fi
+        fi
+        PKG_CACHE_ROWS="${PKG_CACHE_ROWS}${pkg}|${inst}|${cand}|${state}
+"
+      done
+      ;;
+    apk)
+      apk_upd=$(apk version -l '<' 2>/dev/null)
+      if ls /var/cache/apk/APKINDEX* /etc/apk/cache/APKINDEX* >/dev/null 2>&1 || [ -n "$apk_upd" ]; then
+        PKG_CACHE_READY=yes
+      else
+        PKG_CACHE_READY=empty
+      fi
+      for pkg in "$@"; do
+        inst=$(apk info -v "$pkg" 2>/dev/null | head -n1)
+        case "$inst" in
+          "${pkg}-"*) inst="${inst#${pkg}-}" ;;
+          *) inst="" ;;
+        esac
+        cand=$(printf '%s\n' "$apk_upd" | awk -v p="${pkg}-" 'index($1, p) == 1 { print $NF; exit }')
+        if [ -z "$inst" ]; then
+          state=not_installed
+        elif [ -n "$cand" ]; then
+          state=upgradable
+        elif [ "$PKG_CACHE_READY" = yes ]; then
+          state=latest
+        else
+          state=nocache
+        fi
+        PKG_CACHE_ROWS="${PKG_CACHE_ROWS}${pkg}|${inst}|${cand}|${state}
+"
+      done
+      ;;
+    zypper)
+      rpm_inst=$(rpm -q --qf '%{NAME}|%{VERSION}-%{RELEASE}\n' "$@" 2>/dev/null | grep -v 'is not installed')
+      zyp_upd=$(LC_ALL=C zypper --no-refresh -q list-updates 2>/dev/null)
+      rc=$?
+      if [ "$rc" = 0 ]; then
+        PKG_CACHE_READY=yes
+        zyp_upd=$(printf '%s\n' "$zyp_upd" | awk -F'|' '
+          NF >= 5 {
+            n=$3; v=$5
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", n)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
+            if (n != "" && n != "Name" && v != "" && v != "Available Version") print n "|" v
+          }
+        ')
+      else
+        PKG_CACHE_READY=empty
+        zyp_upd=""
+      fi
+      for pkg in "$@"; do
+        inst=$(printf '%s\n' "$rpm_inst" | awk -F'|' -v p="$pkg" '$1==p{print $2; exit}')
+        cand=$(printf '%s\n' "$zyp_upd" | awk -F'|' -v p="$pkg" '$1==p{print $2; exit}')
+        if [ -z "$inst" ]; then
+          state=not_installed
+        elif [ -n "$cand" ]; then
+          state=upgradable
+        elif [ "$PKG_CACHE_READY" = yes ]; then
+          state=latest
+        else
+          state=nocache
+        fi
+        PKG_CACHE_ROWS="${PKG_CACHE_ROWS}${pkg}|${inst}|${cand}|${state}
+"
+      done
+      ;;
+  esac
+}
+
+pkg_cache_lookup(){
+  local pkg="$1"
+  [ -n "$pkg" ] || return 1
+  printf '%s' "$PKG_CACHE_ROWS" | awk -F'|' -v p="$pkg" '$1==p{print; exit}'
+}
+
+ensure_pkg_cache_loaded(){
+  [ "$PKG_CACHE_LOADED" = yes ] && return 0
+  PKG_CACHE_LOADED=yes
+  local pm="" cmd="" pkg="" pkgs=""
+  pm=$(detect_pkg_manager)
+  [ -n "$pm" ] || { PKG_CACHE_PM=""; PKG_CACHE_READY=none; PKG_CACHE_ROWS=""; return 0; }
+  for cmd in openssl curl wget socat iptables unzip tar xz ip pgrep crontab flock busybox sshd ssh; do
+    pkg=$(dep_pkg_name "$pm" "$cmd")
+    [ -z "$pkg" ] && [ "$pm" = apk ] && [ "$cmd" = crontab ] && pkg=busybox
+    [ -n "$pkg" ] || continue
+    case " $pkgs " in *" $pkg "*) ;; *) pkgs="${pkgs:+$pkgs }$pkg" ;; esac
+  done
+  # shellcheck disable=SC2086
+  pkg_cache_collect "$pm" $pkgs
+}
+
+dep_cmd_version(){
+  local cmd="$1" out="" bb_bin=""
+  case "$cmd" in
+    openssl)  out=$(openssl version 2>/dev/null | awk 'NR==1{print $2; exit}') ;;
+    curl)     out=$(curl --version 2>/dev/null | awk 'NR==1{print $2; exit}') ;;
+    wget)     out=$(wget --version 2>/dev/null | awk 'NR==1{for(i=1;i<=NF;i++) if($i~/^[0-9]+\.[0-9]+/){print $i; exit}}') ;;
+    socat)    out=$(socat -V 2>/dev/null | awk '/socat version/{print $3; exit}') ;;
+    iptables) out=$(iptables --version 2>/dev/null | awk 'NR==1{print $2; exit}') ;;
+    unzip)    out=$(unzip -v 2>/dev/null | awk 'NR==1{print $2; exit}') ;;
+    tar)      out=$(tar --version 2>/dev/null | awk 'NR==1{print $NF; exit}') ;;
+    xz)       out=$(xz --version 2>/dev/null | awk 'NR==1{print $NF; exit}') ;;
+    ip)       out=$(ip -V 2>/dev/null | awk 'NR==1{sub(/^iproute2-/,"",$NF); print $NF; exit}') ;;
+    ss)       out=$(ss -V 2>/dev/null | awk 'NR==1{sub(/^iproute2-/,"",$NF); print $NF; exit}') ;;
+    pgrep)    out=$(pgrep -V 2>/dev/null | awk 'NR==1{print $NF; exit}') ;;
+    crontab)  out=$(crontab -V 2>/dev/null | awk 'NR==1{for(i=1;i<=NF;i++) if($i~/^[0-9]+\.[0-9]+/){print $i; exit}}') ;;
+    flock)    out=$(flock --version 2>/dev/null | awk 'NR==1{print $NF; exit}') ;;
+    busybox)
+      bb_bin=$(subscription_http_binary 2>/dev/null || command -v busybox 2>/dev/null || true)
+      [ -n "$bb_bin" ] && out=$("$bb_bin" --help 2>/dev/null | awk 'NR==1{print $2; exit}')
+      ;;
+  esac
+  printf '%s' "$out"
+}
+
+dep_pkg_update_note(){
+  local state="$1" cand="$2"
+  case "$state" in
+    upgradable)  printf '%s' "${C_YELLOW}可更新 -> ${cand}${C_RESET}" ;;
+    latest)      printf '%s' "当前源最新" ;;
+    newer_local) printf '%s' "高于本地源版本" ;;
+    nocache)     printf '%s' "本地源缓存未就绪" ;;
+    *)           printf '%s' "版本状态未知" ;;
+  esac
+}
+
+show_deps_check(){
+  local mode="${1:-readonly}" pm="" has_curl=no has_wget=no
+  local missing_req_count=0 missing_req_list="" upgradable_count=0 upgradable_list="" upgradable_seen=" "
+  local entry="" label="" cmd="" req="" pkg="" rec="" p_name="" inst="" cand="" state=""
+  local present=no ver="" status_txt="" miss_detail="" bb_httpd=no
+  deps_check_shown=yes
+  ensure_pkg_cache_loaded
+  pm="$PKG_CACHE_PM"
+  command -v curl >/dev/null 2>&1 && has_curl=yes
+  command -v wget >/dev/null 2>&1 && has_wget=yes
+  subscription_http_binary >/dev/null 2>&1 && bb_httpd=yes
+
+  subsection "脚本依赖检测"
+  printf '  %s       %s         %s           %s\n' \
+    "${C_CYAN}依赖${C_RESET}" "${C_CYAN}软件包${C_RESET}" "${C_CYAN}当前版本${C_RESET}" "${C_CYAN}状态 / 更新${C_RESET}"
+  printf '  %s\n' "${C_DIM}---------- -------------- ------------------ ----------------------------${C_RESET}"
+
+  for entry in \
+    "openssl:openssl:req" \
+    "curl:curl:http" \
+    "wget:wget:http" \
+    "socat:socat:req" \
+    "iptables:iptables:req" \
+    "unzip:unzip:req" \
+    "tar:tar:req" \
+    "xz:xz:req" \
+    "ip / ss:ip:ipss" \
+    "pgrep:pgrep:req" \
+    "crontab:crontab:req" \
+    "flock:flock:req" \
+    "busybox:busybox:sub"; do
+    IFS=: read -r label cmd req <<< "$entry"
+    pkg=$(dep_pkg_name "$pm" "$cmd")
+    [ -z "$pkg" ] && [ "$pm" = apk ] && [ "$cmd" = crontab ] && pkg=busybox
+    rec=$(pkg_cache_lookup "$pkg")
+    p_name=""; inst=""; cand=""; state=""
+    [ -n "$rec" ] && IFS='|' read -r p_name inst cand state <<< "$rec"
+
+    present=no; miss_detail=""; ver=""
+    case "$req" in
+      ipss)
+        if command -v ip >/dev/null 2>&1 && command -v ss >/dev/null 2>&1; then
+          present=yes
+          ver=$(dep_cmd_version ip)
+          [ -n "$ver" ] || ver=$(dep_cmd_version ss)
+        elif command -v ip >/dev/null 2>&1; then
+          miss_detail="缺少 ss"
+        elif command -v ss >/dev/null 2>&1; then
+          miss_detail="缺少 ip"
+        fi
+        ;;
+      sub)
+        if [ "$bb_httpd" = yes ]; then
+          present=yes
+          ver=$(dep_cmd_version busybox)
+        elif command -v busybox >/dev/null 2>&1; then
+          present=no
+          ver=$(dep_cmd_version busybox)
+          miss_detail="缺少 httpd applet"
+        fi
+        ;;
+      *)
+        if command -v "$cmd" >/dev/null 2>&1; then
+          present=yes
+          ver=$(dep_cmd_version "$cmd")
+        fi
+        ;;
+    esac
+    [ -n "$ver" ] || ver="$inst"
+    if [ "$present" = yes ]; then
+      [ -n "$ver" ] || ver="installed"
+      case "$state" in
+        upgradable)
+          status_txt="${C_YELLOW}已安装 · 可更新 -> ${cand}${C_RESET}"
+          if [ -n "$pkg" ]; then
+            case "$upgradable_seen" in *" $pkg "*) ;; *)
+              upgradable_seen="${upgradable_seen}${pkg} "
+              upgradable_count=$((upgradable_count + 1))
+              upgradable_list="${upgradable_list:+$upgradable_list, }$pkg"
+            ;; esac
+          fi
+          ;;
+        latest)      status_txt="${C_GREEN}已安装${C_RESET}（当前源最新）" ;;
+        newer_local) status_txt="${C_GREEN}已安装${C_RESET}（高于本地源版本）" ;;
+        nocache)     status_txt="${C_GREEN}已安装${C_RESET}（本地源缓存未就绪）" ;;
+        *)           status_txt="${C_GREEN}已安装${C_RESET}" ;;
+      esac
+      if [ "$req" = sub ]; then
+        status_txt="${status_txt} ${C_DIM}[含 httpd]${C_RESET}"
+      fi
+    else
+      [ -n "$ver" ] || ver="-"
+      if [ "$req" = http ] && { { [ "$cmd" = curl ] && [ "$has_wget" = yes ]; } || { [ "$cmd" = wget ] && [ "$has_curl" = yes ]; }; }; then
+        local alt_http="wget"
+        [ "$cmd" = wget ] && alt_http="curl"
+        status_txt="${C_DIM}未安装（可选，已有 ${alt_http} 替代）${C_RESET}"
+      elif [ "$req" = http ] && [ "$cmd" = wget ] && [ "$has_curl" != yes ]; then
+        status_txt="${C_DIM}未安装（与 curl 二选一）${C_RESET}"
+      elif [ "$req" = sub ] && [ "$sub" != yes ]; then
+        if [ -n "$miss_detail" ]; then
+          status_txt="${C_DIM}未就绪（${miss_detail}；仅启用 sub=y 需要）${C_RESET}"
+        else
+          status_txt="${C_DIM}未安装（仅启用 sub=y 订阅时需要）${C_RESET}"
+        fi
+      else
+        missing_req_count=$((missing_req_count + 1))
+        missing_req_list="${missing_req_list:+$missing_req_list, }${label}${pkg:+($pkg)}"
+        if [ -n "$miss_detail" ]; then
+          status_txt="${C_RED}缺失${C_RESET}（${miss_detail}${pkg:+；需 ${pkg}}${cand:+，源版本 $cand}）"
+        else
+          status_txt="${C_RED}缺失${C_RESET}（${pkg:+需安装 ${pkg}}${cand:+，源版本 $cand}）"
+        fi
+      fi
+    fi
+    printf '  %-10s %-14s %-18s %s\n' "$label" "${pkg:--}" "$ver" "$status_txt"
+  done
+
+  echo
+  if [ "$missing_req_count" -gt 0 ]; then
+    if [ "$mode" = deploy ]; then
+      note_line "检测到 ${missing_req_count} 项必需依赖缺失：${missing_req_list}，将由后续安装步骤按需补齐。"
+    else
+      warn_line "缺失 ${missing_req_count} 项必需依赖：${missing_req_list}（当前为只读检测，未执行安装）。"
+    fi
+  else
+    note_line "全部必需依赖已就绪。"
+  fi
+  if [ "$upgradable_count" -gt 0 ]; then
+    warn_line "本地软件源缓存显示 ${upgradable_count} 项依赖包存在更新：${upgradable_list}。"
+  fi
+  if [ -z "$pm" ]; then
+    note_line "未识别系统包管理器，仅检测命令存在性与二进制版本。"
+  elif [ "$PKG_CACHE_READY" = empty ]; then
+    note_line "系统包管理器（${pm}）本地源缓存未初始化，无法判断是否可更新（只读检测不会自动刷新缓存）。"
+  else
+    note_line "更新检查基于系统包管理器（${pm}）本地缓存（只读，未联网刷新软件源，也未修改系统）。"
+  fi
+}
+
+show_crypto_ssh_check(){
+  ensure_pkg_cache_loaded
+  local pm="$PKG_CACHE_PM"
+  local ossl_ver_raw="" ossl_ver="" ossl_pkg="" ossl_rec="" _p="" ossl_inst="" ossl_cand="" ossl_state=""
+  local tls_groups="" matched_groups="" g=""
+  local sshd_bin="" ssh_bin="" sshd_ver="" ssh_ver=""
+  local sshd_pkg="" ssh_pkg="" sshd_rec="" ssh_rec="" sshd_inst="" sshd_cand="" sshd_state="" ssh_inst="" ssh_cand="" ssh_state=""
+  local ssh_upd_parts="" sshd_kex="" ssh_kex="" kex_src="" kex_scope="" ssh_keys="" ssh_pqc_note="" ssh_key_note=""
+
+  subsection "OpenSSL 与 OpenSSH 检测"
+
+  # 1) OpenSSL 检测
+  ossl_pkg=$(dep_pkg_name "$pm" openssl)
+  ossl_rec=$(pkg_cache_lookup "$ossl_pkg")
+  [ -n "$ossl_rec" ] && IFS='|' read -r _p ossl_inst ossl_cand ossl_state <<< "$ossl_rec"
+  if command -v openssl >/dev/null 2>&1; then
+    ossl_ver_raw=$(openssl version 2>/dev/null | head -n1)
+    ossl_ver=$(printf '%s' "$ossl_ver_raw" | awk '{print $1, $2}')
+    kv_row "OpenSSL 版本：" "${ossl_ver:-已安装}${ossl_inst:+（软件包 ${ossl_pkg} ${ossl_inst}）}" 18
+    if [ -n "$pm" ] && [ -n "$ossl_inst" ]; then
+      kv_row "OpenSSL 更新：" "$(dep_pkg_update_note "$ossl_state" "$ossl_cand")${pm:+（${pm} 本地缓存）}" 18
+    elif [ -n "$pm" ]; then
+      kv_row "OpenSSL 更新：" "未匹配到 ${pm} 托管包（可能为手动编译）" 18 "$C_DIM"
+    fi
+    tls_groups=$(openssl list -tls-groups 2>/dev/null)
+    for g in X25519MLKEM768 SecP256r1MLKEM768 SecP384r1MLKEM1024; do
+      if printf '%s\n' "$tls_groups" | grep -qiE "(^|[^A-Za-z0-9])${g}([^A-Za-z0-9]|$)"; then
+        matched_groups="${matched_groups:+$matched_groups, }$g"
+      fi
+    done
+    if [ -n "$matched_groups" ]; then
+      kv_row "OpenSSL 后量子：" "${C_GREEN}已支持 ✓${C_RESET}（${matched_groups}；可用于本机 TLS 1.3 后量子握手实测）" 18
+    else
+      kv_row "OpenSSL 后量子：" "${C_DIM}未支持后量子 TLS 组${C_RESET}（需 OpenSSL >= 3.5；不影响 Go 内核自身后量子加密）" 18
+    fi
+  else
+    kv_row "OpenSSL 版本：" "${C_RED}未安装${C_RESET}${ossl_cand:+（源版本 ${ossl_cand}）}" 18
+  fi
+
+  # 2) OpenSSH 检测（sshd 服务端 + ssh 客户端）
+  sshd_bin=$(command -v sshd 2>/dev/null || true)
+  if [ -z "$sshd_bin" ]; then
+    for g in /usr/sbin/sshd /sbin/sshd /usr/local/sbin/sshd; do
+      [ -x "$g" ] && { sshd_bin="$g"; break; }
+    done
+  fi
+  ssh_bin=$(command -v ssh 2>/dev/null || true)
+  sshd_pkg=$(dep_pkg_name "$pm" sshd)
+  ssh_pkg=$(dep_pkg_name "$pm" ssh)
+  sshd_rec=$(pkg_cache_lookup "$sshd_pkg")
+  [ -n "$sshd_rec" ] && IFS='|' read -r _p sshd_inst sshd_cand sshd_state <<< "$sshd_rec"
+  ssh_rec=$(pkg_cache_lookup "$ssh_pkg")
+  [ -n "$ssh_rec" ] && IFS='|' read -r _p ssh_inst ssh_cand ssh_state <<< "$ssh_rec"
+
+  if [ -n "$sshd_bin" ]; then
+    sshd_ver=$("$sshd_bin" -V 2>&1 | grep -m1 -oE 'OpenSSH_[^ ,]+')
+    kv_row "OpenSSH 服务：" "${sshd_ver:-已安装}${sshd_inst:+（软件包 ${sshd_pkg} ${sshd_inst}）}" 18
+  else
+    kv_row "OpenSSH 服务：" "未检测到 sshd${sshd_cand:+（源版本 ${sshd_cand}）}" 18 "$C_DIM"
+  fi
+
+  if [ -n "$ssh_bin" ]; then
+    ssh_ver=$("$ssh_bin" -V 2>&1 | grep -m1 -oE 'OpenSSH_[^ ,]+')
+    kv_row "OpenSSH 客户端：" "${ssh_ver:-已安装}${ssh_inst:+（软件包 ${ssh_pkg} ${ssh_inst}）}" 18
+  else
+    kv_row "OpenSSH 客户端：" "未检测到 ssh${ssh_cand:+（源版本 ${ssh_cand}）}" 18 "$C_DIM"
+  fi
+
+  if [ -n "$pm" ]; then
+    if [ -n "$sshd_inst" ]; then
+      ssh_upd_parts="${sshd_pkg}: $(dep_pkg_update_note "$sshd_state" "$sshd_cand")"
+    fi
+    if [ -n "$ssh_inst" ] && [ "$ssh_pkg" != "$sshd_pkg" ]; then
+      ssh_upd_parts="${ssh_upd_parts:+$ssh_upd_parts；}${ssh_pkg}: $(dep_pkg_update_note "$ssh_state" "$ssh_cand")"
+    fi
+    if [ -n "$ssh_upd_parts" ]; then
+      kv_row "OpenSSH 更新：" "${ssh_upd_parts}（${pm} 本地缓存）" 18
+    elif [ -n "$sshd_bin" ] || [ -n "$ssh_bin" ]; then
+      kv_row "OpenSSH 更新：" "未匹配到 ${pm} 托管包（可能为手动编译）" 18 "$C_DIM"
+    fi
+  fi
+
+  if [ -n "$sshd_bin" ] && is_root; then
+    sshd_kex=$("$sshd_bin" -T 2>/dev/null | awk '$1=="kexalgorithms"{print $2; exit}')
+  fi
+  if [ -n "$ssh_bin" ]; then
+    ssh_kex=$("$ssh_bin" -Q kex 2>/dev/null | tr '\n' ',')
+    ssh_keys=$("$ssh_bin" -Q key 2>/dev/null)
+  fi
+
+  if [ -n "$sshd_kex" ]; then
+    kex_src="$sshd_kex"
+    kex_scope="sshd 生效配置已启用"
+  elif [ -n "$ssh_kex" ]; then
+    kex_src="$ssh_kex"
+    if [ -n "$sshd_bin" ] && ! is_root; then
+      kex_scope="ssh -Q kex 支持（查看 sshd 生效配置需 root）"
+    else
+      kex_scope="ssh -Q kex 支持"
+    fi
+  fi
+
+  if [ -n "$kex_src" ]; then
+    if printf '%s' "$kex_src" | grep -q 'mlkem768x25519-sha256'; then
+      ssh_pqc_note="${C_GREEN}已支持 ✓${C_RESET}（${kex_scope} mlkem768x25519-sha256 等 ML-KEM 混合算法）"
+    elif printf '%s' "$kex_src" | grep -q 'sntrup761x25519-sha512'; then
+      ssh_pqc_note="${C_GREEN}已支持 ✓${C_RESET}（${kex_scope} sntrup761x25519-sha512；升级至 OpenSSH 10.0+ 可获 mlkem768x25519-sha256）"
+    elif [ -n "$sshd_kex" ] && printf '%s' "$ssh_kex" | grep -qE 'mlkem768x25519-sha256|sntrup761x25519-sha512'; then
+      ssh_pqc_note="${C_YELLOW}未启用 ⚠${C_RESET}（OpenSSH 支持后量子 KEX，但 sshd 配置的 KexAlgorithms 未包含后量子算法）"
+    else
+      ssh_pqc_note="${C_YELLOW}未支持${C_RESET}（仅传统 KEX；建议升级 OpenSSH >= 9.0，推荐 >= 10.0）"
+    fi
+    kv_row "OpenSSH 后量子：" "$ssh_pqc_note" 18
+  fi
+
+  if [ -n "$ssh_keys" ]; then
+    if printf '%s\n' "$ssh_keys" | grep -qx 'ssh-mldsa44-ed25519'; then
+      ssh_key_note="支持 ssh-ed25519 与正式混合后量子密钥 ssh-mldsa44-ed25519（OpenSSH 10.6+）"
+    elif printf '%s\n' "$ssh_keys" | grep -qx 'ssh-mldsa44-ed25519@openssh.com'; then
+      ssh_key_note="推荐 ssh-ed25519（含 10.4/10.5 实验性 ssh-mldsa44-ed25519@openssh.com，暂不建议生成）"
+    elif printf '%s\n' "$ssh_keys" | grep -qx 'ssh-ed25519'; then
+      ssh_key_note="推荐 ssh-ed25519（当前版本不含后量子签名密钥，日常登入继续用 ed25519 即可）"
+    fi
+    [ -n "$ssh_key_note" ] && kv_row "OpenSSH 密钥：" "$ssh_key_note" 18
+  fi
+}
+
 # 依赖自检与按需补全：每次运行先逐个 command -v 检测脚本真正用到的外部命令，仅对缺失项调用系统包管理器安装；
 # 已具备则零操作、不联网。跨发行版覆盖 apt/dnf/yum/pacman/apk/zypper，包名差异(ss/pgrep/crontab)按系映射。
 # 仅在 Debian 这类精简系统上首次补齐工具，coreutils/util-linux 等基础包默认存在故不重复纳入。
 ensure_deps(){
   local pm="" miss="" cmd pkg
-  if command -v apt-get >/dev/null 2>&1; then pm=apt
-  elif command -v dnf >/dev/null 2>&1; then pm=dnf
-  elif command -v yum >/dev/null 2>&1; then pm=yum
-  elif command -v pacman >/dev/null 2>&1; then pm=pacman
-  elif command -v apk >/dev/null 2>&1; then pm=apk
-  elif command -v zypper >/dev/null 2>&1; then pm=zypper
-  fi
-  # 取某命令在当前包管理器下的包名（差异项分系处理，其余与命令同名）
-  pkg_of(){
-    case "$1" in
-      ip|ss)   case "$pm" in dnf|yum) echo iproute ;; *) echo iproute2 ;; esac ;;
-      pgrep)   case "$pm" in dnf|yum|pacman) echo procps-ng ;; *) echo procps ;; esac ;;
-      crontab) case "$pm" in apt) echo cron ;; dnf|yum|pacman) echo cronie ;; *) echo "" ;; esac ;;
-      xz)      case "$pm" in apt) echo xz-utils ;; *) echo xz ;; esac ;;
-      *)       echo "$1" ;;
-    esac
-  }
+  pm=$(detect_pkg_manager)
   # 脚本真正依赖的命令清单（curl/wget 二选一，单独判断）
   for cmd in openssl socat iptables unzip tar xz ip ss pgrep crontab; do
     command -v "$cmd" >/dev/null 2>&1 && continue
-    pkg=$(pkg_of "$cmd"); [ -z "$pkg" ] && continue
+    pkg=$(dep_pkg_name "$pm" "$cmd"); [ -z "$pkg" ] && continue
     case " $miss " in *" $pkg "*) ;; *) miss="$miss $pkg" ;; esac
   done
   # curl 与 wget 至少需其一，两者都缺才补 curl
@@ -3469,7 +3995,7 @@ ensure_deps(){
   fi
   # 订阅后端才需要 BusyBox httpd；按发行版补包后仍以实际 applet 能力为准。
   if [ "$sub" = yes ] && ! subscription_http_binary >/dev/null; then
-    if [ "$pm" = apk ]; then pkg=busybox-extras; else pkg=busybox; fi
+    pkg=$(dep_pkg_name "$pm" busybox)
     case " $miss " in *" $pkg "*) ;; *) miss="$miss $pkg" ;; esac
   fi
   if [ "$pm" = apk ] && [ ! -f "$HOME/agsbx/sbx_update" ]; then
@@ -3495,6 +4021,7 @@ ensure_deps(){
     zypper) zypper --non-interactive install $miss >/dev/null 2>&1 ;;
   esac
   [ $? -eq 0 ] || { echo "错误：依赖安装失败，已停止部署。"; return 1; }
+  PKG_CACHE_LOADED=no
   if [ "$pm" = apt ] && pidof systemd >/dev/null 2>&1; then
     case " $miss " in *" cron "*) systemctl enable --now cron >/dev/null 2>&1 || true ;; esac
   fi
@@ -3980,7 +4507,8 @@ return 0
 }
 
 show_vps_info(){
-# 依赖安装完成后集中展示部署决策真正需要的 VPS 信息；公网 IP 复用 v4v6() 缓存，后续不重复联网探测。
+# 展示部署与排查所需的 VPS 配置信息；mode=readonly 时不输出网络调优承诺并附带只读依赖/OpenSSL/OpenSSH 检测。
+local mode="${1:-deploy}"
 local kernel_version cpu_model cpu_cores mem_total_kb mem_available_kb mem_total_mb mem_available_mb
 local disk_total disk_used disk_available disk_usage current_cc bbr_support
 kernel_version=$(uname -r 2>/dev/null)
@@ -4011,7 +4539,11 @@ else
   bbr_support="当前未加载或内核不支持"
 fi
 v4v6
-section "VPS 配置信息"
+if [ "$mode" = readonly ]; then
+  section "VPS 配置与环境检测（只读）"
+else
+  section "VPS 配置信息"
+fi
 kv_row "操作系统：" "${op:-未知}" 16
 kv_row "内核版本：" "${kernel_version:-未知}" 16
 kv_row "CPU 架构：" "$cpu" 16
@@ -4026,9 +4558,21 @@ show_system_dns_info
 echo
 kv_row "TCP 拥塞算法：" "$current_cc" 16
 kv_row "BBR 状态：" "$bbr_support" 16
-kv_row "网络调优：" "接下来将按内存容量自动调整 TCP/UDP 缓冲区，并尝试启用 BBR。" 16
+if [ "$mode" = readonly ]; then
+  kv_row "检测模式：" "只读检测（不安装依赖、不修改系统或现有部署）" 16 "$C_DIM"
+else
+  kv_row "网络调优：" "接下来将按内存容量自动调整 TCP/UDP 缓冲区，并尝试启用 BBR。" 16
+fi
+if [ "$mode" = readonly ] || [ "$deps_check_shown" != yes ]; then
+  show_deps_check "$mode"
+fi
+show_crypto_ssh_check
 hr
 echo
+}
+
+show_vps_env_check(){
+  show_vps_info readonly
 }
 warpsx(){
 if [ "$wap" = yes ]; then
@@ -15143,6 +15687,11 @@ echo
 # - 本大段处理传入脚本的 `$1` 参数并路由分发到特定行为: `del`(卸载整个 agsbx 目录)、`rep`(重置配置)、`list`(卡片打印)、`upx/ups`(内核更新) 或 `res`(内核服务快速重启)。
 # - 关联性: 为终端控制台调用或 systemd/OpenRC 守护指令提供物理分发网关。
 #============================================================
+# 只读环境检测提前返回：不要求已安装、不创建目录、不持锁、不修改任何系统状态。
+if [ "$1" = "check" ] || [ "$1" = "env" ]; then
+  show_vps_env_check
+  exit 0
+fi
 prepare_runtime_operation "$1" || exit 1
 # 首次部署或半完成部署必须先有管理入口；失败后仍可执行 del/list。
 # 在 rep 快照之前补齐缺失入口，避免回滚再次把入口恢复为缺失状态。
@@ -15334,6 +15883,7 @@ if [ "$rep_mode" = yes ] || ! agsbx_installed; then
 if [ "$rep_mode" != yes ]; then
   validate_deployment_inputs || exit 1
   preflight_service_slots || exit 1
+  show_deps_check deploy
   ensure_deps || exit 1
   prepare_secondary_proxy || exit 1
   apply_requested_ip_policy || exit 1
