@@ -8,7 +8,7 @@
     参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
     修改 showvars、协议归属、secp、warp、rep 或 URL 生成规则时，
     同时核对 PROTOCOLS、XRAY_PROFILES、FIELDS、collect、savedCommandPlan 和 validate。
-    GUI 版本：v1.3.3 (261212)。XHTTP_DEFAULTS_VERSION 与 BUILD.presetVersion 仅在默认参数变化时更新。
+    GUI 版本：v1.3.4 (261212.01)。XHTTP_DEFAULTS_VERSION 与 BUILD.presetVersion 仅在默认参数变化时更新。
     发布前须核对配套脚本是否已同步到 GitHub main；存在未发布接口变更时 remoteAligned 保持 false。
     无外部资源、请求、遥测或自动持久化。
     页面只生成文本，不执行命令。选择“对照脚本”时只读取用户明确选择的文件。
@@ -1300,7 +1300,7 @@
       </g>
     </svg><svg class="brand-mark-claude" viewBox="0 0 32 32" focusable="false"><path d="M16 3.5v9M16 19.5v9M3.5 16h9M19.5 16h9M7.2 7.2l6.1 6.1M18.7 18.7l6.1 6.1M24.8 7.2l-6.1 6.1M13.3 18.7l-6.1 6.1" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg><svg class="brand-mark-gemini" viewBox="0 0 32 32" focusable="false"><defs><clipPath id="gemini-star-clip"><path d="M16 2C16 10 22 16 30 16C22 16 16 22 16 30C16 22 10 16 2 16C10 16 16 10 16 2Z"/></clipPath><radialGradient id="g-spark-red" cx="15" cy="3" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#ea4335"/><stop offset="40%" stop-color="#ea4335"/><stop offset="100%" stop-color="#ea4335" stop-opacity="0"/></radialGradient><radialGradient id="g-spark-yellow" cx="3" cy="17" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#fbbc04"/><stop offset="42%" stop-color="#fbbc04"/><stop offset="100%" stop-color="#fbbc04" stop-opacity="0"/></radialGradient><radialGradient id="g-spark-green" cx="17" cy="29" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#34a853"/><stop offset="42%" stop-color="#34a853"/><stop offset="100%" stop-color="#34a853" stop-opacity="0"/></radialGradient><radialGradient id="g-spark-blue" cx="29" cy="15" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#4285f4"/><stop offset="44%" stop-color="#4285f4"/><stop offset="100%" stop-color="#4285f4" stop-opacity="0"/></radialGradient></defs><g class="gemini-star-fill" clip-path="url(#gemini-star-clip)"><rect width="32" height="32" fill="#4285f4"/><rect width="32" height="32" fill="url(#g-spark-red)"/><rect width="32" height="32" fill="url(#g-spark-yellow)"/><rect width="32" height="32" fill="url(#g-spark-green)"/><rect width="32" height="32" fill="url(#g-spark-blue)"/></g><path class="gemini-star-hc" fill="none" d="M16 2C16 10 22 16 30 16C22 16 16 22 16 30C16 22 10 16 2 16C10 16 16 10 16 2Z"/></svg></div><div><div class="eyebrow">AirGoSBX / Workbench</div><h1>配置工作台</h1><p class="meta">配置连接，生成 VPS 命令。</p></div></div>
     <div class="tools">
-      <span id="build-version" class="meta">v1.3.3 (261212) · 离线单文件</span>
+      <span id="build-version" class="meta">v1.3.4 (261212.01) · 离线单文件</span>
       <div class="ui-preferences">
         <label class="ui-preference" for="ui-style"><span>风格</span><select id="ui-style" autocomplete="off"><option value="claude" data-ui-raw>Claude</option><option value="gpt" data-ui-raw>GPT</option><option value="gemini" data-ui-raw>Gemini</option></select></label>
         <label class="ui-preference" for="ui-language"><span>语言</span><select id="ui-language" autocomplete="off"><option value="zh" data-ui-raw>简体中文</option><option value="en" data-ui-raw>English</option></select></label>
@@ -1369,7 +1369,7 @@
         <div class="reference-body">
           <p class="section-description">脚本与 GUI 的维护对照</p><p class="intro">页面以当前工作区脚本为依据；HTML 不会自动读取磁盘或远端代码。</p>
           <div class="table-wrap"><table class="help-table"><thead><tr><th>功能位置</th><th>脚本入口</th><th>GUI 同步点</th></tr></thead><tbody><tr><td>协议及所属核心</td><td><code>showvars / ins</code></td><td>协议清单、能力标记、核心推导</td></tr><tr><td>Xray 扩展</td><td><code>各入口的 extra / mode / fm 变量</code></td><td>按协议默认方案、FM 组合与独立调参</td></tr><tr><td>XDRIVE 云存储</td><td><code>xdrive / xdriveservice / xdrivefolder / xdriveauthfile / xdriveclientfolder</code></td><td>后端与路径校验、条件字段、专用 JSON、命令往返</td></tr><tr><td>CDN / Argo</td><td><code>cdnym / argo / agn / agk</code></td><td>接入条件、端口、隧道绑定</td></tr><tr><td>出站</td><td><code>warp / secpN / securlN / secuotN</code></td><td>B1–B16 的目标、独立范围及 WARP 出站互斥；兼容旧版单 B</td></tr><tr><td>订阅</td><td><code>sub / subauth / subpt / subid / subpass / res</code></td><td>独立密码保护开关、路径 Token、手填或 VPS 独立随机密码、已有保护模式恢复</td></tr><tr><td>命令生成与还原</td><td><code>环境变量与管理命令</code></td><td>字段映射、引用转义、旧版通用参数继承</td></tr><tr><td>生命周期</td><td><code>rep / del / upx / ups …</code></td><td>操作清单、参数过滤、影响说明</td></tr></tbody></table></div>
-          <p class="note">覆盖范围：常用部署、证书、订阅、出站和管理入口。XDNS / XICMP 使用 Xray ≥26.7.28 的专用配置；XDRIVE 要求两端核心包含 2026-09-19 合并的官方实现，v26.9.9 不支持。这三类入口使用完整客户端 JSON，不加入通用订阅。XDRIVE 不监听公网端口，Google Drive 模式的 JSON 含云盘凭据，脚本仅提示路径。目录中标为不可配置的核心字段未接入脚本，内部证书续期和跳跃规则恢复命令由脚本管理。端口占用、服务归属、证书和真实连通性须在 VPS 检查。</p><p class="note">对照功能只提取你选择的脚本中的变量声明与帮助条目，不执行、不上传。它能提示变量清单差异，不能代替调用逻辑审查。</p><div class="tools" style="margin-top:14px"><label class="file-label">选择 airgosbx.sh 对照<input id="source-file" class="visually-hidden" type="file" accept=".sh,text/plain"></label><button id="clear-compare" type="button" class="text-button">清除对照</button></div><p id="sync-result" class="sync-result" role="status">GUI 版本：v1.3.3 (261212)；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。</p>
+          <p class="note">覆盖范围：常用部署、证书、订阅、出站和管理入口。XDNS / XICMP 使用 Xray ≥26.7.28 的专用配置；XDRIVE 要求两端核心包含 2026-09-19 合并的官方实现，v26.9.9 不支持。这三类入口使用完整客户端 JSON，不加入通用订阅。XDRIVE 不监听公网端口，Google Drive 模式的 JSON 含云盘凭据，脚本仅提示路径。目录中标为不可配置的核心字段未接入脚本，内部证书续期和跳跃规则恢复命令由脚本管理。端口占用、服务归属、证书和真实连通性须在 VPS 检查。</p><p class="note">对照功能只提取你选择的脚本中的变量声明与帮助条目，不执行、不上传。它能提示变量清单差异，不能代替调用逻辑审查。</p><div class="tools" style="margin-top:14px"><label class="file-label">选择 airgosbx.sh 对照<input id="source-file" class="visually-hidden" type="file" accept=".sh,text/plain"></label><button id="clear-compare" type="button" class="text-button">清除对照</button></div><p id="sync-result" class="sync-result" role="status">GUI 版本：v1.3.4 (261212.01)；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。</p>
         </div>
       </details>
     </main>
@@ -1409,10 +1409,10 @@
 <script>
 /* 配置清单集中在这里，避免表单、架构图与命令生成各自维护一套名称。 */
 'use strict';
-const BUILD = {version:'v1.3.3 (261212)',presetVersion:'V26.09.08.1',remoteAligned:true, source:'https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh', schema:'通用字段基线：Xray v26.3.27；XDNS/XICMP：v26.7.28；XDRIVE：须包含 2026-09-19 合并的官方实现，v26.9.9 不支持'};
+const BUILD = {version:'v1.3.4 (261212.01)',presetVersion:'V26.09.08.1',remoteAligned:true, source:'https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh', schema:'通用字段基线：Xray v26.3.27；XDNS/XICMP：v26.7.28；XDRIVE：须包含 2026-09-19 合并的官方实现，v26.9.9 不支持'};
 const OPERATIONS = [
   ['cert','维护已有证书（cert）'],
-  ['install','安装 / 创建节点'],['rep','重建协议配置（rep）'],['restore-ip','恢复原 IP 策略'],['list','显示节点（list）'],['status','资源与流量（status）'],['check','环境与依赖检测（check）'],['update','更新脚本（update）'],['res','重启代理与隧道（res）'],['start','启动核心（start）'],['stop','停止核心（stop）'],['restart','重启核心（restart）'],['reload','重载配置（reload）'],['upx','升级 Xray（upx）'],['ups','升级 Sing-box（ups）'],['downx','降级 Xray（downx）'],['downs','降级 Sing-box（downs）'],['del','卸载（del）'],['vars','查看变量（vars）'],['cmds','查看命令（cmds）'],['help','完整帮助（help）']
+  ['install','安装 / 创建节点'],['rep','重建协议配置（rep）'],['restore-ip','恢复原 IP 策略'],['list','显示节点（list）'],['status','资源与流量（status）'],['check','环境与依赖检测（check）'],['update','更新脚本（update）'],['res','重启代理与隧道（res）'],['start','启动核心（start）'],['stop','停止核心（stop）'],['restart','重启核心（restart）'],['reload','重载配置（reload）'],['upx','升级 Xray（upx）'],['ups','升级 Sing-box（ups）'],['upm','升级 Mita（upm）'],['downx','降级 Xray（downx）'],['downs','降级 Sing-box（downs）'],['del','卸载（del）'],['vars','查看变量（vars）'],['cmds','查看命令（cmds）'],['help','完整帮助（help）']
 ];
 const CORE_INFO = [
   ['xray','Xray-core','VLESS、XHTTP、REALITY 与兼容协议'],['singbox','Sing-box','Hysteria2、TUIC、AnyTLS 等'],['caddy','Caddy','NaiveProxy 与证书托管'],['mita','Mita','Mieru 独立系统服务'],['auto','Auto','VMess / SOCKS 由启用的固定核心决定']
@@ -1435,8 +1435,8 @@ const PROTOCOLS = [
   {id:'sspt',name:'Shadowsocks 2022',core:'singbox',access:['direct'],sockets:['tcp','udp'],description:'2022-blake3-aes-256-gcm 入口（兼容已有 128 位旧密钥），可直接访问目标或选入 secp 经 B 出站。仅终端输出完整 URL，不加入订阅。'},
   {id:'vmpt',name:'vmess + WebSocket (+CDN) (+Argo)',core:'auto',access:['direct','cdn','argo'],sockets:['tcp'],description:'保留迁移兼容；仅归属 Xray 且直接接入时可选 FM。',fields:['vmfm']},
   {id:'sopt',name:'socks5',core:'auto',access:['direct'],sockets:['tcp','udp'],description:'SOCKS5 入口，本身不加密，可直接访问目标或选入 secp 经 B 出站。仅终端输出完整 URL，不加入订阅或私有掩码。'},
-  {id:'naive',name:'NaiveProxy (HTTPS;HTTP2;HTTP3)',core:'caddy',access:['direct'],sockets:['tcp','udp'],fixed:443,description:'Caddy 独立服务，需真实域名；secp 使用 Sing-box 转交。聚合订阅含 Shadowrocket 的 http2/http3 链接，也可通过网页查看入口复制；不写入 Mihomo YAML。',fields:['naive','naiveuser','naivepass','naivebuild','naivesite']},
-  {id:'mieru',name:'Mieru',core:'mita',access:['direct'],sockets:['tcp'],portKey:'mierupt',description:'独立 Mita 服务，仅适用脚本支持的 systemd + deb/rpm 平台。二级出站需单独选中，最低 Mita 3.37.0，由 VPS 校验版本与能力。导出 Mihomo YAML 与原生链接，均保留 Traffic Pattern。',fields:['mierutrans','mieruuser','mierupass']}
+  {id:'naive',name:'NaiveProxy (HTTPS;HTTP2;HTTP3)',core:'caddy',access:['direct'],sockets:['tcp','udp'],fixed:443,description:'Caddy 独立服务，需真实域名；secp 使用 Sing-box 转交。聚合订阅含 Shadowrocket 的 http2/http3 链接，也可通过网页查看入口复制；不写入 Mihomo YAML。',fields:['naiveuser','naivepass','naive','naivesite','naivebuild']},
+  {id:'mieru',name:'Mieru',core:'mita',access:['direct'],sockets:['tcp'],portKey:'mierupt',description:'独立 Mita 服务，仅适用脚本支持的 systemd + deb/rpm 平台。二级出站需单独选中，最低 Mita 3.40.0，由 VPS 校验版本与能力。导出 Mihomo YAML 与原生链接，均附带单向 Traffic Pattern。',fields:['mieruuser','mierupass','mierutrans','mierurange','mierumux','mieruhs','mierumtu','mieruidle','mieruunlock','mieruhint']}
 ];
 const WARP_RULES = [
   ['sx','Xray 与 Sing-box 全部流量'],['x','仅 Xray 全部流量'],['s','仅 Sing-box 全部流量'],['x4','Xray 的 IPv4 目标'],['x6','Xray 的 IPv6 目标'],['s4','Sing-box 的 IPv4 目标'],['s6','Sing-box 的 IPv6 目标'],['s4x4','两核心的 IPv4 目标'],['s4x6','Sing-box IPv4 + Xray IPv6'],['s6x4','Sing-box IPv6 + Xray IPv4'],['s6x6','两核心的 IPv6 目标'],['sx4','Sing-box 全部 + Xray IPv4'],['sx6','Sing-box 全部 + Xray IPv6'],['xs4','Xray 全部 + Sing-box IPv4'],['xs6','Xray 全部 + Sing-box IPv6']
@@ -1692,9 +1692,16 @@ const FIELDS = {
   naivepass:{label:'Naive 密码',type:'password',placeholder:'留空自动生成',help:'客户端连接 A 的密码；不能包含反斜线 \\ 或连续的 {$，以免 Caddy 解析异常。'},
   naivebuild:{label:'Caddy 获取方式',options:[['','由脚本判断'],['dl','下载预编译，仅 amd64'],['build','在 VPS 编译']],help:'编译和依赖安装发生在 VPS；页面不执行这些操作。'},
   naivesite:{label:'伪装站域名',placeholder:'mirror.us.leaseweb.net'},
+  mieruuser:{label:'Mieru 用户名',placeholder:'留空由 VPS 询问或生成',help:'1 至 64 字节（按 UTF-8 计），不能包含控制字符。'},
+  mierupass:{label:'Mieru 密码',type:'password',placeholder:'留空由 VPS 询问或生成',help:'1 至 64 字节（按 UTF-8 计），不能包含控制字符。'},
   mierutrans:{label:'Mieru 传输',options:[['tcp','TCP'],['udp','UDP']],value:'tcp'},
-  mieruuser:{label:'Mieru 用户名',placeholder:'留空由 VPS 询问或生成'},
-  mierupass:{label:'Mieru 密码',type:'password',placeholder:'留空由 VPS 询问或生成'},
+  mierurange:{label:'Mieru 端口段',placeholder:'如 2012-2022（与单端口互斥）',help:'连续端口段（1025-65535，2 至 100 个端口），支持多端口监听与抗限速；填写后自动替代上方单端口。'},
+  mierumux:{label:'客户端多路复用',side:'client',options:[['low','低 · MULTIPLEXING_LOW（默认）'],['off','关闭 · MULTIPLEXING_OFF'],['middle','中 · MULTIPLEXING_MIDDLE'],['high','高 · MULTIPLEXING_HIGH']],value:'low',help:'写入原生链接与 Mihomo YAML 的 multiplexing。'},
+  mieruhs:{label:'客户端握手模式',side:'client',options:[['standard','标准 1-RTT · HANDSHAKE_STANDARD（默认）'],['no-wait','0-RTT 免等待 · HANDSHAKE_NO_WAIT']],value:'standard',help:'no-wait 可减少首包握手延迟；写入原生链接与 Mihomo YAML。'},
+  mierumtu:{label:'Mieru MTU',placeholder:'1400（默认）',help:'范围 1280 至 1400，主要作用于 UDP 传输，同步写入服务端配置与原生链接。'},
+  mieruidle:{label:'TCP 空闲断开超时',side:'server',placeholder:'留空禁用，如 15m / 600s',help:'最低 1m（60s），最高 24h；仅作用于 TCP 传输，需 Mita ≥3.39.0。'},
+  mieruunlock:{label:'Traffic Pattern 启用 unlockAll',side:'server',type:'checkbox',value:false,help:'解锁服务端隐式流量特征的全部混淆项（默认关闭，采用保守子集）；Traffic Pattern 为单向发包塑形，不要求两端一致。'},
+  mieruhint:{label:'强制 User Hint 防探测',side:'server',type:'checkbox',value:false,help:'开启后拒绝不带 user hint 的旧客户端与探测包，降低服务端 CPU 消耗。'},
   warpEnabled:{label:'经 Cloudflare WARP 出站',type:'checkbox'},
   warp:{label:'WARP 出站作用范围',options:WARP_RULES,value:'sx',help:'s 表示 Sing-box，x 表示 Xray；4/6 选择目标 IP 族。同一入站协议的流量已配置经所属核心的 WARP 出站时，须先取消该核心的 WARP 出站才能选 B，包括仅 IPv4/IPv6 的规则。'},
   secondaryEnabled:{label:'配置多个二级代理出站',type:'checkbox',help:'每组独立填写 B 的 URL，并选择 A 接受客户端连接的入站。同一入站只能属于一个 B，且不能同时经所属核心的 WARP 出站。'},
@@ -2446,7 +2453,7 @@ function updateVisibility(deploy,protocols){
   setFieldVisibility('scriptPath',value('scriptSource')==='local');setFieldVisibility('scriptURL',value('scriptSource')==='custom');
   $('management-fields').hidden=deploy;
   setFieldVisibility('target',['start','stop','restart','reload'].includes(value('operation')));
-  setFieldVisibility('version',['upx','ups','downx','downs'].includes(value('operation')));setFieldVisibility('ippz',value('operation')==='list');
+  setFieldVisibility('version',['upx','ups','upm','downx','downs'].includes(value('operation')));setFieldVisibility('ippz',value('operation')==='list');
   $('cdn-fields').hidden=!value('cdnEnabled');$('argo-fields').hidden=!value('argoEnabled');
   for(const key of ['xdriveauthfile','xdriveclientfolder']){
     const applicable=xdriveFieldApplicable(key,value('xdriveservice'));
@@ -2511,7 +2518,11 @@ function updateVisibility(deploy,protocols){
   for(const p of PROTOCOLS){
     const row=document.querySelector('.protocol[data-id="'+p.id+'"]'),chosen=$('select-'+p.id).checked;
     row.classList.toggle('is-selected',chosen);const settings=$('settings-'+p.id);if(settings)settings.hidden=!chosen;
-    if($('port-'+p.id))$('port-'+p.id).disabled=!chosen;
+    if($('port-'+p.id)){
+      const mieruUseRange=p.id==='mieru'&&chosen&&Boolean(value('mierurange').trim())&&!value('port-mieru').trim();
+      $('port-'+p.id).disabled=!chosen||mieruUseRange;
+      if(p.id==='mieru')$('port-mieru').placeholder=mieruUseRange?'端口段':'随机';
+    }
     const searchable=p.name+' '+p.id+' '+p.core+' '+p.description;
     row.hidden=!(filter==='all'||(p.tagAccess||p.access).includes(filter))||!(searchable.toLowerCase().includes(query)||translateUiText(searchable,'en').toLowerCase().includes(query));
     if(!row.hidden)visibleCount++;
@@ -2557,13 +2568,21 @@ function collect(deploy,protocols){
   if(deploy){
     for(const p of protocols){
       if(p.id==='naive')add('naive',value('naive').trim()||'y');
-      else if(p.id==='mieru'){add('mieru','y');add('mierupt',value('port-mieru').trim(),true);}
+      else if(p.id==='mieru'){
+        add('mieru','y');
+        const mieruPort=value('port-mieru').trim(),mieruRange=value('mierurange').trim();
+        if(!mieruRange||mieruPort)add('mierupt',mieruPort,!mieruRange);
+      }
       else if(p.fixed!==undefined)add(p.id,'y');
       else add(p.id,value('port-'+p.id).trim()||p.defaultPort||'',true);
       for(const key of p.fields||[]){
         if(key==='naive'||FIELDS[key].type==='extra'&&value(key)==='n')continue;
         if(p.id==='xdrive'&&!xdriveFieldApplicable(key,value('xdriveservice')))continue;
         if(XRAY_PROFILES[p.id]?.mode===key&&isDefaultField(key))continue;
+        if(['mierumux','mieruhs'].includes(key)&&isDefaultField(key))continue;
+        if(['mieruunlock','mieruhint'].includes(key)){if(value(key))add(key,'y');continue;}
+        if(key==='mierurange'){add(key,value(key).trim().replace(':','-'));continue;}
+        if(['mierumtu','mieruidle'].includes(key)){add(key,value(key).trim());continue;}
         add(key,value(key));
       }
     }
@@ -2612,7 +2631,7 @@ function shellQuote(input){
 function commandArgs(){
   const op=value('operation');if(['install','restore-ip'].includes(op))return [];
   if(['start','stop','restart','reload'].includes(op))return [op,value('target')];
-  if(['upx','ups','downx','downs'].includes(op))return [op,...(value('version').trim()?[value('version').trim()]:[])];
+  if(['upx','ups','upm','downx','downs'].includes(op))return [op,...(value('version').trim()?[value('version').trim()]:[])];
   return [op];
 }
 function buildCommand(pairs,mask){
@@ -2715,11 +2734,11 @@ function parseSavedCommand(raw){
   if(args.some(token=>token.type!=='word'))throw new Error('命令末尾含有额外操作符。');
   const values=args.map(token=>token.value);
   if(values.length){
-    const aliases={'-h':'help','--help':'help',stats:'status',top:'status',env:'check'};
+    const aliases={'-h':'help','--help':'help',stats:'status',top:'status',env:'check',upmita:'upm'};
     result.operation=aliases[values[0]]||values[0];
     if(!OPERATIONS.some(([id])=>id===result.operation)||['install','restore-ip'].includes(result.operation))throw new Error('命令的操作名称不在当前 GUI 支持范围内。');
     if(['start','stop','restart','reload'].includes(result.operation)){if(values.length>2)throw new Error('核心管理命令有多余参数。');result.target=({x:'xray','sing-box':'sb',mieru:'mita'})[values[1]]||values[1]||'all';}
-    else if(['upx','ups','downx','downs'].includes(result.operation)){if(values.length>2)throw new Error('版本管理命令有多余参数。');result.version=values[1]||'';}
+    else if(['upx','ups','upm','downx','downs'].includes(result.operation)){if(values.length>2)throw new Error('版本管理命令有多余参数。');result.version=values[1]||'';}
     else if(values.length>1)throw new Error('这项管理操作不接受额外位置参数。');
   }
   if(!FIELDS.target.options.some(([id])=>id===result.target))throw new Error('无法还原这个目标核心名称。');
@@ -2764,6 +2783,13 @@ function savedCommandPlan(parsed){
     if(spec.type==='headers'){fields[key]=headersFromBase64(raw);const problem=headersProblem(fields[key]);if(problem)throw new Error(problem);continue;}
     if(spec.type==='checkbox'){
       if(key==='subauth'&&!['y','yes','1','n','no','0'].includes(raw))throw new Error('subauth 只接受小写 y / yes / 1 或 n / no / 0，不能留空。');
+      if(['mieruunlock','mieruhint'].includes(key)){
+        const lowered=raw.trim().toLowerCase();
+        if(['y','yes','1','true'].includes(lowered))fields[key]=true;
+        else if(['','n','no','0','false'].includes(lowered))fields[key]=false;
+        else throw new Error(key+' 的开关值不受当前 GUI 支持。');
+        continue;
+      }
       fields[key]=key==='sub'?['y','yes','1'].includes(raw):bool(raw,key);continue;
     }
     let value=raw;
@@ -2772,6 +2798,11 @@ function savedCommandPlan(parsed){
     if(key==='naive'&&['y','yes','1'].includes(raw))value='';
     if(key==='xvcdnmode'&&['','auto'].includes(raw))value='packet-up';
     if(key==='acmeca'&&value==='interactive')value='auto';
+    if(key==='mierutrans')value=raw.trim().toLowerCase();
+    if(key==='mierumux'){const lowered=raw.trim().toLowerCase();value=({multiplexing_off:'off',multiplexing_low:'low',multiplexing_middle:'middle',medium:'middle',multiplexing_high:'high'})[lowered]||lowered;}
+    if(key==='mieruhs'){const lowered=raw.trim().toLowerCase();value=({handshake_standard:'standard',handshake_no_wait:'no-wait',nowait:'no-wait','0rtt':'no-wait','0-rtt':'no-wait'})[lowered]||lowered;}
+    if(key==='mierurange')value=raw.trim().replace(':','-');
+    if(['mierumtu','mieruidle'].includes(key))value=raw.trim();
     // 空覆盖参数继承通用值，稍后按同一优先级解析；枚举控件不能静默变成空选项。
     if(spec.options&&value===''&&!spec.options.some(([option])=>option===''))value=spec.value??'';
     if(spec.options&&!spec.options.some(([option])=>option===value))throw new Error(key+' 的取值不在当前 GUI 的选项中。');
@@ -2779,7 +2810,11 @@ function savedCommandPlan(parsed){
   }
   for(const p of PROTOCOLS){
     if(p.id==='naive'){if(pairs.get('naive'))selected.add(p.id);}
-    else if(p.id==='mieru'){if(pairs.has('mierupt')||bool((pairs.get('mieru')||'').toLowerCase(),'mieru'))selected.add(p.id);}
+    else if(p.id==='mieru'){
+      const rawMieru=(pairs.get('mieru')||'').trim().toLowerCase();
+      if(pairs.has('mierupt')||Boolean(pairs.get('mierurange')?.trim())||['y','yes','1','true'].includes(rawMieru))selected.add(p.id);
+      else if(!['','n','no','0','false'].includes(rawMieru))throw new Error('mieru 的开关值不受当前 GUI 支持。');
+    }
     else if(pairs.has(p.id))selected.add(p.id);
     if(p.fixed===undefined)ports.set(p.id,pairs.get(p.portKey||p.id)||'');
   }
@@ -3206,7 +3241,7 @@ function secondaryBridgeExpected(core,end,uot='off'){
 function secondaryExpectedRoutes(protocols,end,group){
   const cores=[...new Set(protocols.filter(p=>group.selection.has(p.id)).map(p=>coreOf(p,protocols)))];
   return cores.map(core=>{
-    const label=core==='mita'?'Mita ≥3.37.0':CORE_INFO.find(([key])=>key===core)?.[1]||core;
+    const label=core==='mita'?'Mita ≥3.40.0':CORE_INFO.find(([key])=>key===core)?.[1]||core;
     if(secondaryBridgeExpected(core,end,value('secuot'+group.id)))return label+' → A 本机 Sing-box → B'+group.id+(core==='caddy'?'（仅目标 TCP）':'');
     return label+' 原生连接 B'+group.id+' 优先'+(core==='xray'&&secondarySingboxNativeExpected(end)?'，必要时转 A 本机 Sing-box':'');
   });
@@ -3268,9 +3303,10 @@ function scriptInterface(contents){
 }
 function validate(deploy,protocols,pairs){
   const issues=[];const add=(severity,message,id)=>issues.push({severity,message,id});const error=(m,id)=>add('error',m,id);const warn=(m,id)=>add('warning',m,id);
+  const utf8ByteLength=text=>new TextEncoder().encode(String(text)).length;
   for(const [key,v] of pairs){
     if(/[\u0000-\u001F\u007F]/.test(v))error(key+' 含有控制字符，请去掉换行、制表符等。',key);
-    if(['uuid','obfs_pass','name','naiveuser','naivepass','mieruuser','mierupass','acmem','naivesite'].includes(key)&&v.length>1024)error(key+' 不能超过 1024 字符。',key);
+    if(['uuid','obfs_pass','name','naiveuser','naivepass','acmem','naivesite'].includes(key)&&v.length>1024)error(key+' 不能超过 1024 字符。',key);
     if(key==='sslcom_eab_kid'&&v&&!/^[A-Za-z0-9_-]+$/.test(v))error('SSL.com EAB Key ID 只允许字母、数字、短横线和下划线。',key);
     if(key==='sslcom_eab_hmac'&&v&&!/^[A-Za-z0-9_=-]+$/.test(v))error('SSL.com EAB HMAC 只允许 Base64URL 字符，不接受空格。',key);
   }
@@ -3282,7 +3318,7 @@ function validate(deploy,protocols,pairs){
   if(/[\u0000-\u001F\u007F]/.test(value('scriptURL')))error('脚本来源不能包含换行或控制字符。','scriptURL');
   if(!deploy){
     if(['downx','downs'].includes(value('operation'))&&!value('version').trim())error('降级操作必须填写目标版本。','version');
-    if(['upx','ups','downx','downs'].includes(value('operation'))&&value('version')&&!/^v?\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?$/.test(value('version').trim()))error('版本号格式无效，例如 v26.3.27。','version');
+    if(['upx','ups','upm','downx','downs'].includes(value('operation'))&&value('version')&&!/^v?\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?$/.test(value('version').trim()))error('版本号格式无效，例如 v26.3.27。','version');
     if(value('operation')==='del')warn('这条命令在 VPS 执行后会卸载组件并删除脚本管理的文件；页面不会执行它。','operation');
     return issues;
   }
@@ -3327,6 +3363,38 @@ function validate(deploy,protocols,pairs){
   if(hops.length===2&&hops[0].a<=hops[1].b&&hops[1].a<=hops[0].b)error('两个 Hysteria2 的跳跃范围重叠，请填写不同的 shyjpt 与 xhyjpt。','hyjpt');
   for(const hop of hops)for(const [socket,owner] of ports){const [kind,p]=socket.split(':');if(kind==='udp'&&owner!==hop.id&&Number(p)>=hop.a&&Number(p)<=hop.b)error(hop.key+' 的范围覆盖了 '+owner+' 的 UDP 端口。',hop.key);}
   if(value('hyjpt')&&!ids.has('shypt')&&!ids.has('xhypt'))error('hyjpt 需要选择 Hysteria2 协议。','hyjpt');
+  if(ids.has('mieru')){
+    if(value('mieruuser')&&utf8ByteLength(value('mieruuser'))>64)error('Mieru 用户名不能超过 64 字节（按 UTF-8 计）。','mieruuser');
+    if(value('mierupass')&&utf8ByteLength(value('mierupass'))>64)error('Mieru 密码不能超过 64 字节（按 UTF-8 计）。','mierupass');
+    const rawRange=value('mierurange').trim().replace(':','-'),mieruPort=value('port-mieru').trim(),mieruNet=value('mierutrans');
+    if(rawRange&&mieruPort)error('mierupt 与 mierurange 不能同时填写，请只使用单端口或端口段其一。','mierurange');
+    if(rawRange){
+      if(!/^\d{1,5}-\d{1,5}$/.test(rawRange))error('mierurange 必须为 起始端口-结束端口 格式（如 2012-2022）。','mierurange');
+      else{
+        const [a,b]=rawRange.split('-').map(Number);
+        if(a<1025||b>65535||a>=b)error('mierurange 端口范围应在 1025 至 65535 之间且起始端口小于结束端口。','mierurange');
+        else if(b-a+1>100)error('mierurange 跨度最多 100 个端口，避免 Mita 监听过多 socket 耗尽文件描述符。','mierurange');
+        else{
+          for(const [socket,owner] of ports){const [kind,p]=socket.split(':');if(kind===mieruNet&&owner!=='mieru'&&Number(p)>=a&&Number(p)<=b)error('mierurange 的范围覆盖了 '+owner+' 的 '+mieruNet.toUpperCase()+' 端口 '+p+'。','mierurange');}
+          if(mieruNet==='udp')for(const hop of hops)if(a<=hop.b&&hop.a<=b)error(hop.key+' 的范围与 mierurange 的 UDP 端口段重叠。','mierurange');
+          const hits=BLACKLISTED_PORT_NUMBERS.filter(port=>port>=a&&port<=b);
+          if(hits.length){
+            const shown=hits.slice(0,5).map(port=>port+'（'+BLACKLISTED_PORTS[port]+'）').join('、');
+            warn('mierurange 范围包含常见特征端口：'+shown+(hits.length>5?' 等共 '+hits.length+' 个':'')+'，建议调整端口段。','mierurange');
+          }
+        }
+      }
+    }
+    const mtu=value('mierumtu').trim();
+    if(mtu&&(!/^\d{4}$/.test(mtu)||Number(mtu)<1280||Number(mtu)>1400))error('mierumtu 必须为 1280 至 1400 之间的整数。','mierumtu');
+    const idle=value('mieruidle').trim();
+    if(idle){
+      const m=idle.match(/^(?:(\d{1,2})h)?(?:(\d{1,4})m)?(?:(\d{1,5})s)?$/);
+      const total=m?Number(m[1]||0)*3600+Number(m[2]||0)*60+Number(m[3]||0):0;
+      if(!m||total<60||total>86400)error('mieruidle 格式无效或超出范围，需为 1m（60s）至 24h 的时长（如 15m、600s）。','mieruidle');
+      else if(mieruNet==='udp')warn('mieruidle 仅作用于 TCP 传输；当前 Mieru 传输为 UDP，该参数不会影响 UDP 会话。','mieruidle');
+    }
+  }
   if(ids.has('xdns')){
     if(!validDomain(value('xdnsym'))||value('xdnsym').length>100)error('XDNS 需要最长100字符的有效委派域名。','xdnsym');
     if(!validXdnsResolver(value('xdnsres')))error('XDNS 解析器使用 IP:端口或[IPv6]:端口。','xdnsres');
@@ -3532,7 +3600,7 @@ function update(){
     }
   }
   text('source-hint',source==='local'?(!BUILD.remoteAligned?'当前接口尚未发布，请先将配套脚本放到 VPS。':'')+'使用 VPS 上与此 GUI 配套的脚本文件。安装时优先复制它作为 agsbx 快捷命令；agsbxurl 控制后续更新与下载回退来源。':source==='repo'?(BUILD.remoteAligned?'默认使用 GitHub main 的配套脚本。下载和执行发生在 VPS，页面只生成命令文本。':'当前工作区接口尚未发布，请使用配套的 VPS 本地脚本或指定来源。'):source==='custom'?'解析后的脚本 URL 会同时传入 agsbxurl，保持本次执行与后续快捷命令来源一致。页面不访问这个地址。':'执行 VPS 上已有的 agsbx。请确认已安装脚本包含本页所使用的变量。');
-  text('operation-hint',op==='rep'?'rep 会停止并重建所选非 Caddy 协议，保留已有 Naive/Caddy；未开订阅时保留证书，无证书时可首次自签。开启订阅必须复用 CA 或申请 IP / 域名证书，相关文件纳入回滚。本页按密码保护开关显式生成 subauth=y 或 n，请确认选择。未选协议可能移除。路径和 SOCKS 凭据会重新生成，请重新导入节点。已有 Naive 二级链路不支持此重建方式。':op==='cert'?'维护已有证书，不重建协议、不删除账户。Caddy 手动尝试最多 60 秒，失败后停止受管进程并关闭开机启动。ACME 沿用原账户续期，最多 600 秒，并遵守 CA 限流等待时间。平时保留客户端原有的更早续期安排；若仍未续期，脚本会在到期前 7 天（IP 短期证书为 24 小时）的下限之前预留巡检时间，主动续期，同一域名或 IP 每 6 小时最多补充尝试一次。失败后退出，不新建后台重试进程；返回“无需续期”时可恢复已有有效证书。成功后继续自动续期。':op==='restore-ip'?'仅用于已有部署：生成 ipv=空值 的恢复命令。按 VPS 保存的快照恢复网络策略；快照不完整时脚本会停止并提示人工处理。':op==='install'?'用于首次安装；开始部署前会准备 agsbx 管理入口，证书失败可先用 cert 维护，避免卸载重装。已有部署变更协议请选 rep。执行时可能安装依赖、下载核心、修改 VPS 服务与系统网络设置，页面只生成文本。':op==='res'?'res 重启已配置的 Xray / Sing-box / Caddy、Argo 与订阅服务；不包含 Mita。保留已有可信状态的保护开关和密码，旧 HTTP Basic 保护会迁移为内容加密；迁移后用 agsbx list 查看新的订阅 URL，并配置客户端解密密码。缺少认证状态的旧订阅须通过 rep 明确选择。此操作不传入部署表单中的 subauth 或 subpass。':op==='reload'?'Xray 与 Sing-box 的 reload 都会执行配置预检后的重启，并检查监听；连接会短暂中断。Caddy 保留原生重载；all 不包含 Mita，Mita 需显式选择。':op==='check'?'只读检测 VPS 配置、脚本依赖缺失/当前版本/本地源更新状态，以及 OpenSSL 与 OpenSSH 版本和后量子能力；不安装依赖，不修改系统或现有部署，未安装前也可运行。':op==='update'?'update 只更新脚本，不修改运行配置、密码保护模式或订阅内容；二级出站变更需重新配置。':op==='del'?'卸载操作的影响发生在执行命令的 VPS 上。':'管理已有部署；协议表单中的选择不会附加到这条命令。');
+  text('operation-hint',op==='rep'?'rep 会停止并重建所选非 Caddy 协议，保留已有 Naive/Caddy；未开订阅时保留证书，无证书时可首次自签。开启订阅必须复用 CA 或申请 IP / 域名证书，相关文件纳入回滚。本页按密码保护开关显式生成 subauth=y 或 n，请确认选择。未选协议可能移除。路径和 SOCKS 凭据会重新生成，请重新导入节点。已有 Naive 二级链路不支持此重建方式。':op==='cert'?'维护已有证书，不重建协议、不删除账户。Caddy 手动尝试最多 60 秒，失败后停止受管进程并关闭开机启动。ACME 沿用原账户续期，最多 600 秒，并遵守 CA 限流等待时间。平时保留客户端原有的更早续期安排；若仍未续期，脚本会在到期前 7 天（IP 短期证书为 24 小时）的下限之前预留巡检时间，主动续期，同一域名或 IP 每 6 小时最多补充尝试一次。失败后退出，不新建后台重试进程；返回“无需续期”时可恢复已有有效证书。成功后继续自动续期。':op==='restore-ip'?'仅用于已有部署：生成 ipv=空值 的恢复命令。按 VPS 保存的快照恢复网络策略；快照不完整时脚本会停止并提示人工处理。':op==='install'?'用于首次安装；开始部署前会准备 agsbx 管理入口，证书失败可先用 cert 维护，避免卸载重装。已有部署变更协议请选 rep。执行时可能安装依赖、下载核心、修改 VPS 服务与系统网络设置，页面只生成文本。':op==='res'?'res 重启已配置的 Xray / Sing-box / Caddy、Argo 与订阅服务；不包含 Mita。保留已有可信状态的保护开关和密码，旧 HTTP Basic 保护会迁移为内容加密；迁移后用 agsbx list 查看新的订阅 URL，并配置客户端解密密码。缺少认证状态的旧订阅须通过 rep 明确选择。此操作不传入部署表单中的 subauth 或 subpass。':op==='reload'?'Xray 与 Sing-box 的 reload 都会执行配置预检后的重启，并检查监听；连接会短暂中断。Caddy 保留原生重载；all 不包含 Mita，显式指定 Mita 时会先同步 mita.json 再执行原生热重载。':op==='upm'?'升级由 Airgosbx 管理的 Mita 系统包（留空取官方最新正式版）；保留已有 Mieru 配置并在原为运行状态时恢复代理与监听检查。':op==='check'?'只读检测 VPS 配置、时钟同步、脚本依赖缺失/当前版本/本地源更新状态，以及 OpenSSL 与 OpenSSH 版本和后量子能力；不安装依赖，不修改系统或现有部署，未安装前也可运行。':op==='update'?'update 只更新脚本，不修改运行配置、密码保护模式或订阅内容；二级出站变更需重新配置。':op==='del'?'卸载操作的影响发生在执行命令的 VPS 上。':'管理已有部署；协议表单中的选择不会附加到这条命令。');
   updateArchitecture(deploy,protocols,cores);
 }
 async function copyCommand(){
@@ -3649,7 +3717,7 @@ const UI_EN_TEXT=Object.freeze({
   "Airgosbx · 本地配置工作台": "Airgosbx · Local Configuration Workbench",
   "配置工作台": "Configuration Workbench",
   "配置连接，生成 VPS 命令。": "Configure connections and generate VPS commands.",
-  "v1.3.3 (261212) · 离线单文件": "v1.3.3 (261212) · Offline, single file",
+  "v1.3.4 (261212.01) · 离线单文件": "v1.3.4 (261212.01) · Offline, single file",
   "重置表单": "Reset form",
   "此页面需要浏览器 JavaScript 才能生成命令。所有逻辑都在当前 HTML 内，不加载外部资源。": "This page requires browser JavaScript to generate commands. All logic is contained in this HTML file; no external resources are loaded.",
   "连接概览": "Connection overview",
@@ -3726,7 +3794,7 @@ const UI_EN_TEXT=Object.freeze({
   "对照功能只提取你选择的脚本中的变量声明与帮助条目，不执行、不上传。它能提示变量清单差异，不能代替调用逻辑审查。": "The comparison only extracts variable declarations and help entries from the script you select. It does not execute or upload the file. It can flag differences in the variable list, but cannot replace a review of the calling logic.",
   "选择 airgosbx.sh 对照": "Select airgosbx.sh to compare",
   "清除对照": "Clear comparison",
-  "GUI 版本：v1.3.3 (261212)；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。": "GUI version: v1.3.3 (261212); XHTTP default parameter version: V26.09.08.1. No other files have been read.",
+  "GUI 版本：v1.3.4 (261212.01)；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。": "GUI version: v1.3.4 (261212.01); XHTTP default parameter version: V26.09.08.1. No other files have been read.",
   "VPS 命令与配置": "VPS command & configuration",
   "协议": "Protocols",
   "命令区域模式": "Command panel mode",
@@ -3756,6 +3824,7 @@ const UI_EN_TEXT=Object.freeze({
   "重载配置（reload）": "Reload configuration (reload)",
   "升级 Xray（upx）": "Upgrade Xray (upx)",
   "升级 Sing-box（ups）": "Upgrade Sing-box (ups)",
+  "升级 Mita（upm）": "Upgrade Mita (upm)",
   "降级 Xray（downx）": "Downgrade Xray (downx)",
   "降级 Sing-box（downs）": "Downgrade Sing-box (downs)",
   "卸载（del）": "Uninstall (del)",
@@ -3786,7 +3855,7 @@ const UI_EN_TEXT=Object.freeze({
   "保留迁移兼容；仅归属 Xray 且直接接入时可选 FM。": "Retained for migration compatibility. FM is available only with Xray and a direct connection.",
   "SOCKS5 入口，本身不加密，可直接访问目标或选入 secp 经 B 出站。仅终端输出完整 URL，不加入订阅或私有掩码。": "SOCKS5 inbound with no encryption of its own. Can connect directly to destinations or be selected in secp to route through B. Complete URLs are output only in the terminal; it is not included in subscriptions and does not support private masks.",
   "Caddy 独立服务，需真实域名；secp 使用 Sing-box 转交。聚合订阅含 Shadowrocket 的 http2/http3 链接，也可通过网页查看入口复制；不写入 Mihomo YAML。": "Separate Caddy service requiring a real domain; secp relays through Sing-box. Aggregated subscriptions include Shadowrocket http2/http3 links, which can also be copied through the web viewer. Not included in Mihomo YAML.",
-  "独立 Mita 服务，仅适用脚本支持的 systemd + deb/rpm 平台。二级出站需单独选中，最低 Mita 3.37.0，由 VPS 校验版本与能力。导出 Mihomo YAML 与原生链接，均保留 Traffic Pattern。": "Separate Mita service, available only on the systemd + deb/rpm platforms supported by the script. Secondary outbound must be selected separately and requires Mita 3.37.0 or later; the VPS validates the version and capabilities. Exports Mihomo YAML and native links, both preserving Traffic Pattern.",
+  "独立 Mita 服务，仅适用脚本支持的 systemd + deb/rpm 平台。二级出站需单独选中，最低 Mita 3.40.0，由 VPS 校验版本与能力。导出 Mihomo YAML 与原生链接，均附带单向 Traffic Pattern。": "Separate Mita service, available only on the systemd + deb/rpm platforms supported by the script. Secondary outbound must be selected separately and requires Mita 3.40.0 or later; the VPS validates the version and capabilities. Exports Mihomo YAML and native links, both with one-way Traffic Pattern.",
   "Xray 与 Sing-box 全部流量": "All Xray and Sing-box traffic",
   "仅 Xray 全部流量": "All Xray traffic only",
   "仅 Sing-box 全部流量": "All Sing-box traffic only",
@@ -4048,7 +4117,45 @@ const UI_EN_TEXT=Object.freeze({
   "Mieru 传输": "Mieru transport",
   "Mieru 用户名": "Mieru username",
   "留空由 VPS 询问或生成": "Leave blank for the VPS to prompt or generate",
+  "1 至 64 字节（按 UTF-8 计），不能包含控制字符。": "1 to 64 bytes (UTF-8), with no control characters.",
   "Mieru 密码": "Mieru password",
+  "Mieru 端口段": "Mieru port range",
+  "如 2012-2022（与单端口互斥）": "e.g. 2012-2022 (mutually exclusive with single port)",
+  "连续端口段（1025-65535，2 至 100 个端口），支持多端口监听与抗限速；填写后自动替代上方单端口。": "Contiguous port range (1025-65535, 2 to 100 ports) for multi-port listening and throttling resistance; replaces the single port above when filled.",
+  "端口段": "Port range",
+  "客户端多路复用": "Client multiplexing",
+  "低 · MULTIPLEXING_LOW（默认）": "Low · MULTIPLEXING_LOW (default)",
+  "关闭 · MULTIPLEXING_OFF": "Off · MULTIPLEXING_OFF",
+  "中 · MULTIPLEXING_MIDDLE": "Middle · MULTIPLEXING_MIDDLE",
+  "高 · MULTIPLEXING_HIGH": "High · MULTIPLEXING_HIGH",
+  "写入原生链接与 Mihomo YAML 的 multiplexing。": "Written to multiplexing in native links and Mihomo YAML.",
+  "客户端握手模式": "Client handshake mode",
+  "标准 1-RTT · HANDSHAKE_STANDARD（默认）": "Standard 1-RTT · HANDSHAKE_STANDARD (default)",
+  "0-RTT 免等待 · HANDSHAKE_NO_WAIT": "0-RTT no-wait · HANDSHAKE_NO_WAIT",
+  "no-wait 可减少首包握手延迟；写入原生链接与 Mihomo YAML。": "no-wait reduces first-packet handshake latency; written to native links and Mihomo YAML.",
+  "Mieru MTU": "Mieru MTU",
+  "1400（默认）": "1400 (default)",
+  "范围 1280 至 1400，主要作用于 UDP 传输，同步写入服务端配置与原生链接。": "Range 1280 to 1400; mainly affects UDP transport and is written to both server config and native links.",
+  "TCP 空闲断开超时": "TCP idle disconnect timeout",
+  "留空禁用，如 15m / 600s": "Leave blank to disable, e.g. 15m / 600s",
+  "最低 1m（60s），最高 24h；仅作用于 TCP 传输，需 Mita ≥3.39.0。": "Minimum 1m (60s), maximum 24h; applies only to TCP transport and requires Mita ≥3.39.0.",
+  "Traffic Pattern 启用 unlockAll": "Enable Traffic Pattern unlockAll",
+  "解锁服务端隐式流量特征的全部混淆项（默认关闭，采用保守子集）；Traffic Pattern 为单向发包塑形，不要求两端一致。": "Unlocks all implicit server-side traffic-pattern obfuscation options (off by default, using a conservative subset). Traffic Pattern shapes outbound packets per direction and does not need to match on both sides.",
+  "强制 User Hint 防探测": "Require User Hint (anti-probing)",
+  "开启后拒绝不带 user hint 的旧客户端与探测包，降低服务端 CPU 消耗。": "Rejects legacy clients and probes without a user hint, reducing server CPU overhead.",
+  "Mieru 用户名不能超过 64 字节（按 UTF-8 计）。": "Mieru username cannot exceed 64 bytes (UTF-8).",
+  "Mieru 密码不能超过 64 字节（按 UTF-8 计）。": "Mieru password cannot exceed 64 bytes (UTF-8).",
+  "mierupt 与 mierurange 不能同时填写，请只使用单端口或端口段其一。": "mierupt and mierurange cannot be set at the same time; use either a single port or a port range.",
+  "mierurange 必须为 起始端口-结束端口 格式（如 2012-2022）。": "mierurange must use the start-end format (for example, 2012-2022).",
+  "mierurange 端口范围应在 1025 至 65535 之间且起始端口小于结束端口。": "mierurange must be between 1025 and 65535, with the start port less than the end port.",
+  "mierurange 跨度最多 100 个端口，避免 Mita 监听过多 socket 耗尽文件描述符。": "mierurange allows at most 100 ports to prevent Mita from exhausting file descriptors.",
+  "mierurange 的范围覆盖了 ": "mierurange covers ",
+  " 的范围与 mierurange 的 UDP 端口段重叠。": " overlaps with mierurange's UDP port range.",
+  "mierurange 范围包含常见特征端口：": "mierurange includes well-known fingerprint ports: ",
+  "，建议调整端口段。": ". Consider adjusting the port range.",
+  "mierumtu 必须为 1280 至 1400 之间的整数。": "mierumtu must be an integer between 1280 and 1400.",
+  "mieruidle 格式无效或超出范围，需为 1m（60s）至 24h 的时长（如 15m、600s）。": "mieruidle is invalid or out of range; use a duration from 1m (60s) to 24h (such as 15m or 600s).",
+  "mieruidle 仅作用于 TCP 传输；当前 Mieru 传输为 UDP，该参数不会影响 UDP 会话。": "mieruidle applies only to TCP transport; Mieru transport is currently UDP, so this setting will not affect UDP sessions.",
   "经 Cloudflare WARP 出站": "Route outbound traffic through Cloudflare WARP",
   "WARP 出站作用范围": "WARP outbound scope",
   "s 表示 Sing-box，x 表示 Xray；4/6 选择目标 IP 族。同一入站协议的流量已配置经所属核心的 WARP 出站时，须先取消该核心的 WARP 出站才能选 B，包括仅 IPv4/IPv6 的规则。": "s means Sing-box and x means Xray; 4/6 selects the destination IP family. If an inbound protocol's traffic is already configured to use WARP through its core, disable that core's WARP outbound before selecting B. This also applies to IPv4-only or IPv6-only rules.",
@@ -4726,7 +4833,9 @@ const UI_EN_TEXT=Object.freeze({
   "仅用于已有部署：生成 ipv=空值 的恢复命令。按 VPS 保存的快照恢复网络策略；快照不完整时脚本会停止并提示人工处理。": "For existing deployments only: generates a recovery command with an empty ipv value. Network policy is restored from the snapshot saved on the VPS. If the snapshot is incomplete, the script stops and asks for manual intervention.",
   "用于首次安装；开始部署前会准备 agsbx 管理入口，证书失败可先用 cert 维护，避免卸载重装。已有部署变更协议请选 rep。执行时可能安装依赖、下载核心、修改 VPS 服务与系统网络设置，页面只生成文本。": "For initial installation. The agsbx management entry point is prepared before deployment begins, so certificate failures can first be handled with cert maintenance instead of uninstalling and reinstalling. To change protocols in an existing deployment, select rep. Execution may install dependencies, download cores, and modify VPS services and system network settings. This page only generates text.",
   "res 重启已配置的 Xray / Sing-box / Caddy、Argo 与订阅服务；不包含 Mita。保留已有可信状态的保护开关和密码，旧 HTTP Basic 保护会迁移为内容加密；迁移后用 agsbx list 查看新的订阅 URL，并配置客户端解密密码。缺少认证状态的旧订阅须通过 rep 明确选择。此操作不传入部署表单中的 subauth 或 subpass。": "res restarts the configured Xray / Sing-box / Caddy, Argo, and subscription services; it does not include Mita. It preserves the protection toggle and password from existing trusted state. Legacy HTTP Basic protection is migrated to content encryption. After migration, use agsbx list to view the new subscription URL and configure the client's decryption password. Legacy subscriptions without authentication state require an explicit choice through rep. This operation does not pass subauth or subpass from the deployment form.",
-  "Xray 与 Sing-box 的 reload 都会执行配置预检后的重启，并检查监听；连接会短暂中断。Caddy 保留原生重载；all 不包含 Mita，Mita 需显式选择。": "For both Xray and Sing-box, reload performs a configuration preflight check followed by a restart and verifies listeners. Connections are briefly interrupted. Caddy retains native reload behavior. all does not include Mita; select Mita explicitly.",
+  "Xray 与 Sing-box 的 reload 都会执行配置预检后的重启，并检查监听；连接会短暂中断。Caddy 保留原生重载；all 不包含 Mita，显式指定 Mita 时会先同步 mita.json 再执行原生热重载。": "For both Xray and Sing-box, reload performs a configuration preflight check followed by a restart and verifies listeners. Connections are briefly interrupted. Caddy retains native reload behavior. all does not include Mita; explicitly selecting Mita syncs mita.json before running native hot reload.",
+  "升级由 Airgosbx 管理的 Mita 系统包（留空取官方最新正式版）；保留已有 Mieru 配置并在原为运行状态时恢复代理与监听检查。": "Upgrade the Airgosbx-managed Mita system package (leave version blank for the latest official release). Existing Mieru configuration is preserved, and if it was running, the proxy and listener checks are restored.",
+  "只读检测 VPS 配置、时钟同步、脚本依赖缺失/当前版本/本地源更新状态，以及 OpenSSL 与 OpenSSH 版本和后量子能力；不安装依赖，不修改系统或现有部署，未安装前也可运行。": "Read-only check of VPS configuration, clock synchronization, missing/installed/updatable script dependencies, and OpenSSL/OpenSSH versions and post-quantum capabilities. Installs nothing and modifies nothing; can also run before installation.",
   "update 只更新脚本，不修改运行配置、密码保护模式或订阅内容；二级出站变更需重新配置。": "update updates only the script, without changing the running configuration, password protection mode, or subscription content. Secondary outbound changes require reconfiguration.",
   "卸载操作的影响发生在执行命令的 VPS 上。": "Uninstallation affects the VPS where the command is executed.",
   "管理已有部署；协议表单中的选择不会附加到这条命令。": "Manage an existing deployment. Selections in the protocol form are not appended to this command.",

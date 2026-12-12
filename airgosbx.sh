@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.3 (261212)'
+AIRGOSBX_VERSION='v1.3.4 (261212.01)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -1594,7 +1594,7 @@ verify_install_required_components(){
   fi
   if [ "$install_required_mita" = yes ]; then
     if ! command -v mita >/dev/null 2>&1 || ! mita status 2>/dev/null | grep -q 'RUNNING' \
-      || ! mita_port_is_listening "$port_mieru" "$mieru_protocol"; then
+      || ! mita_binding_is_listening; then
       echo "错误：本轮要求的 Mieru/Mita 未处于 RUNNING 状态或未监听预期端口。"
       failed=yes
     fi
@@ -1903,11 +1903,18 @@ vrow "naivebuild" "内核获取：dl=下载预编译(仅amd64)／build=现场编
 vrow "naivesite" "reverse_proxy 伪装站域名（留空＝默认公共镜像）"
 
 vg "⑫ Mieru（Mita 官方服务端·独立于 xray/sb）"
-vrow "mieru"      "y＝启用交互配置（推荐，只需记这个变量）"
-vrow "mierupt"    "可选预设：端口（留空＝随机高位端口）"
-vrow "mieruuser"  "可选预设：用户名（留空＝自动生成）"
-vrow "mierupass"  "可选预设：密码（留空＝自动生成）"
-vrow "mierutrans" "可选预设：tcp（默认）或 udp"
+vrow "mieru"       "y＝启用交互配置（推荐，只需记这个变量）"
+vrow "mierupt"     "可选预设：单端口（1025-65535，留空＝随机高位端口；与 mierurange 互斥）"
+vrow "mierurange"  "可选预设：连续端口段（如 2012-2022，2-100 个端口，1025-65535；与 mierupt 互斥）"
+vrow "mieruuser"   "可选预设：用户名（1-64 字节，留空＝自动生成）"
+vrow "mierupass"   "可选预设：密码（1-64 字节，留空＝自动生成）"
+vrow "mierutrans"  "可选预设：tcp（默认）或 udp"
+vrow "mierumtu"    "可选预设：MTU（1280-1400，默认 1400，主要影响 UDP）"
+vrow "mierumux"    "可选客户端多路复用：off/low(默认)/middle/high"
+vrow "mieruhs"     "可选客户端握手模式：standard(默认)/no-wait(0-RTT)"
+vrow "mieruunlock" "可选：y＝Traffic Pattern 启用 unlockAll（默认 n，解锁全部隐式混淆项）"
+vrow "mieruhint"   "可选：y＝强制客户端携带 user hint，防探测降 CPU（默认 n）"
+vrow "mieruidle"   "可选：服务端 TCP 空闲断开超时（如 15m/600s，最低 1m，需 Mita ≥3.39.0）"
 
 vg "⑬ Xray 扩展参数（仅作用于本次启用的对应扩展）"
 vrow "xpadding" "XHTTP 填充范围：1-4096 字节，默认 100-1000"
@@ -2031,6 +2038,7 @@ vnote "未完成的订阅发布会使用已保存文件、保护状态和证书�
 vg "④ 内核版本"
 vrow "upx"      "升级 Xray（upx [版本]，不带版本=最新）" 10
 vrow "ups"      "升级 Sing-box（ups [版本]）" 10
+vrow "upm"      "升级受管 Mita（upm [版本]，不带版本=最新）" 10
 vrow "downx"    "降级 Xray（downx <版本>，如 downx v26.2.6）" 10
 vrow "downs"    "降级 Sing-box（downs <版本>）" 10
 echo
@@ -2664,8 +2672,11 @@ deployment_port_specs(){
     'xhyp:port_xhy2:port_xhy2:udp' 'tup:port_tu:port_tu:udp' 'anp:port_an:port_an:tcp' \
     'arp:port_ar:port_ar:tcp' 'ssp:port_ss:port_ss:both' 'sop:port_so:port_so:both' \
     'xvcdn:port_xvcdn:port_xvcdn:tcp' 'xvargo:port_xvargo:port_xvargo:tcp' \
-    'xdns:port_xdns:port_xdns:udp' "mierup:port_mieru:port_mieru:$(printf '%s' "$mieru_protocol" | tr A-Z a-z)" \
-    'sub:subpt:subport.log:tcp'
+    'xdns:port_xdns:port_xdns:udp'
+  if [ -z "$mieru_port_range" ]; then
+    printf '%s\n' "mierup:port_mieru:port_mieru:$(printf '%s' "$mieru_protocol" | tr A-Z a-z)"
+  fi
+  printf '%s\n' 'sub:subpt:subport.log:tcp'
 }
 
 validate_deployment_inputs(){
@@ -2688,7 +2699,20 @@ validate_deployment_inputs(){
     valid_subscription_password "$subpass" || { echo "错误：subpass 仅支持 16-128 位字母、数字或 . _ ~ -。"; return 1; }
     [ "$subpass" != "$subid" ] || { echo "错误：订阅密码必须与订阅路径 Token 不同。"; return 1; }
   fi
-  [ "$mierup" != yes ] || [ -z "$port_mieru" ] || validate_mita_port_value "$port_mieru" || return 1
+  if [ "$mierup" = yes ]; then
+    if [ -n "$port_mieru" ] && [ -n "$mieru_port_range" ]; then
+      echo "错误：mierupt 与 mierurange 不能同时设置，请只使用单端口或端口段其一。"; return 1
+    fi
+    [ -z "$port_mieru" ] || validate_mita_port_value "$port_mieru" || return 1
+    [ -z "$mieru_port_range" ] || validate_mita_port_range "$mieru_port_range" || return 1
+    [ -z "$mieruuser" ] || validate_mieru_credential_bytes "Mieru 用户名" "$mieruuser" || return 1
+    [ -z "$mierupass" ] || validate_mieru_credential_bytes "Mieru 密码" "$mierupass" || return 1
+    validate_mieru_mtu "$mieru_mtu" || return 1
+    [ -z "$mieru_idle_timeout" ] || validate_mieru_idle_timeout "$mieru_idle_timeout" || return 1
+    if [ -n "$mieru_idle_timeout" ] && [ "$mieru_protocol" = UDP ]; then
+      echo "提示：mieruidle (tcpIdleTimeout) 仅作用于 TCP 传输；当前 Mieru 传输为 UDP，该参数不会影响 UDP 会话。"
+    fi
+  fi
   if [ "$xdns" = yes ]; then
     valid_domain "$xdnsym" && [ "${#xdnsym}" -le 100 ] || { echo "错误：XDNS 必须提供最长100字符的有效 xdnsym，为 DNS 查询载荷保留空间。"; return 1; }
     parse_xdns_resolver "$xdnsres" || { echo "错误：xdnsres 必须为有效 IP:端口或[IPv6]:端口。"; return 1; }
@@ -2731,11 +2755,12 @@ preflight_service_slots(){
   [ "$sb" != yes ] || require_service_slot sing-box || return 1
   [ -z "$argo" ] || require_service_slot cloudflared || return 1
   [ -z "$naive" ] || require_service_slot caddy || return 1
+  [ "$mierup" != yes ] || validate_mita_platform || return 1
   managed_script_path >/dev/null || return 1
 }
 
 port_requested_for_deployment(){
-  local candidate="$1" wanted_network="$2" flag variable file network value
+  local candidate="$1" wanted_network="$2" flag variable file network value r_start r_end mieru_net
   while IFS=: read -r flag variable file network; do
     [ "${!flag}" = yes ] || continue
     value=${!variable}
@@ -2744,6 +2769,14 @@ port_requested_for_deployment(){
     [ "$((10#$value))" = "$candidate" ] || continue
     if [ "$network" = "$wanted_network" ] || [ "$network" = both ] || [ "$wanted_network" = both ]; then return 0; fi
   done < <(deployment_port_specs)
+  if [ "$mierup" = yes ] && [ -n "$mieru_port_range" ] && validate_mita_port_range "$mieru_port_range" >/dev/null 2>&1; then
+    mieru_net=$(printf '%s' "$mieru_protocol" | tr A-Z a-z)
+    if [ "$mieru_net" = "$wanted_network" ] || [ "$wanted_network" = both ]; then
+      r_start=$((10#${mieru_port_range%%-*}))
+      r_end=$((10#${mieru_port_range##*-}))
+      [ "$candidate" -ge "$r_start" ] && [ "$candidate" -le "$r_end" ] && return 0
+    fi
+  fi
   return 1
 }
 
@@ -2803,6 +2836,30 @@ plan_deployment_ports(){
     printf -v "$variable" '%s' "$value"
     printf '%s %s %s\n' "$value" "$network" "$variable" >> "$port_plan_file" || return 1
   done < <(deployment_port_specs)
+  if [ "$mierup" = yes ] && [ -n "$mieru_port_range" ]; then
+    local mieru_net r_start r_end p
+    validate_mita_port_range "$mieru_port_range" || return 1
+    mieru_net=$(printf '%s' "$mieru_protocol" | tr A-Z a-z)
+    r_start=$((10#${mieru_port_range%%-*}))
+    r_end=$((10#${mieru_port_range##*-}))
+    mieru_port_range="${r_start}-${r_end}"
+    for ((p=r_start; p<=r_end; p++)); do
+      if port_plan_conflicts "$p" "$mieru_net" mieru_port_range; then
+        echo "错误：Mieru 端口段 $mieru_port_range 中的 $p/$mieru_net 与本次其他入口端口冲突。"; return 1
+      fi
+      if port_in_use "$p" "$mieru_net"; then
+        echo "错误：Mieru 端口段 $mieru_port_range 中的端口 $p/$mieru_net 已被占用。"; return 1
+      else
+        status=$?; [ "$status" = 1 ] || { echo "错误：无法确认端口 $p/$mieru_net 的占用状态。"; return 1; }
+      fi
+      printf '%s %s %s\n' "$p" "$mieru_net" mieru_port_range >> "$port_plan_file" || return 1
+    done
+    printf '%s\n' "$mieru_port_range" > "$HOME/agsbx/mieru_port_range" || return 1
+    rm -f "$HOME/agsbx/port_mieru"
+    port_mieru=''
+  elif [ "$mierup" = yes ]; then
+    rm -f "$HOME/agsbx/mieru_port_range"
+  fi
   if [ "$sub" = yes ]; then
     value=$(get_free_port tcp) || return 1
     printf '%s\n' "$value" > "$HOME/agsbx/subport_real.log" || return 1
@@ -3250,6 +3307,7 @@ case "${mieru:-}" in
   *) echo "错误：mieru 开关仅支持 y/yes/1 或 n/no/0。"; exit 1 ;;
 esac
 [ -z "${mierupt+x}" ] || { mierup=yes; mieru_port_preset=yes; }
+if [ -n "${mierurange:-}" ]; then mierup=yes; mieru_port_preset=yes; fi
 [ -z "${mieruuser+x}" ] || mieru_user_preset=yes
 [ -z "${mierupass+x}" ] || mieru_pass_preset=yes
 [ -z "${mierutrans+x}" ] || mieru_transport_preset=yes
@@ -3258,7 +3316,7 @@ esac
 [ -z "${xvargopt+x}" ] || { xvargo=yes; vmag=yes; }
 case "$1" in
   ''|rep) validate_xray_options || exit 1 ;;
-  del|list|status|stats|top|check|env|update|res|cert|start|stop|restart|reload|upx|ups|downx|downs|__cert_renew|__cert_reload|__restore_hops) ;;
+  del|list|status|stats|top|check|env|update|res|cert|start|stop|restart|reload|upx|ups|upm|upmita|downx|downs|__cert_renew|__cert_reload|__restore_hops) ;;
   *) echo "错误：未知命令 $1，请使用 agsbx help。"; exit 1 ;;
 esac
 # 布尔开关 sub 归一化：仅 sub=y/yes/1 视为显式启用，其余值或空/未设一律=关闭，统一规范（禁用 sub=on 之类写法）。
@@ -3333,6 +3391,8 @@ export xdnsres=${xdnsres:-'8.8.8.8:53'}
 export port_xvcdn=${xvcdnpt:-''}
 export port_xvargo=${xvargopt:-''}
 export port_mieru=${mierupt:-''}
+mieru_port_range=${mierurange:-''}
+mieru_port_range=$(printf '%s' "$mieru_port_range" | tr -d '[:space:]' | tr ':' '-')
 export subpt=${subpt:-''}
 subid=${subid:-''}
 export ym_vl_re=${reym:-''}
@@ -3379,6 +3439,51 @@ case "$mierutrans" in
     fi
     mieru_protocol=TCP ;;
 esac
+mieru_mtu=$(printf '%s' "${mierumtu:-1400}" | tr -d '[:space:]')
+[ -n "$mieru_mtu" ] || mieru_mtu=1400
+case "$(printf '%s' "${mierumux:-low}" | tr 'A-Z' 'a-z' | tr -d '[:space:]')" in
+  ''|low|multiplexing_low) mieru_mux=MULTIPLEXING_LOW ;;
+  off|multiplexing_off) mieru_mux=MULTIPLEXING_OFF ;;
+  middle|medium|multiplexing_middle) mieru_mux=MULTIPLEXING_MIDDLE ;;
+  high|multiplexing_high) mieru_mux=MULTIPLEXING_HIGH ;;
+  *)
+    if [ "$mierup" = yes ]; then
+      echo "错误：mierumux 仅支持 off、low、middle 或 high。"
+      exit 1
+    fi
+    mieru_mux=MULTIPLEXING_LOW ;;
+esac
+case "$(printf '%s' "${mieruhs:-standard}" | tr 'A-Z' 'a-z' | tr -d '[:space:]')" in
+  ''|standard|handshake_standard) mieru_hs=HANDSHAKE_STANDARD ;;
+  no-wait|nowait|0rtt|0-rtt|handshake_no_wait) mieru_hs=HANDSHAKE_NO_WAIT ;;
+  *)
+    if [ "$mierup" = yes ]; then
+      echo "错误：mieruhs 仅支持 standard 或 no-wait。"
+      exit 1
+    fi
+    mieru_hs=HANDSHAKE_STANDARD ;;
+esac
+case "$(printf '%s' "${mieruunlock:-n}" | tr 'A-Z' 'a-z' | tr -d '[:space:]')" in
+  ''|n|no|0|false) mieru_unlock=false ;;
+  y|yes|1|true) mieru_unlock=true ;;
+  *)
+    if [ "$mierup" = yes ]; then
+      echo "错误：mieruunlock 仅支持 y/yes/1 或 n/no/0。"
+      exit 1
+    fi
+    mieru_unlock=false ;;
+esac
+case "$(printf '%s' "${mieruhint:-n}" | tr 'A-Z' 'a-z' | tr -d '[:space:]')" in
+  ''|n|no|0|false) mieru_hint=false ;;
+  y|yes|1|true) mieru_hint=true ;;
+  *)
+    if [ "$mierup" = yes ]; then
+      echo "错误：mieruhint 仅支持 y/yes/1 或 n/no/0。"
+      exit 1
+    fi
+    mieru_hint=false ;;
+esac
+mieru_idle_timeout=$(printf '%s' "${mieruidle:-}" | tr -d '[:space:]')
 
 # 跳跃端口智能自适应回退：如果用户仅设置了全局 hyjpt 而未设置专属变量，
 # 则自动将 hyjpt 分配给当前激活的对应内核。
@@ -3405,7 +3510,7 @@ kv_row "查看信息：" "agsbx list（节点与订阅） ｜ agsbx status（资
 kv_row "重置维护：" "变量组 agsbx rep（重置） ｜ agsbx cert（证书维护）" 12
 kv_row "脚本管理：" "agsbx update（更新脚本） ｜ agsbx del（卸载）" 12
 kv_row "内核启停：" "agsbx start｜stop｜restart｜reload [xray｜sb｜caddy｜mita｜all]" 12
-kv_row "内核版本：" "agsbx upx/ups [版本]（升级） ｜ agsbx downx/downs <版本>（降级）" 12
+kv_row "内核版本：" "agsbx upx/ups/upm [版本]（升级） ｜ agsbx downx/downs <版本>（降级）" 12
 kv_row "更多帮助：" "${C_YELLOW}agsbx cmds${C_RESET}（全部命令） ｜ ${C_YELLOW}agsbx vars${C_RESET}（全部变量） ｜ ${C_YELLOW}agsbx help${C_RESET}（完整帮助）" 12
 note_line "修改型操作需要系统 flock；证书维护任务与部署操作互斥。"
 note_line "rep 保留 Naive/Caddy 与全部证书，重建后请重新导入链接（SOCKS 凭据、传输路径与订阅令牌独立保存）。"
@@ -4686,6 +4791,43 @@ fi
 return 0
 }
 
+check_ntp_sync_status(){
+  local val status_out
+  ntp_sync_state=unknown
+  ntp_sync_detail='未检测到 timedatectl 或 chronyc（请自行确认系统时钟误差在数分钟内）'
+  if command -v timedatectl >/dev/null 2>&1; then
+    val=$(LC_ALL=C timedatectl show -p NTPSynchronized --value 2>/dev/null | head -1)
+    if [ "$val" = yes ]; then
+      ntp_sync_state=synced
+      ntp_sync_detail='已同步（timedatectl / NTP）'
+      return 0
+    elif [ "$val" = no ]; then
+      ntp_sync_state=unsynced
+      ntp_sync_detail='未同步（timedatectl 报告 NTPSynchronized=no）'
+      return 0
+    fi
+    status_out=$(LC_ALL=C timedatectl status 2>/dev/null)
+    if printf '%s\n' "$status_out" | grep -qiE 'System clock synchronized:[[:space:]]*yes|NTP synchronized:[[:space:]]*yes'; then
+      ntp_sync_state=synced
+      ntp_sync_detail='已同步（timedatectl / NTP）'
+      return 0
+    elif printf '%s\n' "$status_out" | grep -qiE 'System clock synchronized:[[:space:]]*no|NTP synchronized:[[:space:]]*no'; then
+      ntp_sync_state=unsynced
+      ntp_sync_detail='未同步（timedatectl 报告系统时钟未同步）'
+      return 0
+    fi
+  fi
+  if command -v chronyc >/dev/null 2>&1; then
+    if LC_ALL=C chronyc tracking 2>/dev/null | grep -qi 'Leap status[[:space:]]*:[[:space:]]*Normal'; then
+      ntp_sync_state=synced
+      ntp_sync_detail='已同步（chrony）'
+    else
+      ntp_sync_state=unsynced
+      ntp_sync_detail='未同步（chrony 尚未进入 Normal 状态）'
+    fi
+  fi
+}
+
 show_vps_info(){
 # 展示部署与排查所需的 VPS 配置信息；mode=readonly 时不输出网络调优承诺并附带只读依赖/OpenSSL/OpenSSH 检测。
 local mode="${1:-deploy}"
@@ -4738,6 +4880,12 @@ show_system_dns_info
 echo
 kv_row "TCP 拥塞算法：" "$current_cc" 16
 kv_row "BBR 状态：" "$bbr_support" 16
+check_ntp_sync_status
+if [ "$ntp_sync_state" = unsynced ]; then
+  kv_row "时钟同步：" "$ntp_sync_detail（Mieru 等时间敏感协议要求时钟同步）" 16 "$C_YELLOW"
+else
+  kv_row "时钟同步：" "$ntp_sync_detail" 16
+fi
 if [ "$mode" = readonly ]; then
   kv_row "检测模式：" "只读检测（不安装依赖、不修改系统或现有部署）" 16 "$C_DIM"
 else
@@ -6372,44 +6520,39 @@ validate_mita_platform(){
   fi
 }
 
+mita_installed_version(){
+  mita version 2>/dev/null | grep -Eo 'v?[0-9]+(\.[0-9]+){2,3}' | head -1 | sed 's/^v//'
+}
+
 mita_fetch(){
-  local url="$1" out="$2"
-  local -a curl_display=(-sS) wget_display=(-q)
-  if [ "${3:-}" = progress ]; then
-    curl_display=(-#)
-    wget_display=()
-  fi
-  if command -v curl >/dev/null 2>&1; then
-    curl -fL "${curl_display[@]}" --retry 2 --connect-timeout 8 -o "$out" "$url"
-  elif command -v wget >/dev/null 2>&1; then
-    wget "${wget_display[@]}" --tries=2 --timeout=15 -O "$out" "$url"
-  else
-    return 1
-  fi
+  fetch_file "$1" "$2" "${3:-}"
 }
 
 upmita(){
-  local stage="$HOME/agsbx/.stage_mita" api tag version current asset base expected actual install_log
+  local reqver="${1:-}" release_target=latest stage="$HOME/agsbx/.stage_mita" metadata tag version current asset base expected api_digest actual install_log
   validate_mita_platform || return 1
+  if [ -n "$reqver" ]; then
+    [[ "$reqver" =~ ^v?[0-9]+(\.[0-9]+){2,3}([-.][A-Za-z0-9.-]+)?$ ]] || { echo "错误：Mita 目标版本号格式无效：$reqver"; return 1; }
+    release_target="v${reqver#v}"
+  fi
   rm -rf "$stage"; mkdir -p "$stage"
-  api="$stage/release.json"
-  echo "正在读取 enfein/mieru 官方 Latest 发布信息……"
-  if ! mita_fetch "https://api.github.com/repos/enfein/mieru/releases/latest" "$api"; then
-    echo "错误：无法获取 Mieru 官方 Latest 版本。"; rm -rf "$stage"; return 1
+  echo "正在读取 enfein/mieru 官方 ${release_target} 发布信息……"
+  metadata=$(release_json enfein/mieru "$release_target")
+  if [ $? -ne 0 ] || [ -z "$metadata" ]; then
+    echo "错误：无法获取 Mieru 官方 ${release_target} 发布信息（请检查网络连通性或 GitHub API 速率限制）。"; rm -rf "$stage"; return 1
   fi
-  tag=$(grep '"tag_name"' "$api" | head -1 | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')
-  if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+(\.[0-9]+){2,3}([.-][A-Za-z0-9.-]+)?$'; then
-    echo "错误：官方 Latest 版本号格式异常，已停止安装。"; rm -rf "$stage"; return 1
-  fi
+  tag=$(release_tag "$metadata") || {
+    echo "错误：官方 ${release_target} 版本号格式异常（可能触发 GitHub API 限流），已停止安装。"; rm -rf "$stage"; return 1
+  }
   version=${tag#v}
   case "$mita_pkg_type" in
     deb) asset="mita_${version}_${mita_pkg_arch}.deb" ;;
     rpm) asset="mita-${version}-1.${mita_pkg_arch}.rpm" ;;
   esac
-  current=$(mita version 2>/dev/null | grep -Eo 'v?[0-9]+(\.[0-9]+){2,3}' | head -1 | sed 's/^v//')
+  current=$(mita_installed_version)
   if [ "$current" = "$version" ] && mita_package_installed; then
     rm -rf "$stage"
-    echo "官方 Mita 已是 Latest：v$current"
+    echo "官方 Mita 已是目标版本：v$current"
     return 0
   fi
   base="https://github.com/enfein/mieru/releases/download/${tag}"
@@ -6420,10 +6563,18 @@ upmita(){
   if ! command -v sha256sum >/dev/null 2>&1; then
     echo "错误：系统缺少 sha256sum，无法安全校验 Mita 安装包。"; rm -rf "$stage"; return 1
   fi
-  expected=$(awk -v file="$asset" '$2 == file || $2 == "*" file {print $1; exit}' "$stage/$asset.sha256.txt" | tr 'A-F' 'a-f')
-  actual=$(sha256sum "$stage/$asset" 2>/dev/null | awk '{print $1}')
-  if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+  expected=$(awk -v file="$asset" '
+    $2 == file || $2 == "*" file {print $1; exit}
+    NF == 1 && $1 ~ /^[0-9a-fA-F]{64}$/ {print $1; exit}
+  ' "$stage/$asset.sha256.txt" | tr 'A-F' 'a-f')
+  api_digest=$(release_asset_digest "$metadata" "$asset" 2>/dev/null || true)
+  actual=$(sha256sum "$stage/$asset" 2>/dev/null | awk '{print $1}' | tr 'A-F' 'a-f')
+  if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || [ "$expected" != "$actual" ]; then
     echo "错误：Mita 官方包 SHA256 校验失败，已停止安装。"
+    rm -rf "$stage"; return 1
+  fi
+  if [ -n "$api_digest" ] && [ "$api_digest" != "$actual" ]; then
+    echo "错误：Mita 官方包 SHA256 与 GitHub Release 摘要不一致，已停止安装。"
     rm -rf "$stage"; return 1
   fi
   echo "Mita SHA256 校验通过 ✓ ($actual)"
@@ -6433,7 +6584,7 @@ upmita(){
   if [ "$mita_pkg_type" = deb ]; then
     dpkg -i "$stage/$asset" >"$install_log" 2>&1
   else
-    rpm -Uvh --force "$stage/$asset" >"$install_log" 2>&1
+    rpm -Uvh --replacepkgs "$stage/$asset" >"$install_log" 2>&1
   fi
   if [ $? -ne 0 ]; then
     echo "错误：Mita 系统包安装失败："
@@ -6445,11 +6596,12 @@ upmita(){
     rm -rf "$stage"; return 1
   fi
   rm -rf "$stage"
-  echo "已安装官方 Mita：$(mita version 2>/dev/null | head -1)"
+  echo "已安装官方 Mita：v$(mita_installed_version)"
 }
 
 configure_mieru_inputs(){
-  local choice candidate
+  local choice candidate user_hint pass_hint
+  mieru_inputs_configured=yes
   if [ "$mieru_transport_preset" = yes ] && [ "$mieru_port_preset" = yes ] && \
     [ "$mieru_user_preset" = yes ] && [ "$mieru_pass_preset" = yes ]; then
     return 0
@@ -6468,53 +6620,81 @@ configure_mieru_inputs(){
   fi
   if [ "$mieru_port_preset" != yes ]; then
     while true; do
-      printf "  监听端口（回车＝随机高位端口，范围 1025～65535）："; read -r candidate
+      printf "  监听端口或端口段（回车＝随机单端口；单端口 1025～65535，或连续端口段如 2012-2022）："; read -r candidate
+      candidate=$(printf '%s' "$candidate" | tr -d '[:space:]' | tr ':' '-')
       if [ -z "$candidate" ]; then
         port_mieru=''
+        mieru_port_range=''
         break
       fi
-      if validate_mita_port_value "$candidate" >/dev/null 2>&1; then
-        port_mieru="$candidate"
-        break
-      fi
-      echo "  端口必须是 1025～65535 的整数；443 不符合 Mita 官方范围。"
+      case "$candidate" in
+        *-*)
+          if validate_mita_port_range "$candidate"; then
+            mieru_port_range="$candidate"
+            port_mieru=''
+            break
+          fi ;;
+        *)
+          if validate_mita_port_value "$candidate" >/dev/null 2>&1; then
+            port_mieru="$candidate"
+            mieru_port_range=''
+            break
+          fi
+          echo "  端口必须是 1025～65535 的整数（443 不符合 Mita 范围），或形如 2012-2022 的连续端口段。" ;;
+      esac
     done
   fi
   if [ "$mieru_user_preset" != yes ]; then
-    printf "  用户名（回车＝自动生成或沿用已有值）："; read -r mieruuser
+    if [ -s "$HOME/agsbx/mieru_user" ]; then user_hint='回车＝沿用已有值'; else user_hint='回车＝自动生成'; fi
+    while true; do
+      printf "  用户名（%s，1～64 字节）：" "$user_hint"; read -r mieruuser
+      [ -z "$mieruuser" ] && break
+      validate_mieru_credential_bytes "Mieru 用户名" "$mieruuser" && break
+    done
   fi
   if [ "$mieru_pass_preset" != yes ]; then
-    printf "  密码（回车＝自动生成或沿用已有值，输入隐藏）："; IFS= read -r -s mierupass; echo
+    if [ -s "$HOME/agsbx/mieru_pass" ]; then pass_hint='回车＝沿用已有值'; else pass_hint='回车＝自动生成'; fi
+    while true; do
+      printf "  密码（%s，1～64 字节，输入隐藏）：" "$pass_hint"; IFS= read -r -s mierupass; echo
+      [ -z "$mierupass" ] && break
+      validate_mieru_credential_bytes "Mieru 密码" "$mierupass" && break
+    done
   fi
   hr
 }
 
+validate_mieru_credential_bytes(){
+  local label="$1" value="$2" byte_len
+  byte_len=$(LC_ALL=C printf '%s' "$value" | wc -c | tr -d ' ')
+  if [ -z "$value" ] || [ "$byte_len" -gt 64 ]; then
+    echo "错误：${label}必须为 1～64 字节（当前 ${byte_len:-0} 字节）。"; return 1
+  fi
+  if LC_ALL=C printf '%s' "$value" | grep -q '[[:cntrl:]]'; then
+    echo "错误：${label}不能包含控制字符。"; return 1
+  fi
+}
+
 insmierucred(){
-  local user_len pass_len
   if [ -n "$mieruuser" ]; then
+    validate_mieru_credential_bytes "Mieru 用户名" "$mieruuser" || return 1
     printf '%s\n' "$mieruuser" > "$HOME/agsbx/mieru_user"
   elif [ ! -s "$HOME/agsbx/mieru_user" ]; then
-    [ -n "$mieruuser" ] || mieruuser=$(tr -dc 'a-zA-Z0-9' </dev/urandom | head -c 20)
+    mieruuser=$(tr -dc 'a-zA-Z0-9' </dev/urandom | head -c 20)
     printf '%s\n' "$mieruuser" > "$HOME/agsbx/mieru_user"
   fi
   mieruuser=$(cat "$HOME/agsbx/mieru_user" 2>/dev/null)
 
   if [ -n "$mierupass" ]; then
+    validate_mieru_credential_bytes "Mieru 密码" "$mierupass" || return 1
     printf '%s\n' "$mierupass" > "$HOME/agsbx/mieru_pass"
   elif [ ! -s "$HOME/agsbx/mieru_pass" ]; then
-    [ -n "$mierupass" ] || mierupass=$(tr -dc 'a-zA-Z0-9' </dev/urandom | head -c 20)
+    mierupass=$(tr -dc 'a-zA-Z0-9' </dev/urandom | head -c 20)
     printf '%s\n' "$mierupass" > "$HOME/agsbx/mieru_pass"
   fi
   mierupass=$(cat "$HOME/agsbx/mieru_pass" 2>/dev/null)
 
-  user_len=$(LC_ALL=C printf '%s' "$mieruuser" | wc -c | tr -d ' ')
-  pass_len=$(LC_ALL=C printf '%s' "$mierupass" | wc -c | tr -d ' ')
-  if [ -z "$mieruuser" ] || [ -z "$mierupass" ] || [ "$user_len" -gt 64 ] || [ "$pass_len" -gt 64 ]; then
-    echo "错误：Mieru 用户名和密码必须为 1～64 字节。"; return 1
-  fi
-  if LC_ALL=C printf '%s' "$mieruuser$mierupass" | grep -q '[[:cntrl:]]'; then
-    echo "错误：Mieru 用户名或密码不能包含控制字符。"; return 1
-  fi
+  validate_mieru_credential_bytes "Mieru 用户名" "$mieruuser" || return 1
+  validate_mieru_credential_bytes "Mieru 密码" "$mierupass" || return 1
   echo "Mieru 凭据已生成并保存。"
 }
 
@@ -6537,8 +6717,43 @@ mita_port_is_listening(){
   fi
 }
 
+mita_binding_ports(){
+  local r_start r_end p
+  if [ -n "$mieru_port_range" ]; then
+    r_start=$((10#${mieru_port_range%%-*}))
+    r_end=$((10#${mieru_port_range##*-}))
+    for ((p=r_start; p<=r_end; p++)); do
+      printf '%s\n' "$p"
+    done
+  elif [ -n "$port_mieru" ]; then
+    printf '%s\n' "$port_mieru"
+  fi
+}
+
+mita_binding_is_listening(){
+  local p found=no
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    found=yes
+    mita_port_is_listening "$p" "$mieru_protocol" || return 1
+  done < <(mita_binding_ports)
+  [ "$found" = yes ]
+}
+
+mita_binding_any_in_use(){
+  local p
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if mita_port_is_listening "$p" "$mieru_protocol"; then
+      mita_conflict_port="$p"
+      return 0
+    fi
+  done < <(mita_binding_ports)
+  return 1
+}
+
 mita_port_is_listening_family(){
-  local port="$1" protocol="$2" family="$3" port_hex table dual_table
+  local port="$1" protocol="$2" family="$3" port_hex table dual_table ss_flags ss_out
   case "$port" in ''|*[!0-9]*) return 1 ;; esac
   case "$family" in 4|6) ;; *) return 1 ;; esac
   printf -v port_hex '%04X' "$port"
@@ -6551,8 +6766,26 @@ mita_port_is_listening_family(){
     [ "$family" = 6 ] && table="/proc/net/udp6"
     awk -v suffix=":$port_hex" '$2 ~ (suffix "$" ) {found=1} END {exit !found}' "$table" 2>/dev/null && return 0
   fi
-  # IPv4 还可能由 bindv6only=0 的 IPv6 通配 socket 接收；只把明确绑定全零地址的双栈 socket 视为有效。
-  [ "$family" = 4 ] && [ "$(cat /proc/sys/net/ipv6/bindv6only 2>/dev/null)" = 0 ] || return 1
+  # IPv4 还可能由设置了 IPV6_V6ONLY=0 的双栈 IPv6 通配 socket 接收（Go net 会主动覆写 sysctl bindv6only）。
+  [ "$family" = 4 ] || return 1
+  if command -v ss >/dev/null 2>&1; then
+    [ "$protocol" = TCP ] && ss_flags='-ltnHe' || ss_flags='-lunHe'
+    ss_out=$(ss "$ss_flags" 2>/dev/null)
+    if printf '%s\n' "$ss_out" | awk -v p="$port" '
+      $4 == ("*:" p) && $0 !~ /v6only:1/ {found=1}
+      $4 == ("[::]:" p) && $0 ~ /v6only:0/ {found=1}
+      END {exit !found}
+    '; then
+      return 0
+    fi
+    if printf '%s\n' "$ss_out" | awk -v p="$port" '
+      ($4 == ("[::]:" p) || $4 == ("*:" p)) && $0 ~ /v6only:1/ {found=1}
+      END {exit !found}
+    '; then
+      return 1
+    fi
+  fi
+  [ "$(cat /proc/sys/net/ipv6/bindv6only 2>/dev/null)" = 0 ] || return 1
   [ "$protocol" = TCP ] && dual_table=/proc/net/tcp6 || dual_table=/proc/net/udp6
   awk -v port="$port_hex" -v tcp="$protocol" '
     $2 == "00000000000000000000000000000000:" port && (tcp != "TCP" || $4 == "0A") {found=1}
@@ -6561,15 +6794,26 @@ mita_port_is_listening_family(){
 }
 
 mita_policy_listener_is_ready(){
+  local p found=no
   case "$effective_ipv_mode" in
     4|6)
-      mita_port_is_listening_family "$port_mieru" "$mieru_protocol" "$effective_ipv_mode"
+      while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        found=yes
+        mita_port_is_listening_family "$p" "$mieru_protocol" "$effective_ipv_mode" || return 1
+      done < <(mita_binding_ports)
+      [ "$found" = yes ]
       ;;
     '4;6'|'6;4')
       v4v6
-      [ -z "$v4" ] || mita_port_is_listening_family "$port_mieru" "$mieru_protocol" 4 || return 1
-      [ -z "$v6" ] || mita_port_is_listening_family "$port_mieru" "$mieru_protocol" 6 || return 1
-      [ -n "$v4" ] || [ -n "$v6" ]
+      [ -n "$v4" ] || [ -n "$v6" ] || return 1
+      while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        found=yes
+        [ -z "$v4" ] || mita_port_is_listening_family "$p" "$mieru_protocol" 4 || return 1
+        [ -z "$v6" ] || mita_port_is_listening_family "$p" "$mieru_protocol" 6 || return 1
+      done < <(mita_binding_ports)
+      [ "$found" = yes ]
       ;;
     *) return 0 ;;
   esac
@@ -6595,6 +6839,43 @@ validate_mita_port_value(){
   }
 }
 
+validate_mita_port_range(){
+  local raw="${1//:/-}" r_start r_end span
+  if ! [[ "$raw" =~ ^[0-9]{1,5}-[0-9]{1,5}$ ]]; then
+    echo "错误：mierurange 必须为 起始端口-结束端口 格式（如 2012-2022）。"; return 1
+  fi
+  r_start=$((10#${raw%%-*}))
+  r_end=$((10#${raw##*-}))
+  if [ "$r_start" -lt 1025 ] || [ "$r_end" -gt 65535 ] || [ "$r_start" -ge "$r_end" ]; then
+    echo "错误：mierurange 端口范围须在 1025-65535 之间且起始端口小于结束端口；单端口请使用 mierupt。"; return 1
+  fi
+  span=$((r_end - r_start + 1))
+  if [ "$span" -gt 100 ]; then
+    echo "错误：mierurange 跨度最多 100 个端口（当前 ${span} 个），避免 Mita 监听过多 socket 耗尽文件描述符。"; return 1
+  fi
+}
+
+validate_mieru_mtu(){
+  [[ "$1" =~ ^[0-9]{4}$ ]] && [ "$((10#$1))" -ge 1280 ] && [ "$((10#$1))" -le 1400 ] || {
+    echo "错误：mierumtu 必须为 1280-1400 之间的整数。"; return 1
+  }
+}
+
+validate_mieru_idle_timeout(){
+  local raw="$1" rest h=0 m=0 s=0 total
+  if ! [[ "$raw" =~ ^([0-9]{1,2}h)?([0-9]{1,4}m)?([0-9]{1,5}s)?$ ]] || [ -z "$raw" ]; then
+    echo "错误：mieruidle 格式无效，仅支持如 600s、15m、1h30m 的时长写法。"; return 1
+  fi
+  rest="$raw"
+  if [[ "$rest" == *h* ]]; then h=$((10#${rest%%h*})); rest=${rest#*h}; fi
+  if [[ "$rest" == *m* ]]; then m=$((10#${rest%%m*})); rest=${rest#*m}; fi
+  if [[ "$rest" == *s* ]]; then s=$((10#${rest%%s*})); fi
+  total=$((h * 3600 + m * 60 + s))
+  if [ "$total" -lt 60 ] || [ "$total" -gt 86400 ]; then
+    echo "错误：mieruidle 须在 1m（60s）至 24h（86400s）之间。"; return 1
+  fi
+}
+
 init_mita_port(){
   local port_file="$HOME/agsbx/port_mieru" candidate attempt
   if [ -n "$port_mieru" ]; then
@@ -6606,7 +6887,7 @@ init_mita_port(){
     printf '%s\n' "$port_mieru" > "$port_file"
   elif [ ! -s "$port_file" ]; then
     for attempt in {1..100}; do
-      candidate=$(get_free_port)
+      candidate=$(get_free_port "$(printf '%s' "$mieru_protocol" | tr A-Z a-z)")
       if ! mita_port_reserved_by_agsbx "$candidate"; then
         printf '%s\n' "$candidate" > "$port_file"
         break
@@ -6652,10 +6933,16 @@ cleanup_mieru_ufw(){
 }
 
 ensure_mieru_ufw(){
-  local protocol rule marker="$HOME/agsbx/mieru_ufw_rule" old_rule
+  local protocol rule_port rule marker="$HOME/agsbx/mieru_ufw_rule" old_rule
   ufw_is_active || return 0
   protocol=$(printf '%s' "$mieru_protocol" | tr 'A-Z' 'a-z')
-  rule="$port_mieru/$protocol"
+  if [ -n "$mieru_port_range" ]; then
+    rule_port="${mieru_port_range//-/:}"
+  else
+    rule_port="$port_mieru"
+  fi
+  [ -n "$rule_port" ] || return 1
+  rule="$rule_port/$protocol"
   old_rule=$(cat "$marker" 2>/dev/null)
   if [ -n "$old_rule" ] && [ "$old_rule" != "$rule" ]; then
     cleanup_mieru_ufw || return 1
@@ -6683,6 +6970,16 @@ reset_mita_config(){
   fi
   # apply config 在不同 Mita 版本间曾有合并/替换差异；先清掉脚本拥有的内部配置，确保 rep 不残留旧端口和用户。
   rm -f /etc/mita/server.conf.pb
+}
+
+mita_apply_config_file(){
+  local cfg="$1" ver
+  ver=$(mita_installed_version)
+  if [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$(vercmp "$ver" 3.38.0)" != lt ]; then
+    mita replace config "$cfg" 2>&1
+  else
+    mita apply config "$cfg" 2>&1
+  fi
 }
 
 wait_mita_daemon(){
@@ -6737,7 +7034,7 @@ export_mieru_traffic_pattern(){
   if [ $? -ne 0 ] || ! validate_mieru_traffic_pattern "$pattern" || \
     ! mita explain traffic-pattern "$pattern" >/dev/null 2>&1; then
     rm -f "$pattern_file"
-    echo "错误：Mita 未能导出 Shadowrocket 所需的 Traffic Pattern。"
+    echo "错误：Mita 未能导出单向混淆 Traffic Pattern。"
     return 1
   fi
   printf '%s\n' "$pattern" > "$pattern_file" || { echo "错误：无法保存 Mieru Traffic Pattern。"; return 1; }
@@ -6791,18 +7088,33 @@ EOF
 }
 
 write_mita_config(){
-  local user_json pass_json traffic_seed
-  validate_mita_port_value "$port_mieru" || return 1
-  if mita_port_is_listening "$port_mieru" "$mieru_protocol"; then
-    echo "错误：Mieru 的 ${mieru_protocol} 端口 $port_mieru 已被其他程序占用。"; return 1
+  local mita_version="${1:-}" user_json pass_json traffic_seed binding_json adv_json=''
+  if [ -n "$mieru_port_range" ]; then
+    validate_mita_port_range "$mieru_port_range" || return 1
+    binding_json="{\"portRange\": \"$(json_escape "$mieru_port_range")\", \"protocol\": \"$mieru_protocol\"}"
+  else
+    validate_mita_port_value "$port_mieru" || return 1
+    binding_json="{\"port\": $port_mieru, \"protocol\": \"$mieru_protocol\"}"
   fi
+  if mita_binding_any_in_use; then
+    echo "错误：Mieru 的 ${mieru_protocol} 端口 ${mita_conflict_port:-$port_mieru} 已被其他程序占用。"; return 1
+  fi
+  validate_mieru_mtu "$mieru_mtu" || return 1
+  [ -z "$mieru_idle_timeout" ] || validate_mieru_idle_timeout "$mieru_idle_timeout" || return 1
   user_json=$(json_escape "$mieruuser")
   pass_json=$(json_escape "$mierupass")
   traffic_seed=$(init_mieru_traffic_seed) || return 1
   cat > "$HOME/agsbx/mita.json" <<EOF
 {
+EOF
+  if [ "$effective_ipv_mode" = 4 ] && [[ "$mita_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$(vercmp "$mita_version" 3.37.0)" != lt ]; then
+    cat >> "$HOME/agsbx/mita.json" <<EOF
+  "listenIPAddress": "0.0.0.0",
+EOF
+  fi
+  cat >> "$HOME/agsbx/mita.json" <<EOF
   "portBindings": [
-    {"port": $port_mieru, "protocol": "$mieru_protocol"}
+    $binding_json
   ],
   "users": [
     {"name": "$user_json", "password": "$pass_json"}
@@ -6814,52 +7126,93 @@ EOF
 EOF
   fi
   append_mita_secondary_egress || return 1
+  if [ "$mieru_hint" = true ]; then
+    adv_json='"userHintIsMandatory": true'
+  fi
+  if [ -n "$mieru_idle_timeout" ]; then
+    adv_json="${adv_json:+$adv_json, }\"tcpIdleTimeout\": \"$(json_escape "$mieru_idle_timeout")\""
+  fi
+  if [ -n "$adv_json" ]; then
+    cat >> "$HOME/agsbx/mita.json" <<EOF
+  ,"advancedSettings": {$adv_json}
+EOF
+  fi
   cat >> "$HOME/agsbx/mita.json" <<EOF
   ,"loggingLevel": "INFO",
-  "mtu": 1400,
+  "mtu": $mieru_mtu,
   "trafficPattern": {
     "seed": $traffic_seed,
-    "unlockAll": false
+    "unlockAll": $mieru_unlock
   }
 }
 EOF
   printf '%s\n' "$mieru_protocol" > "$HOME/agsbx/mieru_protocol"
+  printf '%s\n' "$mieru_mtu" > "$HOME/agsbx/mieru_mtu"
+  printf '%s\n' "$mieru_mux" > "$HOME/agsbx/mieru_mux"
+  printf '%s\n' "$mieru_hs" > "$HOME/agsbx/mieru_hs"
+  printf '%s\n' "$mieru_unlock" > "$HOME/agsbx/mieru_unlock"
+  printf '%s\n' "$mieru_hint" > "$HOME/agsbx/mieru_hint"
+  if [ -n "$mieru_idle_timeout" ]; then
+    printf '%s\n' "$mieru_idle_timeout" > "$HOME/agsbx/mieru_idle"
+  else
+    rm -f "$HOME/agsbx/mieru_idle"
+  fi
+  if [ -n "$mieru_port_range" ]; then
+    printf '%s\n' "$mieru_port_range" > "$HOME/agsbx/mieru_port_range"
+    rm -f "$HOME/agsbx/port_mieru"
+  else
+    rm -f "$HOME/agsbx/mieru_port_range"
+  fi
   chmod 600 "$HOME/agsbx/mita.json" "$HOME/agsbx/mieru_user" "$HOME/agsbx/mieru_pass" \
-    "$HOME/agsbx/mieru_protocol" "$HOME/agsbx/mieru_traffic_seed"
+    "$HOME/agsbx/mieru_protocol" "$HOME/agsbx/mieru_traffic_seed" \
+    "$HOME/agsbx/mieru_mtu" "$HOME/agsbx/mieru_mux" "$HOME/agsbx/mieru_hs" \
+    "$HOME/agsbx/mieru_unlock" "$HOME/agsbx/mieru_hint"
+  [ ! -f "$HOME/agsbx/mieru_idle" ] || chmod 600 "$HOME/agsbx/mieru_idle"
+  [ ! -f "$HOME/agsbx/mieru_port_range" ] || chmod 600 "$HOME/agsbx/mieru_port_range"
 }
 
 installmita(){
-  local apply_out status_out mita_version
+  local apply_out status_out mita_version bind_desc
   section "启用 Mita 内核"
   validate_mita_platform || return 1
-  configure_mieru_inputs
-  reset_mita_config || return 1
-  port_mieru=$(init_mita_port) || return 1
-  insmierucred || return 1
-  write_mita_config || return 1
+  [ "${mieru_inputs_configured:-no}" = yes ] || configure_mieru_inputs
   if [ "$rep_mode" = yes ] && [ -f "$HOME/agsbx/mita_managed" ] && command -v mita >/dev/null 2>&1; then
     echo "rep 模式：复用现有 Mita 系统包，只重建并验证 Mieru 配置。"
   else
     upmita || return 1
   fi
+  mita_version=$(mita_installed_version)
   if secondary_protocol_is_selected mieru; then
-    mita_version=$(mita version 2>/dev/null | head -1 | awk '{print $NF}' | sed 's/^v//')
-    if ! [[ "$mita_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$(vercmp "$mita_version" 3.37.0)" = lt ]; then
-      echo "错误：Mita 二级出站需要 3.37.0+；旧版 SOCKS5 UDP 关联存在兼容问题，未启用代理配置。"
+    if ! [[ "$mita_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$(vercmp "$mita_version" 3.40.0)" = lt ]; then
+      echo "错误：Mita 二级出站需要 3.40.0+（修复了 egress 私有 IP 绕过漏洞与 SOCKS5 UDP 兼容问题）；请先运行 agsbx upm 升级 Mita。"
       return 1
     fi
     secondary_ensure_bridge mita || return 1
   fi
-  configure_mita_secondary_dependency "${secondary_mita_backend:-none}" || return 1
-  # 官方包安装后会自动拉起 daemon；再次停止并清除内部配置，确保只应用当前脚本生成的单一用户/端口。
+  if [ -n "$mieru_idle_timeout" ]; then
+    if ! [[ "$mita_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$(vercmp "$mita_version" 3.39.0)" = lt ]; then
+      echo "错误：mieruidle (tcpIdleTimeout) 需要 Mita 3.39.0+；请先运行 agsbx upm 升级 Mita。"
+      return 1
+    fi
+  fi
+  if [ "$mieru_protocol" = UDP ] && [[ "$mita_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$(vercmp "$mita_version" 3.40.0)" = lt ]; then
+    echo "提示：当前 Mita v$mita_version 低于 3.40.0，UDP 模式在高负载下存在已知会话卡死问题，建议运行 agsbx upm 升级。"
+  fi
+  # 官方包安装后可能已自动拉起 daemon；先停机清旧状态，避免旧监听干扰端口检查与新配置应用。
   reset_mita_config || return 1
+  if [ -z "$mieru_port_range" ]; then
+    port_mieru=$(init_mita_port) || return 1
+  fi
+  insmierucred || return 1
+  write_mita_config "$mita_version" || return 1
+  configure_mita_secondary_dependency "${secondary_mita_backend:-none}" || return 1
   ensure_mieru_ufw || return 1
   systemctl enable mita >/dev/null 2>&1 || { echo "错误：无法设置 Mita 开机启动。"; return 1; }
   systemctl start mita >/dev/null 2>&1 || { echo "错误：Mita daemon 启动失败。"; return 1; }
   if ! wait_mita_daemon; then
     echo "错误：Mita daemon 未就绪，请运行 journalctl -u mita -n 30 --no-pager 检查。"; return 1
   fi
-  apply_out=$(mita apply config "$HOME/agsbx/mita.json" 2>&1)
+  apply_out=$(mita_apply_config_file "$HOME/agsbx/mita.json")
   if [ $? -ne 0 ]; then
     echo "错误：Mita 配置写入失败；为避免暴露连接凭据，此处不打印原始配置错误。"; return 1
   fi
@@ -6871,14 +7224,26 @@ installmita(){
     status_out=$(mita status 2>&1)
     echo "错误：Mieru 代理未进入 RUNNING 状态：$status_out"; return 1
   fi
+  if ! mita_binding_is_listening; then
+    echo "错误：Mieru 未监听预期的全部端口。"
+    mita stop >/dev/null 2>&1 || true
+    return 1
+  fi
   if ! mita_policy_listener_is_ready; then
     echo "错误：Mieru 未监听 ipv=$effective_ipv_mode 所需的协议族。"
     mita stop >/dev/null 2>&1 || true
     return 1
   fi
   export_mieru_traffic_pattern || { mita stop >/dev/null 2>&1 || true; return 1; }
-  echo "Mieru/Mita 已启动：${mieru_protocol} $port_mieru ✓"
-  echo "请确认云平台安全组及其他非 UFW 防火墙已放行 ${mieru_protocol} 端口 $port_mieru。"
+  bind_desc="${mieru_port_range:-$port_mieru}"
+  echo "Mieru/Mita 已启动：${mieru_protocol} $bind_desc ✓"
+  echo "请确认云平台安全组及其他非 UFW 防火墙已放行 ${mieru_protocol} 端口 $bind_desc。"
+  check_ntp_sync_status
+  if [ "$ntp_sync_state" = unsynced ]; then
+    echo "警告：检测到系统时钟未通过 NTP 同步（$ntp_sync_detail）；Mieru 要求两端时间差在数分钟内，否则客户端将无法连接。"
+  elif [ "$ntp_sync_state" = unknown ]; then
+    echo "提示：未能确认系统 NTP 同步状态；Mieru 加密依赖系统时钟，请确保 VPS 与客户端时间同步。"
+  fi
 }
 
 uninstall_mita_managed(){
@@ -13483,7 +13848,8 @@ fi
 [ -n "$argo" ] && [ -n "$vmag" ] && install_required_argo=yes
 [ "$sub" = yes ] && install_required_subscription=yes
 if [ "$mierup" = yes ]; then
-  validate_mita_platform || exit 1
+  validate_mita_platform || return 1
+  configure_mieru_inputs
 fi
 secondary_finalize_backends || return 1
 secondary_init_naive_sidecar || return 1
@@ -13758,7 +14124,7 @@ if [ -f "$HOME/agsbx/mita_managed" ]; then
     kv_row "Mita：" "${C_DIM}已安装但未启用（执行 mieru=y agsbx rep 可重新启用）${C_RESET}" 18
   else
     mita_status=$(mita status 2>&1)
-    mita_ver=$(mita version 2>/dev/null | head -1 | awk '{print $NF}' | sed 's/^v//')
+    mita_ver=$(mita_installed_version)
     if printf '%s' "$mita_status" | grep -q 'RUNNING'; then
       kv_row "Mita：" "${C_GREEN}运行中${C_RESET}${mita_ver:+（v${mita_ver}）}" 18
     elif printf '%s' "$mita_status" | grep -q 'IDLE'; then
@@ -14517,18 +14883,34 @@ echo "  Shadowrocket 单节点（HTTP3，UDP）："
 echo "$naive_sr_h3_link"
 note_line "以上四条链接参与 jh.txt / jhsub.txt 聚合订阅，不写入 clmi.yaml；H3 需放行 UDP/443。"
 fi
-# Mieru 同时导出原生 URI 与 Mihomo YAML，保留实际传输方式和 Traffic Pattern。
-if [ -s "$HOME/agsbx/mita.json" ] && [ -s "$HOME/agsbx/mieru_user" ] && [ -s "$HOME/agsbx/mieru_pass" ] && [ -s "$HOME/agsbx/port_mieru" ]; then
+# Mieru 同时导出原生 URI 与 Mihomo YAML，保留传输、端口/端口段、复用、握手与单向 Traffic Pattern。
+if [ -s "$HOME/agsbx/mita.json" ] && [ -s "$HOME/agsbx/mieru_user" ] && [ -s "$HOME/agsbx/mieru_pass" ] \
+  && { [ -s "$HOME/agsbx/port_mieru" ] || [ -s "$HOME/agsbx/mieru_port_range" ]; }; then
 proto_gap
 mieruuser=$(cat "$HOME/agsbx/mieru_user")
 mierupass=$(cat "$HOME/agsbx/mieru_pass")
-port_mieru=$(cat "$HOME/agsbx/port_mieru")
+port_mieru=$(cat "$HOME/agsbx/port_mieru" 2>/dev/null)
+mieru_port_range=$(cat "$HOME/agsbx/mieru_port_range" 2>/dev/null)
 mieru_protocol=$(cat "$HOME/agsbx/mieru_protocol" 2>/dev/null)
 [ -n "$mieru_protocol" ] || mieru_protocol=TCP
+mieru_mtu=$(cat "$HOME/agsbx/mieru_mtu" 2>/dev/null)
+[ -n "$mieru_mtu" ] || mieru_mtu=1400
+mieru_mux=$(cat "$HOME/agsbx/mieru_mux" 2>/dev/null)
+[ -n "$mieru_mux" ] || mieru_mux=MULTIPLEXING_LOW
+mieru_hs=$(cat "$HOME/agsbx/mieru_hs" 2>/dev/null)
+[ -n "$mieru_hs" ] || mieru_hs=HANDSHAKE_STANDARD
+mieru_unlock=$(cat "$HOME/agsbx/mieru_unlock" 2>/dev/null)
+[ -n "$mieru_unlock" ] || mieru_unlock=false
+mieru_hint=$(cat "$HOME/agsbx/mieru_hint" 2>/dev/null)
+[ -n "$mieru_hint" ] || mieru_hint=false
+mieru_idle=$(cat "$HOME/agsbx/mieru_idle" 2>/dev/null)
 mieru_traffic_pattern=$(cat "$HOME/agsbx/mieru_traffic_pattern" 2>/dev/null)
 mieru_address=${server_ip#[}
 mieru_address=${mieru_address%]}
-mieru_link="mierus://$(uri_percent_encode "$mieruuser"):$(uri_percent_encode "$mierupass")@$server_ip?profile=default&mtu=1400&port=$port_mieru&protocol=$mieru_protocol"
+mieru_port_param="${mieru_port_range:-$port_mieru}"
+mieru_profile="${sxname}mieru-${hostname}"
+[ -n "$mieru_profile" ] || mieru_profile=default
+mieru_link="mierus://$(uri_percent_encode "$mieruuser"):$(uri_percent_encode "$mierupass")@$server_ip?profile=$(uri_percent_encode "$mieru_profile")&mtu=$mieru_mtu&multiplexing=$mieru_mux&handshake-mode=$mieru_hs&port=$mieru_port_param&protocol=$mieru_protocol"
 if validate_mieru_traffic_pattern "$mieru_traffic_pattern"; then
   mieru_link+="&traffic-pattern=$(uri_percent_encode "$mieru_traffic_pattern")"
   mieru_traffic_display="$mieru_traffic_pattern"
@@ -14536,22 +14918,28 @@ else
   mieru_traffic_display="未配置，请执行 mieru=y agsbx rep"
 fi
 if [ "$cip_mode" = publish ] && ! validate_mieru_traffic_pattern "$mieru_traffic_pattern"; then
-  echo "错误：Mieru Traffic Pattern 缺失或格式异常，拒绝发布缺少该参数的订阅；请执行 mieru=y agsbx rep。"
+  echo "错误：Mieru Traffic Pattern 缺失或格式异常，拒绝发布缺少单向混淆参数的订阅；请执行 mieru=y agsbx rep。"
   return 1
 fi
 append_node_link "$mieru_link" || return 1
 if [ "$sub" = yes ] && validate_mieru_traffic_pattern "$mieru_traffic_pattern"; then
-  valid_port "$port_mieru" || { echo "错误：Mieru 订阅端口无效。"; return 1; }
+  if [ -n "$mieru_port_range" ]; then
+    validate_mita_port_range "$mieru_port_range" || { echo "错误：Mieru 订阅端口段无效。"; return 1; }
+  else
+    validate_mita_port_value "$port_mieru" || { echo "错误：Mieru 订阅端口无效。"; return 1; }
+  fi
   case "$mieru_protocol" in TCP|UDP) ;; *) echo "错误：Mieru 订阅传输方式必须为 TCP 或 UDP。"; return 1 ;; esac
 clmierupt(){
 cat <<EOF
 - name: "$(json_escape "${sxname}mieru-$hostname")"
   type: mieru
   server: "$(json_escape "$mieru_address")"
-  port: $port_mieru
+$(if [ -n "$mieru_port_range" ]; then printf '  port-range: "%s"' "$(json_escape "$mieru_port_range")"; else printf '  port: %s' "$port_mieru"; fi)
   transport: $mieru_protocol
   username: "$(json_escape "$mieruuser")"
   password: "$(json_escape "$mierupass")"
+  multiplexing: $mieru_mux
+  handshake-mode: $mieru_hs
   traffic-pattern: "$(json_escape "$mieru_traffic_pattern")"
   udp: true
 EOF
@@ -14563,11 +14951,18 @@ fi
 node_title "💣【 Mieru 】" "$(protocol_outbound_badge mieru mita)"
 kv_row "类型：" "Mieru" 19
 kv_row "地址：" "$mieru_address" 19
-kv_row "端口：" "$port_mieru" 19
+if [ -n "$mieru_port_range" ]; then
+  kv_row "端口段：" "$mieru_port_range" 19
+else
+  kv_row "端口：" "$port_mieru" 19
+fi
 kv_row "用户名：" "$mieruuser" 19
 kv_row "密码：" "$mierupass" 19
-kv_row "Transport：" "$(printf '%s' "$mieru_protocol" | tr 'A-Z' 'a-z')" 19
+kv_row "Transport / MTU：" "$(printf '%s' "$mieru_protocol" | tr 'A-Z' 'a-z') / $mieru_mtu" 19
+kv_row "复用 / 握手：" "$mieru_mux / $mieru_hs" 19
+kv_row "服务端选项：" "unlockAll=$mieru_unlock；userHint=$mieru_hint${mieru_idle:+；tcpIdleTimeout=$mieru_idle}" 19
 kv_row "Traffic Pattern：" "$mieru_traffic_display" 19
+note_line "Traffic Pattern 为单向发包塑形（非握手配对密钥）：服务端控制下行，链接中的参数控制客户端上行。"
 echo "  分享链接："
 echo "$mieru_link"
 fi
@@ -15454,7 +15849,9 @@ rep_restore_runtime(){
   fi
   if [ -s "$HOME/agsbx/mieru_ufw_rule" ]; then
     port_mieru=$(cat "$HOME/agsbx/port_mieru" 2>/dev/null)
+    mieru_port_range=$(cat "$HOME/agsbx/mieru_port_range" 2>/dev/null)
     mieru_protocol=$(cat "$HOME/agsbx/mieru_protocol" 2>/dev/null)
+    [ -n "$mieru_protocol" ] || mieru_protocol=TCP
     ensure_mieru_ufw || failed=yes
   fi
 
@@ -15791,10 +16188,13 @@ mitactl(){
       if ! printf '%s' "$status_out" | grep -q 'RUNNING'; then
         echo "Mieru：代理未运行，无法 reload，请改用 start。"; return 1
       fi
+      if ! mita_apply_config_file "$HOME/agsbx/mita.json" >/dev/null 2>&1; then
+        echo "Mieru：写入 mita.json 失败；为避免暴露连接凭据，此处不打印原始配置错误。"; return 1
+      fi
       if mita reload >/dev/null 2>&1; then
-        echo "Mieru：已按官方方式热重载用户与日志设置 ✓"
+        echo "Mieru：已同步 mita.json 并按官方方式热重载用户与日志设置 ✓"
       else
-        echo "Mieru：热重载失败；端口或传输变更请使用 mieru=y agsbx rep。"; return 1
+        echo "Mieru：热重载失败；端口、端口段、监听地址或传输变更请使用 mieru=y agsbx rep。"; return 1
       fi ;;
     *) echo "未知动作：$action（可选 start｜stop｜restart｜reload）"; return 1 ;;
   esac
@@ -15810,7 +16210,7 @@ section "Airgosbx 内核资源 / 流量监控"
 printf '\n%s\n' "${C_GREEN}${C_BOLD}【内核进程】${C_RESET}"
 printf "  ${C_CYAN}%-12s %-7s %-7s %-11s %-9s %-6s${C_RESET}\n" Core PID CPU% Mem-RSS Uptime Conn
 printf "  ${C_DIM}%-12s %-7s %-7s %-11s %-9s %-6s${C_RESET}\n" "------------" "-------" "-------" "-----------" "---------" "------"
-local any=0 kv k label bin cfg pid s b0 st b1 cpu rss up conn
+local any=0 kv k label bin cfg pid s b0 st b1 cpu rss up conn mita_stat_out
 for kv in "xray:Xray:$HOME/agsbx/xray:$HOME/agsbx/xr.json" \
   "sing-box:Sing-box:$HOME/agsbx/sing-box:$HOME/agsbx/sb.json" \
   "caddy:Caddy:$HOME/agsbx/caddy:$HOME/agsbx/Caddyfile" \
@@ -15825,6 +16225,13 @@ for kv in "xray:Xray:$HOME/agsbx/xray:$HOME/agsbx/xr.json" \
     if [ ! -s "$cfg" ]; then
       printf "  %-12s ${C_DIM}%s${C_RESET}\n" "$label" "未启用"
       continue
+    fi
+    if command -v mita >/dev/null 2>&1; then
+      mita_stat_out=$(mita status 2>&1)
+      if printf '%s' "$mita_stat_out" | grep -q 'IDLE'; then
+        printf "  %-12s ${C_YELLOW}%s${C_RESET}\n" "$label" "已停止（daemon 在线，代理未监听）"
+        continue
+      fi
     fi
     pid=$(pgrep -x mita 2>/dev/null | head -1)
   else
@@ -15852,6 +16259,7 @@ for kv in "xray:Xray:$HOME/agsbx/xray:$HOME/agsbx/xr.json" \
   rss=$(awk -v kb="${rss:-0}" 'BEGIN{printf "%.1f MiB", kb/1024}')
   up=$(awk -v su="$(awk '{print $1}' /proc/uptime 2>/dev/null)" -v st="$st" -v c="$clk" 'BEGIN{s=su-st/c;d=int(s/86400);h=int((s%86400)/3600);m=int((s%3600)/60); if(d>0)printf "%dd%dh",d,h; else if(h>0)printf "%dh%dm",h,m; else printf "%dm",m}')
   conn=$(ss -tnp 2>/dev/null | grep -c "pid=$pid,")
+  if [ "$k" = mita ] && [ "$(cat "$HOME/agsbx/mieru_protocol" 2>/dev/null)" = UDP ] && [ "${conn:-0}" = 0 ]; then conn='UDP'; fi
   printf "  %-12s %-7s %-7s %-11s %-9s %-6s\n" "$label" "$pid" "$cpu" "$rss" "$up" "${conn:-0}"
 done
 [ "$any" = 0 ] && note_line "各内核进程均未运行。"
@@ -15992,8 +16400,9 @@ apply_requested_ip_policy || exit 1
 cleandel rep || exit 1
 cleanup_mieru_ufw || exit 1
 reset_mita_config || exit 1
+configure_mita_secondary_dependency none || exit 1
 secondary_clear_numbered_state || { echo "错误：rep 无法清理旧的编号二级代理状态。"; exit 1; }
-rm -rf "$HOME/agsbx"/{sb.json,xr.json,sbargoym.log,sbargotoken.log,argo.log,argoport.log,cdnym,name,secondary_secp,secondary_meta,secondary_backends,secondary_bridge_port,secondary_bridge_pass,direct_xh_profile,direct_vl_profile,xray_xh_profile,xray_vl_profile,xray_vx_profile,xray_vw_profile,xray_vm_profile,xray_hy_profile,xray_xvd_profile,xray_xva_profile,mita.json,mieru_user,mieru_pass,port_mieru,mieru_protocol,mieru_traffic_seed,mieru_traffic_pattern,mieru_ufw_rule,shyjpt,xhyjpt,socks_user,socks_pass,transport_vm,transport_vw,transport_vx,transport_xh,transport_xvd,transport_xva} \
+rm -rf "$HOME/agsbx"/{sb.json,xr.json,sbargoym.log,sbargotoken.log,argo.log,argoport.log,cdnym,name,secondary_secp,secondary_meta,secondary_backends,secondary_bridge_port,secondary_bridge_pass,direct_xh_profile,direct_vl_profile,xray_xh_profile,xray_vl_profile,xray_vx_profile,xray_vw_profile,xray_vm_profile,xray_hy_profile,xray_xvd_profile,xray_xva_profile,mita.json,mieru_user,mieru_pass,port_mieru,mieru_port_range,mieru_protocol,mieru_mtu,mieru_mux,mieru_hs,mieru_unlock,mieru_hint,mieru_idle,mieru_traffic_seed,mieru_traffic_pattern,mieru_ufw_rule,shyjpt,xhyjpt,socks_user,socks_pass,transport_vm,transport_vw,transport_vx,transport_xh,transport_xvd,transport_xva} \
   || { echo "错误：rep 无法清理旧的可变协议状态。"; exit 1; }
 rm -f -- "$HOME/agsbx/xdns-client.json" "$HOME/agsbx/xicmp-client.json" "$HOME/agsbx/xdns_domain" "$HOME/agsbx/xdns_resolver" \
   "$HOME/agsbx/xdrive-client.json" \
@@ -16028,6 +16437,48 @@ if [ -n "$reqver" ] && [ -n "$curver" ]; then
   if [ "$1" = "downs" ] && [ "$rel" = "gt" ]; then echo "错误：目标版本 ${reqver#v} 高于当前运行的 v${curver}，这是升级。请改用：agsbx ups ${reqver}"; exit 1; fi
 fi
 upsingbox "$reqver" || exit 1
+cip
+exit $?
+elif [ "$1" = "upm" ] || [ "$1" = "upmita" ]; then
+reqver="$2"
+if [ ! -f "$HOME/agsbx/mita_managed" ]; then
+  echo "Mita：不属于 Airgosbx 管理，已拒绝升级。"; exit 1
+fi
+curver=$(mita_installed_version)
+if [ -n "$reqver" ] && [ -n "$curver" ]; then
+  rel=$(vercmp "$reqver" "$curver")
+  if [ "$rel" = "lt" ]; then
+    echo "错误：目标版本 ${reqver#v} 低于当前已安装的 v${curver}；upm 仅用于升级或重装同版本。"
+    exit 1
+  fi
+fi
+mita_was_daemon=no; systemctl is-active --quiet mita && mita_was_daemon=yes
+mita_was_running=no; command -v mita >/dev/null 2>&1 && mita status 2>/dev/null | grep -q 'RUNNING' && mita_was_running=yes
+upmita "$reqver" || exit 1
+if [ -s "$HOME/agsbx/mita.json" ]; then
+  port_mieru=$(cat "$HOME/agsbx/port_mieru" 2>/dev/null)
+  mieru_port_range=$(cat "$HOME/agsbx/mieru_port_range" 2>/dev/null)
+  mieru_protocol=$(cat "$HOME/agsbx/mieru_protocol" 2>/dev/null)
+  [ -n "$mieru_protocol" ] || mieru_protocol=TCP
+  if [ "$mita_was_running" = yes ]; then
+    secondary_ensure_bridge mita || exit 1
+    systemctl start mita >/dev/null 2>&1 && wait_mita_daemon || { echo "错误：升级后 Mita daemon 未就绪。"; exit 1; }
+    if [ ! -s /etc/mita/server.conf.pb ]; then
+      mita_apply_config_file "$HOME/agsbx/mita.json" >/dev/null 2>&1 || { echo "错误：升级后恢复 Mita 配置失败。"; exit 1; }
+    fi
+    if ! mita status 2>/dev/null | grep -q 'RUNNING'; then
+      mita start >/dev/null 2>&1 && wait_mita_running || { echo "错误：升级后 Mieru 代理未能启动。"; exit 1; }
+    fi
+    if ! mita_binding_is_listening || ! mita_policy_listener_is_ready; then
+      echo "错误：升级后 Mieru 监听检查未通过，请运行 mita describe config 检查。"; exit 1
+    fi
+    export_mieru_traffic_pattern || exit 1
+  elif [ "$mita_was_daemon" = no ]; then
+    systemctl stop mita >/dev/null 2>&1 || true
+  fi
+elif [ "$mita_was_daemon" = no ]; then
+  systemctl stop mita >/dev/null 2>&1 || true
+fi
 cip
 exit $?
 elif [ "$1" = "status" ] || [ "$1" = "stats" ] || [ "$1" = "top" ]; then
