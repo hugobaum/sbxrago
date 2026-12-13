@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.4 (261212.01)'
+AIRGOSBX_VERSION='v1.3.4 (261213)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -192,14 +192,16 @@ component_listener_specs(){
   local id ids
   case "$1" in
     xray)
+      # socks5-xr 配置启用 "udp": true，启动期会固定监听同端口 TCP 与 UDP。
       printf '%s\n' 'xhttp-reality:port_xh:tcp' 'reality-vision:port_vl_re:tcp' \
         'vless-xhttp:port_vx:tcp' 'vless-ws:port_vw:tcp' 'vmess-xr:port_vm_ws:tcp' \
-        'socks5-xr:port_so:tcp' 'hy2-xr:port_xhy2:udp' 'vless-kcp-xdns:port_xdns:udp' \
+        'socks5-xr:port_so:tcp' 'socks5-xr:port_so:udp' 'hy2-xr:port_xhy2:udp' 'vless-kcp-xdns:port_xdns:udp' \
         'vlessenc-xhttp-cdn:port_xvcdn:tcp' 'vlessenc-xhttp-argo:port_xvargo:tcp' \
         'sub-https-proxy:subport.log:tcp' ;;
     sing-box)
+      # ss-2022 默认同时固定监听 TCP 与 UDP；socks5-sb 启动期仅固定监听 TCP（UDP ASSOCIATE 按需建立）。
       printf '%s\n' 'hy2-sb:port_hy2:udp' 'tuic5-sb:port_tu:udp' 'anytls-sb:port_an:tcp' \
-        'anyreality-sb:port_ar:tcp' 'ss-2022:port_ss:tcp' 'vmess-sb:port_vm_ws:tcp' \
+        'anyreality-sb:port_ar:tcp' 'ss-2022:port_ss:tcp' 'ss-2022:port_ss:udp' 'vmess-sb:port_vm_ws:tcp' \
         'socks5-sb:port_so:tcp' 'naive-secondary-in:naive_secondary_port:tcp' \
         'secondary-bridge-in:secondary_bridge_port:tcp' \
         'sub-https-proxy:subport.log:tcp'
@@ -758,6 +760,9 @@ subscription_tree_is_owned(){
 remove_subscription_tree(){
   [ -e "$HOME/websbx" ] || [ -L "$HOME/websbx" ] || return 0
   subscription_tree_is_owned || { echo "错误：websbx 目录含有非受管内容，已保留。" >&2; return 1; }
+  if [ "${rep_mode:-no}" = yes ] && [ "${rep_transaction_active:-no}" != restoring ]; then
+    rep_websbx_touched=yes
+  fi
   rm -rf -- "$HOME/websbx"
 }
 
@@ -1871,7 +1876,7 @@ vrow "CF_Zone_ID" "Cloudflare Zone ID（可选，已知时可直接指定）"
 
 vg "⑧ Web 订阅分发（Clash/聚合，强制TLS加密）"
 vrow "sub"      "订阅分发开关（sub=y 启用；亦可设 subpt/subid、subauth=y 或非空 subpass）；必须使用公信 CA"
-vrow "subpt"    "订阅服务对外端口（留空自动分配）"
+vrow "subpt"    "订阅服务对外端口（无 CDN 留空自动分配；启用 cdnym 时须填 443/2053/2083/2087/2096/8443）"
 vrow "subid"    "独立订阅 token（16-128 位安全字符；留空自动生成并保存）"
 vrow "subauth"  "订阅密码保护（y/yes/1 开启；n/no/0 关闭；新部署默认关闭）"
 vrow "subpass"  "开启保护时的密码（16-128 位字母、数字或 . _ ~ -；不能与 subid 相同）"
@@ -2225,7 +2230,8 @@ xhttp_headers_json() {
 xhttp_validate_extra() {
   local profile="$1" mode="$2" key field kind fallback side value minimum maximum choice
   local LC_ALL=C
-  local download method placement security mask_key masks
+  local download method placement security mask_key masks enum_matched enum_item
+  local -a enum_choices=()
   download=$(xhttp_extra_value "$profile" xdownload false)
   while IFS='|' read -r key field kind fallback side; do
     xhttp_extra_value "$profile" "$key" "$fallback" value
@@ -2237,7 +2243,19 @@ xhttp_validate_extra() {
         [ "$choice" != int ] || [[ "$value" =~ ^[0-9]{1,10}$ ]] || { echo "错误：${profile}_${key} 应为整数。"; return 1; }
         xray_range_valid "$value" "$minimum" "$maximum" || { echo "错误：${profile}_${key} 的范围无效。"; return 1; } ;;
       keepalive) [ "$value" = -1 ] || xray_range_valid "$value" 0 86400 && [[ "$value" != *-* || "$value" = -1 ]] || { echo "错误：HTTP 保活间隔仅支持 -1 或 0-86400 的整数。"; return 1; } ;;
-      enum:*) case ",${kind#enum:}," in *",$value,"*) ;; *) echo "错误：${profile}_${key} 不在允许的枚举中。"; return 1 ;; esac ;;
+      enum:*)
+        enum_matched=no
+        if [ -n "$value" ] && [[ "$value" != *,* ]]; then
+          IFS=',' read -r -a enum_choices <<< "${kind#enum:}"
+          for enum_item in "${enum_choices[@]}"; do
+            if [ "$value" = "$enum_item" ]; then
+              enum_matched=yes
+              break
+            fi
+          done
+        fi
+        [ "$enum_matched" = yes ] || { echo "错误：${profile}_${key} 不在允许的枚举中。"; return 1; }
+        ;;
       headers) xhttp_headers_json "$value" >/dev/null || { echo "错误：${profile}_${key} 不是有效的 Base64 请求头列表。"; return 1; } ;;
       token|opt-token)
         { [ "$kind" = opt-token ] && [ -z "$value" ]; } || [[ "$value" =~ ^[A-Za-z0-9_.-]{1,128}$ ]] \
@@ -2391,6 +2409,15 @@ validate_xray_options() {
     xray_range_valid "$normalized" 1 65535 || { echo "错误：$option 必须是有效端口或连续范围。"; return 1; }
     printf -v "$option" '%s' "$normalized"
   done
+  if [ -n "$shyjpt" ] && [ "$hyp" != yes ]; then
+    echo "错误：shyjpt 必须同时启用 shypt（Sing-box Hysteria2）。"; return 1
+  fi
+  if [ -n "$xhyjpt" ] && [ "$xhyp" != yes ]; then
+    echo "错误：xhyjpt 必须同时启用 xhypt（Xray Hysteria2）。"; return 1
+  fi
+  if [ -n "$hyjpt" ] && [ "$hyp" != yes ] && [ "$xhyp" != yes ]; then
+    echo "错误：hyjpt 必须同时启用 shypt 或 xhypt。"; return 1
+  fi
   for flag in xhp vlp vxp vwp xhyp xdns xicp xdrp xvcdn xvargo; do [ "${!flag}" != yes ] || has_xray=yes; done
   for flag in hyp tup anp arp ssp; do [ "${!flag}" != yes ] || has_singbox=yes; done
   if [ "$vmfm" != none ] && [ "$has_xray" = no ] && [ "$has_singbox" = yes ]; then
@@ -2445,7 +2472,8 @@ render_xhttp_extra() {
     xhttp_extra_value "$profile" "$key" "$fallback" value
     case "$kind" in
       headers) rendered=$(xhttp_headers_json "$value") || return 1 ;;
-      enum:true,false) rendered="$value" ;;
+      enum:true,false)
+        case "$value" in true|false) rendered="$value" ;; *) return 1 ;; esac ;;
       int:*|keepalive) if [ "$value" = -1 ]; then rendered=-1; else rendered=$((10#$value)); fi ;;
       *) rendered="\"$(json_escape "$value")\"" ;;
     esac
@@ -2680,7 +2708,7 @@ deployment_port_specs(){
 }
 
 validate_deployment_inputs(){
-  local flag variable file network value key has_link_protocol=no
+  local flag variable file network value key has_link_protocol=no effective_subpt
   validate_zerossl_eab_inputs || return 1
   case "${acmeca:-auto}" in ''|auto|interactive|letsencrypt|zerossl|sslcom) ;; *) echo "错误：acmeca 仅支持 auto/interactive/letsencrypt/zerossl/sslcom。"; return 1 ;; esac
   while IFS=: read -r flag variable file network; do
@@ -2729,7 +2757,38 @@ validate_deployment_inputs(){
   fi
   [ -z "$ym_vl_re" ] || valid_domain "$ym_vl_re" || { echo "错误：reym 域名格式无效。"; return 1; }
   [ -z "$cdnym" ] || valid_domain "$cdnym" || { echo "错误：cdnym 域名格式无效。"; return 1; }
+  if [ "$sub" = yes ] && [ -n "$cdnym" ]; then
+    effective_subpt="$subpt"
+    if [ -z "$effective_subpt" ] && [ -f "$HOME/agsbx/subport.log" ] && [ ! -L "$HOME/agsbx/subport.log" ]; then
+      effective_subpt=$(cat "$HOME/agsbx/subport.log" 2>/dev/null)
+      if valid_port "$effective_subpt"; then
+        effective_subpt=$((10#$effective_subpt))
+      else
+        effective_subpt=''
+      fi
+    fi
+    case "$effective_subpt" in
+      443|2053|2083|2087|2096|8443) ;;
+      '')
+        echo "错误：启用 cdnym 的 CDN 订阅不支持留空随机端口，请显式设置支持的 HTTPS 端口 subpt（443/2053/2083/2087/2096/8443）。"
+        return 1
+        ;;
+      *)
+        echo "错误：CDN 订阅端口 ${effective_subpt} 不受 Cloudflare HTTPS 代理支持，请显式设置 subpt（443/2053/2083/2087/2096/8443）。"
+        return 1
+        ;;
+    esac
+  fi
   case "$warp" in ''|s|x|sx|xs|s4|s6|x4|x6|s4x4|x4s4|s4x6|x6s4|s6x4|x4s6|s6x6|x6s6|sx4|x4s|sx6|x6s|xs4|s4x|xs6|s6x) ;; *) echo "错误：warp 值无效，拒绝退回直连。"; return 1 ;; esac
+  if [ -n "$shyjpt" ] && [ "$hyp" != yes ]; then
+    echo "错误：shyjpt 必须同时启用 shypt（Sing-box Hysteria2）。"; return 1
+  fi
+  if [ -n "$xhyjpt" ] && [ "$xhyp" != yes ]; then
+    echo "错误：xhyjpt 必须同时启用 xhypt（Xray Hysteria2）。"; return 1
+  fi
+  if [ -n "$hyjpt" ] && [ "$hyp" != yes ] && [ "$xhyp" != yes ]; then
+    echo "错误：hyjpt 必须同时启用 shypt 或 xhypt。"; return 1
+  fi
   if [ "$hyp" = yes ] && [ "$xhyp" = yes ] && [ -n "$shyjpt" ] && [ -n "$xhyjpt" ]; then
     local a="${shyjpt//:/-}" b="${xhyjpt//:/-}"
     if [ "$((10#${a%%-*}))" -le "$((10#${b##*-}))" ] && [ "$((10#${b%%-*}))" -le "$((10#${a##*-}))" ]; then
@@ -2787,12 +2846,37 @@ port_plan_conflicts(){
     '$1 == port && $3 != key && ($2 == net || $2 == "both" || net == "both") {found=1} END {exit !found}' "$port_plan_file"
 }
 
+port_plan_port_for_key(){
+  local key="$1"
+  [ -n "$port_plan_file" ] && [ -f "$port_plan_file" ] || return 1
+  awk -v key="$key" '$3 == key { print $1; found=1; exit } END { exit !found }' "$port_plan_file"
+}
+
 port_in_use(){
-  local port="$1" network="$2" output
+  local port="$1" network="$2" output tcp_status udp_status
   command -v ss >/dev/null 2>&1 || return 2
-  case "$network" in tcp) output=$(ss -ltn 2>/dev/null) ;; udp) output=$(ss -lun 2>/dev/null) ;; *) output=$(ss -ltun 2>/dev/null) ;; esac
-  [ $? -eq 0 ] || return 2
-  printf '%s\n' "$output" | awk -v port="$port" '$4 ~ (":" port "$") {found=1} END {exit !found}'
+  case "$network" in
+    tcp)
+      output=$(ss -ltn 2>/dev/null) || return 2
+      printf '%s\n' "$output" | awk -v port="$port" '$4 ~ (":" port "$") {found=1} END {exit !found}'
+      return $?
+      ;;
+    udp)
+      output=$(ss -lun 2>/dev/null) || return 2
+      printf '%s\n' "$output" | awk -v port="$port" '$4 ~ (":" port "$") {found=1} END {exit !found}'
+      return $?
+      ;;
+    *)
+      port_in_use "$port" tcp
+      tcp_status=$?
+      [ "$tcp_status" -ne 0 ] || return 0
+      port_in_use "$port" udp
+      udp_status=$?
+      [ "$udp_status" -ne 0 ] || return 0
+      [ "$tcp_status" -eq 1 ] && [ "$udp_status" -eq 1 ] && return 1
+      return 2
+      ;;
+  esac
 }
 
 plan_deployment_ports(){
@@ -2816,6 +2900,10 @@ plan_deployment_ports(){
             value="$candidate"; break
           done ;;
       esac
+    fi
+    if [ -z "$value" ] && [ "$variable" = subpt ] && [ -n "$cdnym" ]; then
+      echo "错误：启用 cdnym 的 CDN 订阅不支持留空随机端口，请显式设置支持的 HTTPS 端口 subpt（443/2053/2083/2087/2096/8443）。"
+      return 1
     fi
     [ -n "$value" ] || value=$(get_free_port "$network") || return 1
     valid_port "$value" || { echo "错误：$file 中的历史端口无效。"; return 1; }
@@ -2873,6 +2961,7 @@ validate_hopping_ports_against_plan(){
   for variable in shyjpt xhyjpt; do
     hops=${!variable}; [ -n "$hops" ] || continue
     [ "$variable" = shyjpt ] && target=port_hy2 || target=port_xhy2
+    port_plan_port_for_key "$target" >/dev/null || { echo "错误：$variable 对应的 Hysteria2 入站未在本轮端口计划中。"; return 1; }
     hops=${hops//:/-}; first=$((10#${hops%%-*})); last=$((10#${hops##*-}))
     while read -r port network key; do
       [ "$key" = "$target" ] && continue
@@ -3278,10 +3367,18 @@ case "$1" in
     esac
     ;;
 esac
-# 每次调用从公开协议参数推导内部标志，不继承父进程中的中间状态或展示名称。
+# 每次调用从公开协议参数推导内部标志，不继承父进程中的中间状态、缓存或临时路径。
 vlp='' vmp='' vwp='' vmag='' hyp='' xhyp='' tup='' xhp='' vxp='' anp='' ssp='' arp='' sop='' wap='' xicp='' xdrp='' xvcdn='' xvargo='' mierup=''
-tls_cert_ready=no tls_cert_file='' tls_key_file='' tls_caddy_reuse_notice_shown=no
-rep_manage_certificate=no
+tls_cert_ready=no tls_cert_file='' tls_key_file='' tls_cert_source='' tls_caddy_reuse_notice_shown=no
+rep_mode='' rep_transaction_active=no rep_backup_dir='' rep_ip_policy_changed=no
+rep_manage_certificate=no rep_old_has_subscription=no rep_manage_websbx=no rep_websbx_touched=no
+rep_preserved_caddy=no rep_preserved_caddy_running=no rep_preserved_naive_domain=''
+ip_policy_recovery_only=no
+secondary_prepared='' secondary_need_singbox=no secondary_bridge_required=no secondary_mita_backend=none naive_secondary_port=''
+HOPPING_INITED='' HOPPING_RESTORE_ONLY=no
+v4v6_ip_probed='' v4v6_geo_probed='' v4v6_probed=''
+mieru_inputs_configured=no mieru_port_preset=no mieru_user_preset=no mieru_pass_preset=no mieru_transport_preset=no
+port_plan_file='' argo_persistent_mode=none subscription_core='' sxname=''
 [ -z "${vlpt+x}" ] || vlp=yes
 [ -z "${vmpt+x}" ] || { vmp=yes; vmag=yes; }
 [ -z "${vwpt+x}" ] || { vwp=yes; vmag=yes; }
@@ -3347,29 +3444,22 @@ if [ -n "$subpass" ]; then
   subauth=yes
 fi
 [ "$subauth" != yes ] || sub=yes
-# rep 清理旧目录前只继承可信的保护开关；发布时启用且密码留空仍重新随机生成。
-if [ "$1" = rep ] && [ "$sub" = yes ] && [ "$subauth_requested" = no ] && [ -z "$subpass" ]; then
-  for subscription_state_path in "$HOME/agsbx/sub_auth_mode" "$HOME/agsbx/sub_password" "$HOME/agsbx/sub_httpd.conf" \
-    "$HOME/agsbx/subtoken.log" "$HOME/agsbx/sub_publish_pending" "$HOME/websbx"; do
-    if [ -e "$subscription_state_path" ] || [ -L "$subscription_state_path" ]; then
-      load_subscription_auth || { echo "错误：旧订阅保护状态不完整；请用完整部署参数执行 rep，并明确指定 subauth=y 或 subauth=n。"; exit 1; }
-      subauth="$subscription_auth_mode"
-      unset subscription_password
-      break
-    fi
-  done
-  unset subscription_state_path
-fi
 if agsbx_installed || agsbx_running; then
 if [ -z "$1" ] && { [ -n "$subpass" ] || [ "$subauth_requested" = yes ]; }; then
   echo "错误：已有部署的无参数调用仅展示状态，不会修改订阅密码保护；请带完整部署参数使用 agsbx rep。"
   exit 1
 fi
 if [ "$1" = "rep" ]; then
-[ -n "$naive" ] || [ "$mierup" = yes ] || [ "$vwp" = yes ] || [ "$sop" = yes ] || [ "$vxp" = yes ] || [ "$ssp" = yes ] || [ "$vlp" = yes ] || [ "$vmp" = yes ] || [ "$hyp" = yes ] || [ "$tup" = yes ] || [ "$xhp" = yes ] || [ "$anp" = yes ] || [ "$arp" = yes ] || [ "$xhyp" = yes ] || [ "$xdns" = yes ] || [ "$xicp" = yes ] || [ "$xdrp" = yes ] || [ "$xvcdn" = yes ] || [ "$xvargo" = yes ] || { echo "提示：rep重置协议时，请在脚本前至少设置一个协议变量哦! 💣"; exit; }
+[ -n "$naive" ] || [ "$mierup" = yes ] || [ "$vwp" = yes ] || [ "$sop" = yes ] || [ "$vxp" = yes ] || [ "$ssp" = yes ] || [ "$vlp" = yes ] || [ "$vmp" = yes ] || [ "$hyp" = yes ] || [ "$tup" = yes ] || [ "$xhp" = yes ] || [ "$anp" = yes ] || [ "$arp" = yes ] || [ "$xhyp" = yes ] || [ "$xdns" = yes ] || [ "$xicp" = yes ] || [ "$xdrp" = yes ] || [ "$xvcdn" = yes ] || [ "$xvargo" = yes ] || { echo "提示：rep重置协议时，请在脚本前至少设置一个协议变量哦! 💣"; exit 1; }
 fi
 else
-[ "$1" = "del" ] || [ "$1" = cert ] || [ "$1" = __cert_renew ] || [ "$1" = check ] || [ "$1" = env ] || [ -n "$naive" ] || [ "$mierup" = yes ] || [ "$vwp" = yes ] || [ "$sop" = yes ] || [ "$vxp" = yes ] || [ "$ssp" = yes ] || [ "$vlp" = yes ] || [ "$vmp" = yes ] || [ "$hyp" = yes ] || [ "$tup" = yes ] || [ "$xhp" = yes ] || [ "$anp" = yes ] || [ "$arp" = yes ] || [ "$xhyp" = yes ] || [ "$xdns" = yes ] || [ "$xicp" = yes ] || [ "$xdrp" = yes ] || [ "$xvcdn" = yes ] || [ "$xvargo" = yes ] || { echo "提示：未安装airgosbx脚本，请在脚本前至少设置一个协议变量哦！💣"; exit; }
+if ! { [ "$1" = "del" ] || [ "$1" = cert ] || [ "$1" = __cert_renew ] || [ "$1" = check ] || [ "$1" = env ] || [ -n "$naive" ] || [ "$mierup" = yes ] || [ "$vwp" = yes ] || [ "$sop" = yes ] || [ "$vxp" = yes ] || [ "$ssp" = yes ] || [ "$vlp" = yes ] || [ "$vmp" = yes ] || [ "$hyp" = yes ] || [ "$tup" = yes ] || [ "$xhp" = yes ] || [ "$anp" = yes ] || [ "$arp" = yes ] || [ "$xhyp" = yes ] || [ "$xdns" = yes ] || [ "$xicp" = yes ] || [ "$xdrp" = yes ] || [ "$xvcdn" = yes ] || [ "$xvargo" = yes ]; }; then
+  if [ -z "$1" ] && [ "$ipv_request_set" = yes ] && [ -z "$ipv_request_mode" ] && [ -e "$HOME/agsbx/ip_policy" ]; then
+    ip_policy_recovery_only=yes
+  else
+    echo "提示：未安装airgosbx脚本，请在脚本前至少设置一个协议变量哦！💣"; exit 1
+  fi
+fi
 fi
 uuid=${uuid:-''}
 obfs_pass=${obfs_pass:-''}
@@ -3537,7 +3627,7 @@ op=$(cat /etc/redhat-release 2>/dev/null || cat /etc/os-release 2>/dev/null | gr
 case $(uname -m) in
 arm64|aarch64) cpu=arm64;;
 amd64|x86_64) cpu=amd64;;
-*) echo "目前脚本不支持$(uname -m)架构" && exit
+*) echo "目前脚本不支持$(uname -m)架构"; exit 1
 esac
 umask 077
 argo_token_file="$HOME/agsbx/sbargotoken.log"
@@ -4449,6 +4539,7 @@ ip_probe_geo_for_family(){
   local loc_ipinfo='' loc_ip2loc='' loc_ipsb='' primary_cc='' primary_loc=''
   local asn_str='' type_str='' native_str='' native_state='unknown' risk_str=''
   local p_proxy p_vpn p_tor
+  local -a probe_pids=()
   tmp_dir=$(mktemp -d 2>/dev/null) || return 0
   f_ipinfo="$tmp_dir/ipinfo.json"
   f_ip2loc="$tmp_dir/ip2loc.json"
@@ -4461,19 +4552,24 @@ ip_probe_geo_for_family(){
       ip_probe_http_get "https://v6.ipinfo.io/${ip}/json" > "$f_ipinfo" || :
     fi
   ) &
+  probe_pids+=("$!")
   ( ip_probe_http_get "https://api.ip2location.io/?ip=${ip}" > "$f_ip2loc" || : ) &
+  probe_pids+=("$!")
   (
     if ! ip_probe_http_get "https://api.ip.sb/geoip/${ip}" > "$f_ipsb" || [ ! -s "$f_ipsb" ]; then
       ip_probe_http_get "https://get.geojs.io/v1/ip/geo/${ip}.json" > "$f_ipsb" || :
     fi
   ) &
+  probe_pids+=("$!")
   ( ip_probe_http_get "https://api.ipquery.io/${ip}" > "$f_ipquery" || : ) &
+  probe_pids+=("$!")
   (
     if ! ip_probe_http_get "https://stat.ripe.net/data/rir-stats-country/data.json?resource=${ip}" > "$f_ripe" || [ ! -s "$f_ripe" ]; then
       ip_probe_http_get "https://rdap.org/ip/${ip}" > "$f_rdap" || :
     fi
   ) &
-  wait
+  probe_pids+=("$!")
+  wait "${probe_pids[@]}"
 
   if [ -s "$f_ipinfo" ]; then
     cc=$(ip_geo_json_str country < "$f_ipinfo")
@@ -4608,13 +4704,16 @@ ip_probe_geo_for_family(){
 v4v6(){
 # 结果缓存：同一次运行内 IP 与归属地/质量属性只探测一次；传入 basic 仅探测公网 IP，不额外请求 GeoIP/RDAP。
 local mode="${1:-full}" ip_tmp=''
+local -a probe_pids=()
 if [ "$v4v6_ip_probed" != yes ]; then
   v4v6_ip_probed=yes
   ip_tmp=$(mktemp -d 2>/dev/null)
   if [ -n "$ip_tmp" ]; then
     ( ip_probe_public_addr 4 > "$ip_tmp/v4" || : ) &
+    probe_pids+=("$!")
     ( ip_probe_public_addr 6 > "$ip_tmp/v6" || : ) &
-    wait
+    probe_pids+=("$!")
+    wait "${probe_pids[@]}"
     v4=$(cat "$ip_tmp/v4" 2>/dev/null)
     v6=$(cat "$ip_tmp/v6" 2>/dev/null)
     rm -rf "$ip_tmp"
@@ -5020,12 +5119,6 @@ hr
     echo "错误：WARP 密钥生成失败，已停止部署。"
     return 1
   fi
-fi
-if [ -n "$name" ]; then
-sxname=$name-
-echo "$sxname" > "$HOME/agsbx/name"
-echo
-echo "所有节点名称前缀：$name"
 fi
 v4v6
 if [ "$wap" != yes ]; then
@@ -5611,7 +5704,11 @@ publish_node_outputs(){
     # 在替换前持久化待发布状态；失败后 res 可以恢复，开机助手不会启动未完成发布的服务。
     if ! stop_subscription_http || ! neutralize_subscription_persistent_startup \
       || ! atomic_text_file "$HOME/agsbx/sub_publish_pending" "$token" \
-      || ! remove_subscription_tree || ! mv -- "$stage" "$HOME/websbx"; then
+      || ! remove_subscription_tree; then
+      rm -rf -- "$stage"; return 1
+    fi
+    [ "${rep_mode:-no}" != yes ] || rep_websbx_touched=yes
+    if ! mv -- "$stage" "$HOME/websbx"; then
       rm -rf -- "$stage"; return 1
     fi
     prepare_subscription_http_tree publish "$token" || return 1
@@ -5827,6 +5924,12 @@ ip_policy_configure_runtime(){
   esac
 }
 
+ip_policy_has_incomplete_state(){
+  [ -d "$ip_policy_dir" ] && [ ! -L "$ip_policy_dir" ] || return 1
+  [ "$(ip_policy_state_read marker 2>/dev/null)" = "$ip_policy_marker" ] || return 1
+  [ ! -e "$ip_policy_dir/mode" ] && [ ! -L "$ip_policy_dir/mode" ]
+}
+
 ip_policy_load_runtime(){
   local saved_mode
   if [ ! -e "$ip_policy_dir" ]; then
@@ -5838,7 +5941,7 @@ ip_policy_load_runtime(){
   [ "$(ip_policy_state_read marker 2>/dev/null)" = "$ip_policy_marker" ] \
     || { echo "错误：IP 策略状态标记缺失或损坏。"; return 1; }
   saved_mode=$(ip_policy_state_read mode 2>/dev/null) \
-    || { echo "错误：IP 策略状态不完整，缺少当前模式。"; return 1; }
+    || { echo "错误：IP 策略状态不完整，缺少当前模式；可执行 ipv='' agsbx 或 agsbx del 按快照恢复原网络状态。"; return 1; }
   case "$saved_mode" in 4|6|'4;6'|'6;4') ;; *) echo "错误：已保存的 ipv 模式无效。"; return 1 ;; esac
   ip_policy_configure_runtime "$saved_mode"
 }
@@ -6199,8 +6302,47 @@ ip_policy_save_nm(){
   ip_policy_state_write nm_saved yes
 }
 
+ip_policy_wait_nm_ipv4_state(){
+  local device="$1" expected="$2" attempts="${3:-5}" attempt has_v4_addr has_v4_route has_v6_addr has_v6_route
+  for ((attempt=1; attempt<=attempts; attempt++)); do
+    has_v4_addr=no; has_v4_route=no; has_v6_addr=no; has_v6_route=no
+    if ip -4 -o address show dev "$device" scope global 2>/dev/null \
+        | grep -Ev ' tentative| dadfailed' | grep -q .; then
+      has_v4_addr=yes
+    fi
+    if ip -4 route show default 2>/dev/null \
+        | awk -v d="$device" '{for(i=1;i<=NF;i++) if($i=="dev" && $(i+1)==d) found=1} END{exit !found}'; then
+      has_v4_route=yes
+    fi
+    if ip -6 -o address show dev "$device" scope global 2>/dev/null \
+        | grep -Ev ' tentative| dadfailed' | grep -q .; then
+      has_v6_addr=yes
+    fi
+    if ip -6 route show default 2>/dev/null \
+        | awk -v d="$device" '{for(i=1;i<=NF;i++) if($i=="dev" && $(i+1)==d) found=1} END{exit !found}'; then
+      has_v6_route=yes
+    fi
+    case "$expected" in
+      disabled)
+        if [ "$has_v4_addr" = no ] && [ "$has_v4_route" = no ] \
+          && [ "$has_v6_addr" = yes ] && [ "$has_v6_route" = yes ]; then
+          return 0
+        fi
+        ;;
+      enabled)
+        if [ "$has_v4_addr" = yes ] && [ "$has_v4_route" = yes ]; then
+          return 0
+        fi
+        ;;
+      *) return 1 ;;
+    esac
+    [ "$attempt" -lt "$attempts" ] && sleep 1
+  done
+  return 1
+}
+
 ip_policy_restore_nm(){
-  local uuid device property key value
+  local uuid device property key value saved_method='' current_method=''
   local -a properties=(ipv4.method ipv4.addresses ipv4.gateway ipv4.routes ipv4.dns ipv4.link-local ipv4.may-fail)
   local -a modify_args
   [ -e "$ip_policy_dir/nm_saved" ] || return 0
@@ -6216,11 +6358,17 @@ ip_policy_restore_nm(){
   for property in "${properties[@]}"; do
     key="nm_${property//./_}"
     value=$(ip_policy_state_read_b64 "$key" 2>/dev/null) || return 1
+    [ "$property" != ipv4.method ] || saved_method="$value"
     modify_args+=("$property" "$value")
   done
   "${modify_args[@]}" >/dev/null 2>&1 || return 1
-  nmcli connection verify "$uuid" >/dev/null 2>&1 || return 1
+  current_method=$(ip_policy_nm_property_value "$uuid" ipv4.method 2>/dev/null) || return 1
+  [ "$current_method" = "$saved_method" ] || return 1
   nmcli device reapply "$device" >/dev/null 2>&1 || return 1
+  case "$saved_method" in
+    auto|manual) ip_policy_wait_nm_ipv4_state "$device" enabled 10 || return 1 ;;
+    disabled) ip_policy_wait_nm_ipv4_state "$device" disabled 5 || return 1 ;;
+  esac
 }
 
 ip_policy_apply_ipv6_only_nm(){
@@ -6233,8 +6381,9 @@ ip_policy_apply_ipv6_only_nm(){
   if ! nmcli connection modify "$uuid" \
       ipv4.method disabled ipv4.addresses '' ipv4.gateway '' ipv4.routes '' ipv4.dns '' \
       ipv4.link-local disabled ipv4.may-fail yes >/dev/null 2>&1 \
-    || ! nmcli connection verify "$uuid" >/dev/null 2>&1 \
-    || ! nmcli device reapply "$device" >/dev/null 2>&1; then
+    || [ "$(ip_policy_nm_property_value "$uuid" ipv4.method 2>/dev/null)" != disabled ] \
+    || ! nmcli device reapply "$device" >/dev/null 2>&1 \
+    || ! ip_policy_wait_nm_ipv4_state "$device" disabled 5; then
     echo "错误：NetworkManager 无法安全地即时禁用 IPv4，正在恢复原连接设置。"
     ip_policy_restore_nm >/dev/null 2>&1 || echo "严重错误：NetworkManager 原设置自动恢复失败，请使用云控制台处理。"
     return 1
@@ -6391,8 +6540,12 @@ ip_policy_apply_mode_from_base(){
 
 ip_policy_cancel_and_restore(){
   [ -e "$ip_policy_dir" ] || { ip_policy_configure_runtime ''; return 0; }
-  ip_policy_load_runtime || return 1
-  echo "正在恢复 Airgosbx 修改前的 VPS IP 状态……"
+  if ip_policy_has_incomplete_state; then
+    echo "检测到未完成的 IP 策略切换状态，正在按快照恢复原 VPS IP 状态……"
+  else
+    ip_policy_load_runtime || return 1
+    echo "正在恢复 Airgosbx 修改前的 VPS IP 状态……"
+  fi
   ip_policy_restore_base || return 1
   ip_policy_remove_state || return 1
   ip_policy_configure_runtime ''
@@ -6401,9 +6554,17 @@ ip_policy_cancel_and_restore(){
 }
 
 apply_requested_ip_policy(){
-  local old_mode target_mode="$ipv_request_mode"
-  ip_policy_load_runtime || return 1
-  old_mode="$effective_ipv_mode"
+  local old_mode='' target_mode="$ipv_request_mode" had_incomplete=no
+  if ip_policy_has_incomplete_state; then
+    if [ "$ipv_request_set" != yes ]; then
+      ip_policy_load_runtime || return 1
+    fi
+    had_incomplete=yes
+    ip_policy_configure_runtime ''
+  else
+    ip_policy_load_runtime || return 1
+    old_mode="$effective_ipv_mode"
+  fi
 
   # 完全不传 ipv 只加载当前受管模式；显式 ipv="" 才取消并恢复原状态。
   [ "$ipv_request_set" = yes ] || return 0
@@ -6417,6 +6578,9 @@ apply_requested_ip_policy(){
   ip_policy_prepare_state || return 1
   if [ -n "$old_mode" ]; then
     echo "正在恢复基础网络状态，再从 ipv=$old_mode 切换到 ipv=$target_mode ……"
+    ip_policy_restore_base || return 1
+  elif [ "$had_incomplete" = yes ]; then
+    echo "检测到未完成的 IP 策略切换状态，正在先恢复基础网络状态再切换到 ipv=$target_mode ……"
     ip_policy_restore_base || return 1
   fi
   if ip_policy_apply_mode_from_base "$target_mode" \
@@ -6805,7 +6969,7 @@ mita_policy_listener_is_ready(){
       [ "$found" = yes ]
       ;;
     '4;6'|'6;4')
-      v4v6
+      v4v6 basic
       [ -n "$v4" ] || [ -n "$v6" ] || return 1
       while IFS= read -r p; do
         [ -n "$p" ] || continue
@@ -7067,7 +7231,7 @@ mita_secondary_dependency_owned(){
 }
 
 configure_mita_secondary_dependency(){
-  local mode="$1" path=/etc/systemd/system/mita.service.d/agsbx-secondary.conf
+  local mode="$1" path=/etc/systemd/system/mita.service.d/agsbx-secondary.conf changed=no
   if [ -L "$path" ] || [ -L /etc/systemd/system/mita.service.d ]; then
     echo "错误：Mita 二级出站依赖路径是符号链接，拒绝修改。"; return 1
   fi
@@ -7075,6 +7239,9 @@ configure_mita_secondary_dependency(){
     echo "错误：Mita 二级出站服务依赖文件已被其他配置占用，拒绝覆盖。"; return 1
   fi
   if [ "$mode" = bridge ]; then
+    if ! pidof systemd >/dev/null 2>&1 || ! command -v systemctl >/dev/null 2>&1; then
+      echo "错误：Mita 二级出站桥接依赖需要 systemd 环境。"; return 1
+    fi
     mkdir -p /etc/systemd/system/mita.service.d || return 1
     cat > "$path" <<'EOF'
 # AIRGOSBX_MITA_SECONDARY
@@ -7083,8 +7250,16 @@ Wants=sb.service
 After=sb.service
 EOF
     [ $? -eq 0 ] || { echo "错误：无法写入 Mita 二级出站服务依赖。"; return 1; }
-  elif mita_secondary_dependency_owned; then rm -f -- "$path" || return 1; fi
-  systemctl daemon-reload >/dev/null 2>&1
+    changed=yes
+  elif mita_secondary_dependency_owned; then
+    rm -f -- "$path" || return 1
+    changed=yes
+  else
+    return 0
+  fi
+  if [ "$changed" = yes ] && pidof systemd >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || { echo "错误：重载 Mita systemd 服务依赖失败。"; return 1; }
+  fi
 }
 
 write_mita_config(){
@@ -7350,7 +7525,7 @@ echo "$1" > "$HOME/agsbx/cert_source"
 echo "$2" > "$HOME/agsbx/cert_identifier"
 }
 validate_certificate_bundle(){
-local cert_file="$1" key_file="$2" source="$3" identifier cert_public key_public
+local cert_file="$1" key_file="$2" source="$3" identifier cert_public key_public check_output
 shift 3
 [ -s "$cert_file" ] && [ -s "$key_file" ] || return 1
 openssl x509 -noout -in "$cert_file" >/dev/null 2>&1 || return 1
@@ -7375,9 +7550,11 @@ for identifier in "$@"; do
       ;;
     *)
       if valid_ip "$identifier"; then
-        openssl x509 -checkip "$identifier" -noout -in "$cert_file" >/dev/null 2>&1 || return 1
+        check_output=$(LC_ALL=C openssl x509 -checkip "$identifier" -noout -in "$cert_file" 2>/dev/null) || return 1
+        printf '%s\n' "$check_output" | grep -Fq 'does match certificate' || return 1
       elif valid_domain "$identifier"; then
-        openssl x509 -checkhost "$identifier" -noout -in "$cert_file" >/dev/null 2>&1 || return 1
+        check_output=$(LC_ALL=C openssl x509 -checkhost "$identifier" -noout -in "$cert_file" 2>/dev/null) || return 1
+        printf '%s\n' "$check_output" | grep -Fq 'does match certificate' || return 1
       else
         return 1
       fi
@@ -7415,6 +7592,17 @@ certificate_lifetime_seconds(){
 # ca/caddy 是来源标记；订阅仍须实际校验证书链与 SAN，不能仅凭标记认定可信。
 cert_trusted(){ [ "$1" = "ca" ] || [ "$1" = "caddy" ]; }
 
+verify_trusted_certificate_chain(){
+  local cert_file="$1" identifier="$2"
+  if valid_ip "$identifier"; then
+    openssl verify -purpose sslserver -verify_ip "$identifier" -untrusted "$cert_file" "$cert_file" >/dev/null 2>&1
+  elif valid_domain "$identifier"; then
+    openssl verify -purpose sslserver -verify_hostname "$identifier" -untrusted "$cert_file" "$cert_file" >/dev/null 2>&1
+  else
+    return 1
+  fi
+}
+
 # 订阅必须同时通过证书身份、私钥配对和系统信任库校验，不能只相信磁盘上的 ca 标记。
 validate_public_certificate(){
   validate_certificate_bundle "$1" "$2" subscription "$3" || return 1
@@ -7424,7 +7612,7 @@ validate_public_certificate(){
   else
     openssl x509 -noout -ext subjectAltName -in "$1" 2>/dev/null | grep -q 'DNS:' || return 1
   fi
-  openssl verify -purpose sslserver -untrusted "$1" "$1" >/dev/null 2>&1
+  verify_trusted_certificate_chain "$1" "$3"
 }
 
 # 纯读取：用于发布前校验与 list 展示，不签发证书、不修改任何状态。
@@ -8466,8 +8654,8 @@ if ! validate_certificate_bundle "$certcrt" "$certkey" external "$cert_identifie
   echo "错误：外部证书已过期、与私钥不匹配，或不包含 certym=$cert_identifier。"
   return 1
 fi
-if ! openssl verify -purpose sslserver -untrusted "$certcrt" "$certcrt" >/dev/null 2>&1; then
-  echo "错误：外部证书未通过系统信任库校验；请使用完整的受信任服务器证书链。"
+if ! verify_trusted_certificate_chain "$certcrt" "$cert_identifier"; then
+  echo "错误：外部证书未通过系统信任库或身份校验；请使用完整的受信任服务器证书链。"
   return 1
 fi
 cp "$certcrt" "$acme_cert_file" && cp "$certkey" "$acme_key_file" || return 1
@@ -8488,13 +8676,13 @@ local source identifier validation_source
 [ -s "$acme_cert_file" ] && [ -s "$acme_key_file" ] || return 1
 source=$(cat "$HOME/agsbx/cert_source" 2>/dev/null)
 [ -n "$source" ] || source=acme-http
-case "$source" in
-  acme-ip|acme-http|acme-alpn|acme-dns) ;;
-  external) openssl verify -purpose sslserver -untrusted "$acme_cert_file" "$acme_cert_file" >/dev/null 2>&1 || return 1 ;;
-  *) return 1 ;;
-esac
 identifier=$(cat "$HOME/agsbx/cert_identifier" 2>/dev/null)
 [ -n "$identifier" ] || identifier=$(cat "$HOME/agsbx/sni.txt" 2>/dev/null)
+case "$source" in
+  acme-ip|acme-http|acme-alpn|acme-dns) ;;
+  external) verify_trusted_certificate_chain "$acme_cert_file" "$identifier" || return 1 ;;
+  *) return 1 ;;
+esac
 [ "$sub" != yes ] || validate_public_certificate "$acme_cert_file" "$acme_key_file" "$identifier" || return 1
 validation_source="$source"
 [ "$sub" != yes ] || validation_source=subscription
@@ -13857,6 +14045,14 @@ secondary_init_bridge || return 1
 persist_secondary_proxy_state || return 1
 plan_deployment_ports || return 1
 prepare_transport_paths || return 1
+if [ -n "$name" ]; then
+  sxname="${name}-"
+  atomic_text_file "$HOME/agsbx/name" "$sxname" || return 1
+  echo
+  echo "所有节点名称前缀：$name"
+else
+  sxname=''
+fi
 printf '端口与路径准备完成（耗时 %s 秒）。\n' "$((SECONDS - phase_started_at))"
 if [ "$rep_mode" != yes ]; then
   enable_system_bbr
@@ -13942,22 +14138,23 @@ fi
 persist_secondary_proxy_state || return 1
 if [ "$mierup" = yes ]; then installmita || return 1; fi
 
-# 双内核 Hysteria 2 跳跃端口规则解耦挂载
+# 双内核 Hysteria 2 跳跃端口规则解耦挂载（按本轮已确认入站与端口计划绑定，不依赖历史 port_* 文件）
+# 注意：installsb/installxray 已将 hyp/xhyp 分别改写为 hypt/xhypt，此处不可判断 =yes。
 # Sing-box 驱动的 Hysteria 2：shyjpt -> port_hy2
-if [ -n "$shyjpt" ]; then
-  local_hy2_port=$(cat "$HOME/agsbx/port_hy2" 2>/dev/null)
-  if [ -n "$local_hy2_port" ]; then
-    setup_port_hopping "$shyjpt" "$local_hy2_port" || return 1
-    echo "$shyjpt" > "$HOME/agsbx/shyjpt"
-  fi
+if [ -n "$shyjpt" ] && [ "$hyp" = hypt ] && [ -s "$HOME/agsbx/sb.json" ]; then
+  local_hy2_port=$(port_plan_port_for_key port_hy2) || {
+    echo "错误：未在本轮端口计划中找到 Sing-box Hysteria2 主端口，拒绝挂载 shyjpt。"; return 1
+  }
+  setup_port_hopping "$shyjpt" "$local_hy2_port" || return 1
+  echo "$shyjpt" > "$HOME/agsbx/shyjpt" || return 1
 fi
 # Xray 驱动的 Hysteria 2：xhyjpt -> port_xhy2
-if [ -n "$xhyjpt" ]; then
-  local_xhy2_port=$(cat "$HOME/agsbx/port_xhy2" 2>/dev/null)
-  if [ -n "$local_xhy2_port" ]; then
-    setup_port_hopping "$xhyjpt" "$local_xhy2_port" || return 1
-    echo "$xhyjpt" > "$HOME/agsbx/xhyjpt"
-  fi
+if [ -n "$xhyjpt" ] && [ "$xhyp" = xhypt ] && [ -s "$HOME/agsbx/xr.json" ]; then
+  local_xhy2_port=$(port_plan_port_for_key port_xhy2) || {
+    echo "错误：未在本轮端口计划中找到 Xray Hysteria2 主端口，拒绝挂载 xhyjpt。"; return 1
+  }
+  setup_port_hopping "$xhyjpt" "$local_xhy2_port" || return 1
+  echo "$xhyjpt" > "$HOME/agsbx/xhyjpt" || return 1
 fi
 
 if [ -n "$argo" ] && [ -n "$vmag" ]; then
@@ -14121,7 +14318,7 @@ kstat "Caddy"       "$HOME/agsbx/caddy"       "$HOME/agsbx/Caddyfile"    'agsbx/
 kstat "Cloudflared" "$HOME/agsbx/cloudflared" "$HOME/agsbx/argoport.log" 'agsbx/cloudflared' argo "$HOME/agsbx/argo.log"
 if [ -f "$HOME/agsbx/mita_managed" ]; then
   if [ ! -s "$HOME/agsbx/mita.json" ]; then
-    kv_row "Mita：" "${C_DIM}已安装但未启用（执行 mieru=y agsbx rep 可重新启用）${C_RESET}" 18
+    kv_row "Mita：" "${C_DIM}已安装但未启用（rep 会按本次变量重建全部非 Caddy 协议；重新启用请带齐原协议与订阅参数再加 mieru=y 执行 agsbx rep）${C_RESET}" 18
   else
     mita_status=$(mita status 2>&1)
     mita_ver=$(mita_installed_version)
@@ -14915,10 +15112,10 @@ if validate_mieru_traffic_pattern "$mieru_traffic_pattern"; then
   mieru_link+="&traffic-pattern=$(uri_percent_encode "$mieru_traffic_pattern")"
   mieru_traffic_display="$mieru_traffic_pattern"
 else
-  mieru_traffic_display="未配置，请执行 mieru=y agsbx rep"
+  mieru_traffic_display="未配置（rep 会按本次变量重建全部非 Caddy 协议；请带齐原协议与订阅参数并加上 mieru=y 执行 agsbx rep）"
 fi
 if [ "$cip_mode" = publish ] && ! validate_mieru_traffic_pattern "$mieru_traffic_pattern"; then
-  echo "错误：Mieru Traffic Pattern 缺失或格式异常，拒绝发布缺少单向混淆参数的订阅；请执行 mieru=y agsbx rep。"
+  echo "错误：Mieru Traffic Pattern 缺失或格式异常，拒绝发布缺少单向混淆参数的订阅；rep 会按本次变量重建全部非 Caddy 协议，请带齐原协议与订阅参数并加上 mieru=y 执行 agsbx rep。"
   return 1
 fi
 append_node_link "$mieru_link" || return 1
@@ -15421,7 +15618,7 @@ rep_validate_preserved_certificate(){
   # 订阅允许升级为 CA；签发/复用在快照完成且进入安装编排后执行。
   [ "$sub" != yes ] || return 0
   if [ "$sub" != yes ] && [ "$hyp" != yes ] && [ "$xhyp" != yes ] \
-    && [ "$tup" != yes ] && [ "$ssp" != yes ] && [ "$anp" != yes ] \
+    && [ "$tup" != yes ] && [ "$anp" != yes ] \
     && [ "$xvcdn" != yes ]; then
     return 0
   fi
@@ -15469,7 +15666,7 @@ rep_validate_preserved_certificate(){
         return 1
       fi
       if [ "$source" = external ]; then
-        openssl verify -purpose sslserver -untrusted "$cert_file" "$cert_file" >/dev/null 2>&1 || { echo "错误：外部证书不受系统信任库信任。"; return 1; }
+        verify_trusted_certificate_chain "$cert_file" "$identifier" || { echo "错误：外部证书未通过系统信任库或身份校验。"; return 1; }
       fi
       tls_cert_source="rep 前置校验通过的本地受信任证书"
       ;;
@@ -15491,10 +15688,61 @@ rep_validate_preserved_certificate(){
   echo "rep 前置检查：现有 $mode 证书已重新验证，本次运行后续直接复用且不重复校验。"
 }
 
+# 返回 0=旧部署存在订阅状态，1=不存在，2=无法确认启动项状态。
+rep_old_deployment_has_subscription(){
+  local state_path query_status
+  for state_path in "$HOME/agsbx/subtoken.log" "$HOME/agsbx/sub_publish_pending" \
+    "$HOME/agsbx/subport.log" "$HOME/agsbx/subport_real.log" \
+    "$HOME/agsbx/sub_auth_mode" "$HOME/agsbx/sub_password" \
+    "$HOME/agsbx/sub_httpd.conf" "$HOME/agsbx/sub_gateway.sh" \
+    "$HOME/agsbx/sub_helper.sh" "$HOME/agsbx/sub_plain"; do
+    if [ -e "$state_path" ] || [ -L "$state_path" ]; then
+      return 0
+    fi
+  done
+  if subscription_http_managed_is_running; then
+    return 0
+  fi
+  if command -v apk >/dev/null 2>&1; then
+    if subscription_startup_owned /etc/local.d/alpinesubsbx.start; then
+      return 0
+    fi
+  elif command -v crontab >/dev/null 2>&1; then
+    if subscription_cron_has_managed_startup; then
+      return 0
+    else
+      query_status=$?
+      [ "$query_status" -eq 1 ] || return 2
+    fi
+  fi
+  return 1
+}
+
 rep_validate_preserved_scope(){
-  local option value
+  local option value sub_check_status
   rep_manage_certificate=no
   [ "$sub" != yes ] || rep_manage_certificate=yes
+  rep_old_has_subscription=no
+  rep_manage_websbx=no
+  rep_websbx_touched=no
+  if rep_old_deployment_has_subscription; then
+    rep_old_has_subscription=yes
+  else
+    sub_check_status=$?
+    if [ "$sub_check_status" -ne 1 ]; then
+      echo "错误：无法安全检查旧订阅启动项状态，未停止现有部署。"
+      return 1
+    fi
+  fi
+  if [ "$sub" = yes ] || [ "$rep_old_has_subscription" = yes ]; then
+    rep_manage_websbx=yes
+    if [ -e "$HOME/websbx" ] || [ -L "$HOME/websbx" ]; then
+      if ! subscription_tree_is_owned; then
+        echo "错误：websbx 目录含有非受管内容，未停止现有部署；请先清理无关文件后再执行 agsbx rep。"
+        return 1
+      fi
+    fi
+  fi
   for option in naive naiveuser naivepass naivebuild naivesite alns acmemode acmeca certip certym certwild certcrt certkey acmem acmetimeout certdns CF_Token CF_Key CF_Email CF_Account_ID CF_Zone_ID zerossl_eab_kid zerossl_eab_hmac sslcom_eab_kid sslcom_eab_hmac; do
     if [ "$rep_manage_certificate" = yes ]; then
       case "$option" in naive|naiveuser|naivepass|naivebuild|naivesite) ;; *) continue ;; esac
@@ -15593,7 +15841,8 @@ rep_begin_transaction(){
   rep_snapshot_mutable_entries "$rep_backup_dir/agsbx" \
     || { rep_remove_backup >/dev/null 2>&1 || true; return 1; }
 
-  if [ -e "$HOME/websbx" ] && ! cp -a -- "$HOME/websbx" "$rep_backup_dir/websbx"; then
+  rep_websbx_touched=no
+  if [ "$rep_manage_websbx" = yes ] && [ -e "$HOME/websbx" ] && ! cp -a -- "$HOME/websbx" "$rep_backup_dir/websbx"; then
     rep_remove_backup >/dev/null 2>&1 || true; return 1
   fi
   for unit in xr.service sb.service argo.service; do
@@ -15619,10 +15868,15 @@ rep_begin_transaction(){
     rep_remove_backup >/dev/null 2>&1 || true; return 1
   fi
   if [ -L /etc/systemd/system/mita.service.d ] || [ -L /etc/systemd/system/mita.service.d/agsbx-secondary.conf ]; then
-    echo "错误：Mita 二级出站依赖路径是符号链接，拒绝纳入事务快照。"; return 1
+    echo "错误：Mita 二级出站依赖路径是符号链接，拒绝纳入事务快照。"
+    rep_remove_backup >/dev/null 2>&1 || true
+    return 1
   fi
   if mita_secondary_dependency_owned; then
-    cp -a -- /etc/systemd/system/mita.service.d/agsbx-secondary.conf "$rep_backup_dir/mita/agsbx-secondary.conf" || return 1
+    if ! cp -a -- /etc/systemd/system/mita.service.d/agsbx-secondary.conf "$rep_backup_dir/mita/agsbx-secondary.conf"; then
+      rep_remove_backup >/dev/null 2>&1 || true
+      return 1
+    fi
   fi
   if shortcut_is_owned "$HOME/bin/agsbx" && ! cp -a -- "$HOME/bin/agsbx" "$rep_backup_dir/shortcuts/home-bin-agsbx"; then
     rep_remove_backup >/dev/null 2>&1 || true; return 1
@@ -15669,7 +15923,7 @@ ip_policy_restore_transaction(){
   [ "$rep_ip_policy_changed" = yes ] || return 0
   ip_policy_restore_base || return 1
   if [ -d "$ip_policy_dir" ]; then ip_policy_remove_state || return 1; fi
-  if [ -d "$rep_backup_dir/agsbx/ip_policy" ]; then
+  if [ -d "$rep_backup_dir/agsbx/ip_policy" ] && [ -e "$rep_backup_dir/agsbx/ip_policy/mode" ]; then
     cp -a -- "$rep_backup_dir/agsbx/ip_policy" "$ip_policy_dir" || return 1
     ip_policy_load_runtime || return 1
     ip_policy_reapply_previous_mode "$effective_ipv_mode" || return 1
@@ -15680,14 +15934,19 @@ ip_policy_restore_transaction(){
 }
 
 rep_restore_snapshot_files(){
-  local unit component path backend saved
+  local unit component path backend saved websbx_restore_failed=no
   rep_remove_mutable_entries || return 1
   mkdir -p "$HOME/agsbx" || return 1
   cp -a -- "$rep_backup_dir/agsbx/." "$HOME/agsbx/" || return 1
 
-  remove_subscription_tree || return 1
-  if [ -e "$rep_backup_dir/websbx" ]; then
-    cp -a -- "$rep_backup_dir/websbx" "$HOME/websbx" || return 1
+  if [ "$rep_websbx_touched" = yes ]; then
+    if ! remove_subscription_tree; then
+      echo "警告：回滚期间无法清理 websbx，将继续恢复其他核心服务。"
+      websbx_restore_failed=yes
+    elif [ -e "$rep_backup_dir/websbx" ] && ! cp -a -- "$rep_backup_dir/websbx" "$HOME/websbx"; then
+      echo "警告：回滚期间无法恢复 websbx 快照，将继续恢复其他核心服务。"
+      websbx_restore_failed=yes
+    fi
   fi
 
   for backend in systemd openrc; do
@@ -15754,7 +16013,11 @@ rep_restore_snapshot_files(){
   rep_argo_persistence_ready=yes
   rep_subscription_persistence_ready=yes
   migrate_argo_persistent_startup || rep_argo_persistence_ready=no
-  migrate_subscription_persistent_startup restore || rep_subscription_persistence_ready=no
+  if [ "$websbx_restore_failed" = yes ]; then
+    rep_subscription_persistence_ready=no
+  elif [ "$rep_old_has_subscription" = yes ]; then
+    migrate_subscription_persistent_startup restore || rep_subscription_persistence_ready=no
+  fi
   migrate_certificate_jobs || return 1
 }
 
@@ -15948,7 +16211,9 @@ if [ "$cleanup_mode" = del ]; then
     fi
   done
 fi
-stop_subscription_http || return 1
+if [ "$cleanup_mode" = del ] || [ "$rep_manage_websbx" = yes ]; then
+  stop_subscription_http || return 1
+fi
 restore_xicmp_state || return 1
 cleanup_port_hopping || return 1
 if [ "$cleanup_mode" = del ]; then
@@ -15976,7 +16241,11 @@ if ! filter_component_cron "$cron_tmp" "$filtered_tmp" "$cleanup_mode" \
 fi
 rm -f "$cron_tmp" "$filtered_tmp"
 # 快捷命令由 del 入口在全部组件与文件清理成功后删除。
-remove_subscription_tree || return 1
+if [ "$cleanup_mode" = del ]; then
+  remove_subscription_tree || return 1
+elif [ "${rep_transaction_active:-no}" != restoring ] && [ "$rep_manage_websbx" = yes ]; then
+  remove_subscription_tree || return 1
+fi
 if pidof systemd >/dev/null 2>&1; then
 systemctl daemon-reload >/dev/null 2>&1 || return 1
 elif command -v rc-service >/dev/null 2>&1; then
@@ -15988,7 +16257,7 @@ fi
 if [ "$cleanup_mode" = rep ]; then
   sleep 1
   if agsbx_component_running xray || agsbx_component_running sing-box || agsbx_component_running cloudflared \
-    || subscription_http_is_running; then
+    || { [ "$rep_manage_websbx" = yes ] && subscription_http_is_running; }; then
     echo "错误：rep 清理后仍有旧的 Xray、Sing-box、Argo 或订阅进程运行。"
     return 1
   fi
@@ -16151,7 +16420,7 @@ mitactl(){
   fi
   [ "$action" = stop ] || secondary_ensure_bridge mita || return 1
   if [ "$action" != stop ] && [ ! -s "$HOME/agsbx/mita.json" ]; then
-    echo "Mita：已安装但没有 Mieru 配置，请先用 mieru=y agsbx rep 启用。"; return 1
+    echo "Mita：已安装但没有 Mieru 配置；rep 会按本次变量重建全部非 Caddy 协议，请带齐原协议与订阅参数并加上 mieru=y 执行 agsbx rep。"; return 1
   fi
   case "$action" in
     start|restart|reload)
@@ -16194,7 +16463,7 @@ mitactl(){
       if mita reload >/dev/null 2>&1; then
         echo "Mieru：已同步 mita.json 并按官方方式热重载用户与日志设置 ✓"
       else
-        echo "Mieru：热重载失败；端口、端口段、监听地址或传输变更请使用 mieru=y agsbx rep。"; return 1
+        echo "Mieru：热重载失败；端口、端口段、监听地址或传输变更需要重建配置，请带齐原协议与订阅参数并加上 mieru=y 执行 agsbx rep（rep 会按本次变量重建全部非 Caddy 协议）。"; return 1
       fi ;;
     *) echo "未知动作：$action（可选 start｜stop｜restart｜reload）"; return 1 ;;
   esac
@@ -16315,7 +16584,7 @@ prepare_runtime_operation "$1" || exit 1
 case "$1" in
   ''|rep)
     # 已安装后的无参数调用持有共享锁，仅展示状态，不在此补写文件。
-    if [ "$1" = rep ] || ! agsbx_installed; then
+    if [ "$1" = rep ] || { ! agsbx_installed && [ "$ip_policy_recovery_only" != yes ]; }; then
       management_entry=$(managed_script_path) || exit 1
       if [ ! -e "$management_entry" ]; then
         install_script_shortcut current || { echo "错误：无法准备 agsbx 管理入口，尚未开始部署。"; exit 1; }
@@ -16324,12 +16593,28 @@ case "$1" in
     ;;
 esac
 case "$1" in
-  ''|rep|del) ip_policy_load_runtime || exit 1 ;;
+  del)
+    if ip_policy_has_incomplete_state; then
+      ip_policy_configure_runtime ''
+    else
+      ip_policy_load_runtime || exit 1
+    fi
+    ;;
+  ''|rep)
+    if ip_policy_has_incomplete_state && [ "$ipv_request_set" = yes ]; then
+      ip_policy_configure_runtime ''
+    else
+      ip_policy_load_runtime || exit 1
+    fi
+    ;;
   *) ip_policy_load_runtime >/dev/null 2>&1 || ip_policy_configure_runtime '' ;;
 esac
 case "$1" in
   '')
-    if agsbx_installed || agsbx_running; then
+    if [ "$ip_policy_recovery_only" = yes ]; then
+      ip_policy_cancel_and_restore || exit 1
+      exit 0
+    elif agsbx_installed || agsbx_running; then
       if [ "$ipv_request_set" = yes ] && [ -z "$ipv_request_mode" ]; then
         ip_policy_cancel_and_restore || exit 1
         exit 0
@@ -16386,6 +16671,19 @@ exit
 elif [ "$1" = "rep" ]; then
 [ -n "$HOME" ] && [ "$HOME" != / ] && [ -d "$HOME/agsbx" ] \
   || { echo "错误：rep 目录边界检查失败。"; exit 1; }
+# 在已持有排他锁后读取旧订阅保护状态，避免并发操作完成后沿用过时开关；发布时启用且密码留空仍重新随机生成。
+if [ "$sub" = yes ] && [ "$subauth_requested" = no ] && [ -z "$subpass" ]; then
+  for subscription_state_path in "$HOME/agsbx/sub_auth_mode" "$HOME/agsbx/sub_password" "$HOME/agsbx/sub_httpd.conf" \
+    "$HOME/agsbx/subtoken.log" "$HOME/agsbx/sub_publish_pending" "$HOME/websbx"; do
+    if [ -e "$subscription_state_path" ] || [ -L "$subscription_state_path" ]; then
+      load_subscription_auth || { echo "错误：旧订阅保护状态不完整；请用完整部署参数执行 rep，并明确指定 subauth=y 或 subauth=n。"; exit 1; }
+      subauth="$subscription_auth_mode"
+      unset subscription_password
+      break
+    fi
+  done
+  unset subscription_state_path
+fi
 validate_deployment_inputs || exit 1
 for required_command in ip ss openssl crontab sha256sum; do
   command -v "$required_command" >/dev/null 2>&1 || { echo "错误：rep 缺少 $required_command，未停止现有部署。"; exit 1; }
