@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.4 (261213.01)'
+AIRGOSBX_VERSION='v1.3.4 (261213.02)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -446,54 +446,79 @@ legacy_naive_cron_matches(){
   [ "$1" = "$expected" ]
 }
 
-filter_component_cron(){
-  local source="$1" destination="$2" mode="$3" line component expected managed script legacy_caddy_cron legacy_xray_cron legacy_sb_cron
+# 返回 0=本脚本受管行，1=非受管行（外部任务），2=无法安全识别的旧受管行（需 fail-closed）。
+cron_line_is_managed(){
+  local line="$1" mode="$2" component expected script legacy_caddy_cron legacy_xray_cron legacy_sb_cron status
   legacy_xray_cron='@reboot sleep 10 && /bin/sh -c "nohup $HOME/agsbx/xray run -c $HOME/agsbx/xr.json > $HOME/agsbx/xray.log 2>&1 &"'
   legacy_sb_cron='@reboot sleep 10 && /bin/sh -c "nohup $HOME/agsbx/sing-box run -c $HOME/agsbx/sb.json > $HOME/agsbx/sing-box.log 2>&1 &"'
   legacy_caddy_cron='@reboot sleep 10 && /bin/sh -c "rm -f $HOME/agsbx/caddy-admin.sock; nohup $HOME/agsbx/caddy run --config $HOME/agsbx/Caddyfile > $HOME/agsbx/caddy.log 2>&1 &"'
-  : > "$destination" || return 1
+  for component in xray sing-box caddy; do
+    case "$component:$mode" in caddy:rep|caddy:runtime-rep) continue ;; esac
+    expected=$(component_cron_line "$component") || return 2
+    if [ "$line" = "$expected" ] || [ "$line" = "$expected # AIRGOSBX_CORE" ]; then return 0; fi
+  done
+  if [ "$line" = "$legacy_xray_cron" ] || [ "$line" = "$legacy_xray_cron # AIRGOSBX_CORE" ] || \
+     [ "$line" = "$legacy_sb_cron" ] || [ "$line" = "$legacy_sb_cron # AIRGOSBX_CORE" ]; then
+    return 0
+  fi
+  case "$mode" in
+    rep|runtime-rep) ;;
+    *)
+      if [ "$line" = "$legacy_caddy_cron" ] || [ "$line" = "$legacy_caddy_cron # AIRGOSBX_CORE" ]; then
+        return 0
+      fi ;;
+  esac
+  # 不依赖当前桥状态/当前快捷路径；回滚、改回原生或卸载时仍能精确识别此前生成的桥任务。
+  for script in /usr/local/bin/agsbx /usr/bin/agsbx "$HOME/bin/agsbx"; do
+    expected=$(component_cron_line xray bridge "$script") || return 2
+    if [ "$line" = "$expected" ] || [ "$line" = "$expected # AIRGOSBX_CORE" ]; then return 0; fi
+  done
+  case "$mode:$line" in del:*'# AIRGOSBX_HOPPING'|rep:*'# AIRGOSBX_HOPPING'|all:*'# AIRGOSBX_HOPPING') return 0 ;; esac
+  if argo_cron_line_is_managed "$line"; then return 0
+  else
+    status=$?
+    if [ "$status" = 2 ]; then echo "错误：Argo 旧启动项无法安全识别，已保留。"; return 2; fi
+  fi
+  if subscription_cron_line_is_managed "$line"; then return 0
+  else
+    status=$?
+    if [ "$status" = 2 ]; then echo "错误：订阅旧启动项无法安全识别，已保留。"; return 2; fi
+  fi
+  if { [ "$mode" = del ] || [ "$mode" = all ]; } && legacy_naive_cron_matches "$line"; then return 0; fi
+  if [ "$mode" = del ] || [ "$mode" = all ]; then
+    case "$line" in
+      "30 2 * * * /bin/bash $HOME/agsbx/acme.sh --cron --home $HOME/agsbx/acme > /dev/null 2>&1"|\
+      "20 3 * * * /bin/bash $HOME/agsbx/caddy_cert_reload.sh > /dev/null 2>&1"|\
+      *'# AIRGOSBX_CERT_RENEW'|*'# AIRGOSBX_CERT_RELOAD') return 0 ;;
+    esac
+  fi
+  return 1
+}
+
+split_managed_cron_lines(){
+  local source="$1" managed_dest="$2" unmanaged_dest="$3" mode="$4" line status
+  if [ -n "$managed_dest" ]; then : > "$managed_dest" || return 1; fi
+  if [ -n "$unmanaged_dest" ]; then : > "$unmanaged_dest" || return 1; fi
   while IFS= read -r line || [ -n "$line" ]; do
-    managed=no
-    for component in xray sing-box caddy; do
-      case "$component:$mode" in caddy:rep|caddy:runtime-rep) continue ;; esac
-      expected=$(component_cron_line "$component") || return 1
-      if [ "$line" = "$expected" ] || [ "$line" = "$expected # AIRGOSBX_CORE" ]; then managed=yes; break; fi
-    done
-    if [ "$managed" = no ]; then
-      if [ "$line" = "$legacy_xray_cron" ] || [ "$line" = "$legacy_xray_cron # AIRGOSBX_CORE" ] || \
-         [ "$line" = "$legacy_sb_cron" ] || [ "$line" = "$legacy_sb_cron # AIRGOSBX_CORE" ]; then
-        managed=yes
-      else
-        case "$mode" in
-          rep|runtime-rep) ;;
-          *)
-            if [ "$line" = "$legacy_caddy_cron" ] || [ "$line" = "$legacy_caddy_cron # AIRGOSBX_CORE" ]; then
-              managed=yes
-            fi ;;
-        esac
-      fi
-    fi
-    # 不依赖当前桥状态/当前快捷路径；回滚、改回原生或卸载时仍能精确识别此前生成的桥任务。
-    for script in /usr/local/bin/agsbx /usr/bin/agsbx "$HOME/bin/agsbx"; do
-      expected=$(component_cron_line xray bridge "$script") || return 1
-      if [ "$line" = "$expected" ] || [ "$line" = "$expected # AIRGOSBX_CORE" ]; then managed=yes; break; fi
-    done
-    case "$mode:$line" in del:*'# AIRGOSBX_HOPPING'|rep:*'# AIRGOSBX_HOPPING') managed=yes ;; esac
-    if argo_cron_line_is_managed "$line"; then managed=yes
-    elif [ "$?" = 2 ]; then echo "错误：Argo 旧启动项无法安全识别，已保留。"; return 1; fi
-    if subscription_cron_line_is_managed "$line"; then managed=yes
-    elif [ "$?" = 2 ]; then echo "错误：订阅旧启动项无法安全识别，已保留。"; return 1; fi
-    if [ "$mode" = del ] && legacy_naive_cron_matches "$line"; then managed=yes; fi
-    if [ "$mode" = del ]; then
-      case "$line" in
-        "30 2 * * * /bin/bash $HOME/agsbx/acme.sh --cron --home $HOME/agsbx/acme > /dev/null 2>&1"|\
-        "20 3 * * * /bin/bash $HOME/agsbx/caddy_cert_reload.sh > /dev/null 2>&1"|\
-        *'# AIRGOSBX_CERT_RENEW'|*'# AIRGOSBX_CERT_RELOAD') managed=yes ;;
-      esac
-    fi
-    [ "$managed" = no ] || continue
-    printf '%s\n' "$line" >> "$destination" || return 1
+    cron_line_is_managed "$line" "$mode"
+    status=$?
+    case "$status" in
+      0)
+        if [ -n "$managed_dest" ]; then
+          printf '%s\n' "$line" >> "$managed_dest" || return 1
+        fi ;;
+      1)
+        if [ -n "$unmanaged_dest" ]; then
+          printf '%s\n' "$line" >> "$unmanaged_dest" || return 1
+        fi ;;
+      *) return 1 ;;
+    esac
   done < "$source"
+}
+
+filter_component_cron(){
+  local source="$1" destination="$2" mode="$3"
+  split_managed_cron_lines "$source" '' "$destination" "$mode"
 }
 
 # 页面仅写入保护开关；Token 留在 URL fragment，密码仅在同源 HTTPS POST 正文中发送。
@@ -766,6 +791,186 @@ remove_subscription_tree(){
   rm -rf -- "$HOME/websbx"
 }
 
+agsbx_install_marker_file(){
+  printf '%s/agsbx/.airgosbx-install' "$HOME"
+}
+
+agsbx_install_marker_valid(){
+  local marker
+  marker=$(agsbx_install_marker_file)
+  [ -f "$marker" ] && [ ! -L "$marker" ] \
+    && [ "$(stat -c '%u' "$marker" 2>/dev/null)" = 0 ] \
+    && [ "$(cat "$marker" 2>/dev/null)" = AIRGOSBX_INSTALL_V1 ]
+}
+
+agsbx_write_install_marker(){
+  local marker
+  marker=$(agsbx_install_marker_file)
+  [ -d "$HOME/agsbx" ] && [ ! -L "$HOME/agsbx" ] || return 1
+  atomic_text_file "$marker" AIRGOSBX_INSTALL_V1
+}
+
+# 集中声明 $HOME/agsbx 顶层受管文件、专属目录与严格临时命名规则，共用于 del、rep 快照与权限收紧。
+agsbx_entry_is_managed(){
+  local entry_name="$1"
+  case "$entry_name" in
+    .airgosbx-install|sbx_update|\
+    xray|sing-box|caddy|cloudflared|\
+    xray.log|sing-box.log|caddy.log|argo.log|secondary-startup.log|\
+    Caddyfile|caddy-admin.sock|caddy_build_info|caddy_cert_maintenance.log|caddy_cert_reload.sh|.caddy_cert_fp|caddy_storage|\
+    xr.json|sb.json|mita.json|\
+    jh.txt|clmi.yaml|server_ip.log|name|cdnym|sni.txt|ym_vl_re|uuid|sskey|obfs_pass|\
+    socks_user|socks_pass|socks_credentials_version|transport_paths_version|\
+    xrk|sbk|vlvm|\
+    xdns-client.json|xdns_domain|xdns_resolver|\
+    xicmp-client.json|xicmp_enabled|xicmp_echo_ignore_all.prev|\
+    xdrive-client.json|\
+    shyjpt|xhyjpt|hopping_managed|hopping_managed_v4|hopping_managed_v6|\
+    sbargoym.log|sbargotoken.log|argoport.log|\
+    naive_domain|naive_user|naive_pass|naive_secondary_port|naive_secondary_pass|\
+    mita_managed|mita_created_resources|mita_cleanup_pending|\
+    mieru_user|mieru_pass|mieru_port_range|mieru_protocol|mieru_mtu|mieru_mux|\
+    mieru_hs|mieru_unlock|mieru_hint|mieru_idle|mieru_traffic_seed|mieru_traffic_pattern|mieru_ufw_rule|\
+    secondary_secp|secondary_meta|secondary_backends|secondary_ids|secondary_bridge_port|secondary_bridge_pass|\
+    acme|acme.sh|acme_ca|acme_issue.log|acme_upstream_ref|acmecer|dnsapi|ca.conf|openssl|\
+    cert_mode|cert_source|cert_identifier|cert_file_path|key_file_path|cert_sha256.txt|cert_renewal.log|\
+    subport.log|subport_real.log|subtoken.log|\
+    sub_auth_mode|sub_format|sub_password|sub_httpd.conf|sub_gateway.sh|sub_helper.sh|sub_http_start.sh|sub_publish_pending|sub_plain|\
+    ip_policy|\
+    .Caddyfile.new|.agsbx-caddy.service.new|.agsbx-caddy.init.new|.stage_caddy|.stage_mita)
+      return 0 ;;
+  esac
+  if [[ "$entry_name" =~ ^port_(an|ar|hy2|mieru|so|ss|tu|vl_re|vm_ws|vw|vx|xdns|xh|xhy2|xvargo|xvcdn)$ ]]; then
+    return 0
+  fi
+  if [[ "$entry_name" =~ ^transport_(vm|vw|vx|xh|xvd|xva)$ ]]; then
+    return 0
+  fi
+  if [[ "$entry_name" =~ ^(direct|xray)_(xh|vl|vx|vw|vm|hy|xvd|xva)_profile$ ]]; then
+    return 0
+  fi
+  if [[ "$entry_name" =~ ^secondary_b[0-9]+_(secp|meta|backends|bridge_port|bridge_pass)$ ]]; then
+    return 0
+  fi
+  if [[ "$entry_name" =~ ^\.(stage-xray|stage-singbox|kernel-rollback|port-plan|caddy-renewal|cloudflared|direct-profile|sbargotoken|subscription-check|subscription-cipher|subscription-src|subscription-stage|acme-update|agsbx-text|agsbx-ip-policy|agsbx-script|agsbx-eab|new)\.[A-Za-z0-9._-]+$ ]]; then
+    return 0
+  fi
+  return 1
+}
+
+agsbx_has_owned_external_service(){
+  local unit component path
+  for unit in xr.service:xray sb.service:sing-box argo.service:cloudflared agsbx-caddy.service:caddy caddy.service:caddy; do
+    path="/etc/systemd/system/${unit%%:*}"; component="${unit#*:}"
+    service_file_owned "$path" "$component" systemd && return 0
+  done
+  for unit in xray:xray sing-box:sing-box argo:cloudflared agsbx-caddy:caddy caddy:caddy; do
+    path="/etc/init.d/${unit%%:*}"; component="${unit#*:}"
+    service_file_owned "$path" "$component" openrc && return 0
+  done
+  hopping_service_owned && return 0
+  mita_secondary_dependency_owned && return 0
+  subscription_startup_owned /etc/local.d/alpinesubsbx.start && return 0
+  return 1
+}
+
+agsbx_has_owned_shortcut(){
+  local shortcut
+  for shortcut in /usr/local/bin/agsbx /usr/bin/agsbx "$HOME/bin/agsbx"; do
+    shortcut_is_owned "$shortcut" && return 0
+  done
+  return 1
+}
+
+agsbx_has_owned_websbx_marker(){
+  [ -f "$HOME/websbx/.airgosbx-subscription" ] && [ ! -L "$HOME/websbx/.airgosbx-subscription" ] \
+    && [ "$(stat -c '%u' "$HOME/websbx/.airgosbx-subscription" 2>/dev/null)" = 0 ] \
+    && [ "$(cat "$HOME/websbx/.airgosbx-subscription" 2>/dev/null)" = AIRGOSBX_SUBSCRIPTION_V1 ]
+}
+
+agsbx_has_owned_ip_policy_marker(){
+  [ -f "$HOME/agsbx/ip_policy/marker" ] && [ ! -L "$HOME/agsbx/ip_policy/marker" ] \
+    && [ "$(stat -c '%u' "$HOME/agsbx/ip_policy/marker" 2>/dev/null)" = 0 ] \
+    && [ "$(cat "$HOME/agsbx/ip_policy/marker" 2>/dev/null)" = "${ip_policy_marker:-AIRGOSBX_IP_POLICY_V1}" ]
+}
+
+# 兼容缺少 .airgosbx-install 的旧版部署：以多项独立证据交叉确认归属。
+agsbx_dir_has_legacy_evidence(){
+  local evidence=0 item has_core_binary=no
+  agsbx_has_owned_ip_policy_marker && return 0
+  for item in xray sing-box caddy cloudflared; do
+    if [ -f "$HOME/agsbx/$item" ] && [ ! -L "$HOME/agsbx/$item" ] && [ -x "$HOME/agsbx/$item" ]; then
+      has_core_binary=yes
+      break
+    fi
+  done
+  if [ "$has_core_binary" = no ] && [ -f "$HOME/agsbx/mita_managed" ] && [ ! -L "$HOME/agsbx/mita_managed" ] \
+    && command -v mita >/dev/null 2>&1; then
+    has_core_binary=yes
+  fi
+  [ "$has_core_binary" != yes ] || evidence=$((evidence + 1))
+  for item in xr.json sb.json Caddyfile mita.json mita_managed mita_cleanup_pending sbx_update uuid cert_mode sub_auth_mode sub_format jh.txt subtoken.log; do
+    if [ -f "$HOME/agsbx/$item" ] && [ ! -L "$HOME/agsbx/$item" ]; then
+      evidence=$((evidence + 1))
+      break
+    fi
+  done
+  agsbx_has_owned_external_service && evidence=$((evidence + 1))
+  agsbx_has_owned_shortcut && evidence=$((evidence + 1))
+  agsbx_has_owned_websbx_marker && evidence=$((evidence + 1))
+  [ "$evidence" -ge 2 ]
+}
+
+agsbx_verify_uninstall_ownership(){
+  if [ -e "$HOME/agsbx" ] || [ -L "$HOME/agsbx" ]; then
+    [ -d "$HOME/agsbx" ] && [ ! -L "$HOME/agsbx" ] && [ "$(stat -c '%u' "$HOME/agsbx" 2>/dev/null)" = 0 ] || {
+      echo "错误：部署目录类型或属主异常，已停止卸载且未改动任何服务。"
+      return 1
+    }
+    if agsbx_install_marker_valid || agsbx_dir_has_legacy_evidence; then
+      return 0
+    fi
+    echo "错误：无法确认 $HOME/agsbx 属于 Airgosbx 部署（缺少安装识别且部署证据不足），已停止卸载且未改动任何服务。"
+    return 1
+  fi
+  if agsbx_has_owned_external_service || agsbx_has_owned_shortcut || agsbx_has_owned_websbx_marker; then
+    return 0
+  fi
+  echo "错误：未检测到已安装的 Airgosbx 部署或受管组件，拒绝执行卸载。"
+  return 1
+}
+
+remove_managed_agsbx_dir(){
+  local agsbx_dir="$HOME/agsbx" entry entry_name
+  local -a unknown_entries=()
+  [ -n "$HOME" ] && [ "$HOME" != / ] && [ "$agsbx_dir" = "$HOME/agsbx" ] || {
+    echo "错误：卸载目录边界检查失败。"
+    return 1
+  }
+  [ -e "$agsbx_dir" ] || [ -L "$agsbx_dir" ] || return 0
+  [ -d "$agsbx_dir" ] && [ ! -L "$agsbx_dir" ] && [ "$(stat -c '%u' "$agsbx_dir" 2>/dev/null)" = 0 ] || {
+    echo "错误：部署目录类型或属主异常，拒绝删除。"
+    return 1
+  }
+  for entry in "$agsbx_dir"/* "$agsbx_dir"/.[!.]* "$agsbx_dir"/..?*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    entry_name=${entry##*/}
+    if agsbx_entry_is_managed "$entry_name"; then
+      rm -rf -- "$entry" || { echo "错误：无法删除受管项目：$entry"; return 1; }
+    else
+      unknown_entries+=("$entry_name")
+    fi
+  done
+  if [ "${#unknown_entries[@]}" -gt 0 ]; then
+    echo "提示：已清除所有 Airgosbx 受管文件；以下未知或非受管内容保留在 $agsbx_dir 中，请人工核对："
+    for entry_name in "${unknown_entries[@]}"; do
+      printf '  - %s\n' "$entry_name"
+    done
+    return 0
+  fi
+  rmdir -- "$agsbx_dir" || { echo "错误：部署目录仍有未清理内容，未执行强制删除：$agsbx_dir"; return 1; }
+}
+
 prepare_runtime_operation(){
   local action="$1" lock_file="$HOME/.agsbx-operation.lock" directory_mode read_only=no ancestor owner
   case "$HOME" in /*) ;; *) echo "错误：HOME 必须为绝对路径。"; return 1 ;; esac
@@ -804,8 +1009,21 @@ prepare_runtime_operation(){
   fi
   exec 8>>"$lock_file" || return 1
   flock -n 8 || { echo "错误：另一个 Airgosbx 修改或证书维护操作正在执行。"; return 1; }
-  if [ "$action" = '' ] && ! agsbx_installed; then
-    mkdir -pm 700 "$HOME/agsbx" || return 1
+  if [ "$action" = '' ] && ! agsbx_installed && [ "${ip_policy_recovery_only:-no}" != yes ]; then
+    if [ -d "$HOME/agsbx" ]; then
+      if ! agsbx_install_marker_valid; then
+        if find "$HOME/agsbx" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null | grep -q .; then
+          if ! agsbx_dir_has_legacy_evidence; then
+            echo "错误：$HOME/agsbx 已存在非空内容且缺少 Airgosbx 归属证据，拒绝接管无关目录。"
+            return 1
+          fi
+        fi
+        agsbx_write_install_marker || return 1
+      fi
+    else
+      mkdir -pm 700 "$HOME/agsbx" || return 1
+      agsbx_write_install_marker || return 1
+    fi
   fi
 }
 
@@ -1599,6 +1817,41 @@ subscription_recovery_token(){
   printf '%s' "$token"
 }
 
+# 交易或发布完成后回收已过期且经归属验证的 sub_plain 原文快照；传入空 token 表示停用或切回免密。
+cleanup_stale_subscription_plain(){
+  local active_token="${1:-}" entry candidate
+  [ -d "$HOME/agsbx/sub_plain" ] && [ ! -L "$HOME/agsbx/sub_plain" ] \
+    && [ "$(stat -c '%u:%a' "$HOME/agsbx/sub_plain" 2>/dev/null)" = '0:700' ] || return 0
+  for entry in "$HOME/agsbx/sub_plain"/* "$HOME/agsbx/sub_plain"/.[!.]* "$HOME/agsbx/sub_plain"/..?*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    candidate=${entry##*/}
+    [ -z "$active_token" ] || [ "$candidate" != "$active_token" ] || continue
+    if [[ "$candidate" =~ ^[A-Za-z0-9_-]{16,128}$ ]] && subscription_plain_valid "$candidate" no; then
+      rm -rf -- "$entry" || return 1
+    fi
+  done
+  if [ -z "$active_token" ]; then
+    rmdir -- "$HOME/agsbx/sub_plain" 2>/dev/null || true
+  fi
+}
+
+# 判断实际承载 HTTPS 订阅入口（sub-https-proxy）的代理核心，供 res 按组件依赖独立恢复订阅。
+subscription_tls_core(){
+  if [ -s "$HOME/agsbx/xr.json" ] && grep -Eq '"tag"[[:space:]]*:[[:space:]]*"sub-https-proxy"' "$HOME/agsbx/xr.json" 2>/dev/null; then
+    printf 'xray'; return 0
+  fi
+  if [ -s "$HOME/agsbx/sb.json" ] && grep -Eq '"tag"[[:space:]]*:[[:space:]]*"sub-https-proxy"' "$HOME/agsbx/sb.json" 2>/dev/null; then
+    printf 'sing-box'; return 0
+  fi
+  if [ -s "$HOME/agsbx/xr.json" ] && grep -Fq '"sub-https-proxy"' "$HOME/agsbx/xr.json" 2>/dev/null; then
+    printf 'xray'; return 0
+  fi
+  if [ -s "$HOME/agsbx/sb.json" ] && grep -Fq '"sub-https-proxy"' "$HOME/agsbx/sb.json" 2>/dev/null; then
+    printf 'sing-box'; return 0
+  fi
+  return 1
+}
+
 # 初装与 res 共用发布收尾；只使用已有文件和证书，不重新生成协议、轮换密码或申请证书。
 complete_subscription_publish(){
   local token="$1" port file source_root pending_status pending_record
@@ -1649,6 +1902,11 @@ complete_subscription_publish(){
     stop_subscription_http || true
     neutralize_subscription_persistent_startup || true
     return 1
+  fi
+  if [ "$subscription_auth_mode" = yes ]; then
+    cleanup_stale_subscription_plain "$token" || true
+  else
+    cleanup_stale_subscription_plain '' || true
   fi
 }
 
@@ -1852,6 +2110,7 @@ migrate_subscription_persistent_startup(){
     query_status=$?
     if [ "$query_status" = 1 ] && [ "$was_persistent" = no ] && ! subscription_http_managed_is_running; then return 0; fi
     if [ "$was_pending" = yes ] || [ "$was_persistent" = yes ] || subscription_http_managed_is_running; then
+      subscription_persistent_present=yes
       stop_subscription_http || true
       neutralize_subscription_persistent_startup || true
     fi
@@ -3140,6 +3399,17 @@ validate_deployment_inputs(){
   fi
   [ -z "$ym_vl_re" ] || valid_domain "$ym_vl_re" || { echo "错误：reym 域名格式无效。"; return 1; }
   [ -z "$cdnym" ] || valid_domain "$cdnym" || { echo "错误：cdnym 域名格式无效。"; return 1; }
+  if [ -n "$naive" ] && [ -n "${naivesite:-}" ]; then
+    local naive_cmp naivesite_cmp
+    naivesite_cmp="${naivesite#http://}"; naivesite_cmp="${naivesite_cmp#https://}"
+    valid_domain "$naivesite_cmp" || { echo "错误：naivesite 必须是 HTTPS 伪装站域名，不含端口、路径或配置片段。"; return 1; }
+    naive_cmp=$(printf '%s' "${naive%.}" | tr 'A-Z' 'a-z')
+    naivesite_cmp=$(printf '%s' "${naivesite_cmp%.}" | tr 'A-Z' 'a-z')
+    if [ "$naivesite_cmp" = "$naive_cmp" ]; then
+      echo "错误：naivesite 不能与 naive 相同（会形成反向代理回源循环）。"
+      return 1
+    fi
+  fi
   if [ "$sub" = yes ] && [ -n "$cdnym" ]; then
     effective_subpt="$subpt"
     if [ -z "$effective_subpt" ] && [ -f "$HOME/agsbx/subport.log" ] && [ ! -L "$HOME/agsbx/subport.log" ]; then
@@ -3262,10 +3532,60 @@ port_in_use(){
   esac
 }
 
+# 推导本次部署或保留证书所需的 ACME 独立验证/自动续期 TCP 端口（80 或 443），输出 "port:key"。
+planned_acme_renewal_port(){
+  local mode_hint dns_hint tls_needed=no existing_mode existing_source
+  [ -z "$naive" ] && [ "${rep_preserved_caddy:-no}" != yes ] || return 1
+  [ -z "$certcrt" ] && [ -z "$certkey" ] || return 1
+  if [ "$sub" = yes ] || [ "$hyp" = yes ] || [ "$xhyp" = yes ] || [ "$tup" = yes ] \
+    || [ "$anp" = yes ] || [ "$xvcdn" = yes ]; then
+    tls_needed=yes
+  fi
+  mode_hint=$(printf '%s' "${acmemode:-}" | tr -d '[:space:]' | tr 'A-Z' 'a-z')
+  dns_hint=$(printf '%s' "${certdns:-}" | tr -d '[:space:]' | tr 'A-Z' 'a-z')
+  case "$mode_hint" in
+    4|dns|cf|cloudflare) return 1 ;;
+    1|ip|ip-http) printf '80:acme-ip-renewal'; return 0 ;;
+    2|http|standalone|domain) printf '80:acme-http-renewal'; return 0 ;;
+    3|alpn|tls-alpn) printf '443:acme-alpn-renewal'; return 0 ;;
+  esac
+  case "$dns_hint" in cf|cloudflare) return 1 ;; esac
+  if [ "$tls_needed" = yes ]; then
+    existing_mode=$(cat "$HOME/agsbx/cert_mode" 2>/dev/null)
+    existing_source=$(cat "$HOME/agsbx/cert_source" 2>/dev/null)
+    if [ "$existing_mode" = ca ]; then
+      case "$existing_source" in
+        acme-ip) printf '80:acme-ip-renewal'; return 0 ;;
+        acme-http) printf '80:acme-http-renewal'; return 0 ;;
+        acme-alpn) printf '443:acme-alpn-renewal'; return 0 ;;
+        acme-dns|external) return 1 ;;
+      esac
+    fi
+    if [ -n "${certip:-}" ] && [ -z "${certym:-}" ]; then
+      printf '80:acme-ip-renewal'; return 0
+    fi
+    if [ "$sub" = yes ] && [ -n "${cdnym:-}" ] && [ -z "${certym:-}" ] && [ -z "${certip:-}" ]; then
+      printf '80:acme-http-renewal'; return 0
+    fi
+  fi
+  return 1
+}
+
 plan_deployment_ports(){
-  local flag variable file network value status candidate
+  local flag variable file network value status candidate acme_req acme_port acme_key conflict_entry
   port_plan_file=$(mktemp "$HOME/agsbx/.port-plan.XXXXXX") || return 1
-  [ -z "$naive" ] || printf '443 both caddy\n80 tcp caddy-http\n' >> "$port_plan_file"
+  if [ -n "$naive" ] || [ "${rep_preserved_caddy:-no}" = yes ]; then
+    printf '443 both caddy\n80 tcp caddy-http\n' >> "$port_plan_file"
+  fi
+  if acme_req=$(planned_acme_renewal_port); then
+    acme_port="${acme_req%%:*}"
+    acme_key="${acme_req#*:}"
+    if port_plan_conflicts "$acme_port" tcp "$acme_key"; then
+      echo "错误：ACME 独立验证/自动续期需要独占 ${acme_port}/tcp（$acme_key），与本次已规划服务端口冲突；请改选 Cloudflare DNS-01（acmemode=dns）。"
+      return 1
+    fi
+    printf '%s tcp %s\n' "$acme_port" "$acme_key" >> "$port_plan_file" || return 1
+  fi
   [ -z "$naive_secondary_port" ] || printf '%s tcp naive-secondary\n' "$naive_secondary_port" >> "$port_plan_file"
   secondary_each secondary_plan_bridge_port || return 1
   while IFS=: read -r flag variable file network; do
@@ -3291,7 +3611,17 @@ plan_deployment_ports(){
     [ -n "$value" ] || value=$(get_free_port "$network") || return 1
     valid_port "$value" || { echo "错误：$file 中的历史端口无效。"; return 1; }
     value=$((10#$value))
-    if port_plan_conflicts "$value" "$network"; then echo "错误：$variable 与本次其他入口端口冲突：$value/$network"; return 1; fi
+    if port_plan_conflicts "$value" "$network"; then
+      conflict_entry=$(awk -v port="$value" -v net="$network" '$1 == port && ($2 == net || $2 == "both" || net == "both") {print $3; exit}' "$port_plan_file" 2>/dev/null)
+      case "$conflict_entry" in
+        acme-*-renewal)
+          echo "错误：$variable 请求的端口 $value/$network 与 ACME 独立验证及自动续期所需的 ${value}/tcp 冲突（$conflict_entry）。"
+          echo "请为 $variable 改用其他端口，或将证书验证方式改为 Cloudflare DNS-01（acmemode=dns）。" ;;
+        *)
+          echo "错误：$variable 与本次其他入口端口冲突：$value/$network" ;;
+      esac
+      return 1
+    fi
     if port_in_use "$value" "$network"; then
       echo "错误：端口 $value/$network 已被占用。"; return 1
     else
@@ -3316,7 +3646,14 @@ plan_deployment_ports(){
     mieru_port_range="${r_start}-${r_end}"
     for ((p=r_start; p<=r_end; p++)); do
       if port_plan_conflicts "$p" "$mieru_net" mieru_port_range; then
-        echo "错误：Mieru 端口段 $mieru_port_range 中的 $p/$mieru_net 与本次其他入口端口冲突。"; return 1
+        conflict_entry=$(awk -v port="$p" -v net="$mieru_net" '$1 == port && $3 != "mieru_port_range" && ($2 == net || $2 == "both" || net == "both") {print $3; exit}' "$port_plan_file" 2>/dev/null)
+        case "$conflict_entry" in
+          acme-*-renewal)
+            echo "错误：Mieru 端口段 $mieru_port_range 中的 $p/$mieru_net 与 ACME 自动续期所需的 ${p}/tcp 冲突（$conflict_entry）；请避开该端口或改选 Cloudflare DNS-01。" ;;
+          *)
+            echo "错误：Mieru 端口段 $mieru_port_range 中的 $p/$mieru_net 与本次其他入口端口冲突。" ;;
+        esac
+        return 1
       fi
       if port_in_use "$p" "$mieru_net"; then
         echo "错误：Mieru 端口段 $mieru_port_range 中的端口 $p/$mieru_net 已被占用。"; return 1
@@ -3339,12 +3676,44 @@ plan_deployment_ports(){
   validate_hopping_ports_against_plan
 }
 
+# 检查跳跃端口范围是否与系统当前外部（非回环）UDP 监听重叠；跳过自身 Hysteria2 主端口。
+hopping_check_external_udp_conflict(){
+  local hops="$1" target_port="$2" label="${3:-跳跃范围}" first last ss_out conflict
+  hops=${hops//:/-}
+  first=$((10#${hops%%-*})); last=$((10#${hops##*-}))
+  command -v ss >/dev/null 2>&1 || { echo "错误：缺少 ss 命令，无法核对现有外部 UDP 监听，拒绝应用 Hysteria2 跳跃规则。"; return 1; }
+  ss_out=$(ss -lun 2>/dev/null) || { echo "错误：无法查询现有 UDP 监听端口，拒绝应用 Hysteria2 跳跃规则。"; return 1; }
+  conflict=$(printf '%s\n' "$ss_out" | awk -v first="$first" -v last="$last" -v target="${target_port:-0}" '
+    {
+      local_ep = $4
+      if (local_ep ~ /:[0-9]+$/) {
+        idx = match(local_ep, /:[0-9]+$/)
+        addr = substr(local_ep, 1, idx - 1)
+        port = substr(local_ep, idx + 1) + 0
+        sub(/%.*/, "", addr)
+        gsub(/^\[|\]$/, "", addr)
+        if (addr ~ /^127\./ || addr == "::1") next
+        if (target > 0 && port == target + 0) next
+        if (port >= first && port <= last) {
+          print addr ":" port
+          exit 0
+        }
+      }
+    }
+  ') || { echo "错误：解析现有 UDP 监听失败，拒绝应用 Hysteria2 跳跃规则。"; return 1; }
+  if [ -n "$conflict" ]; then
+    echo "错误：$label ($first-$last) 会截获系统现有外部 UDP 服务监听 ($conflict)，已拒绝应用。"
+    return 1
+  fi
+  return 0
+}
+
 validate_hopping_ports_against_plan(){
-  local hops target variable port network key first last
+  local hops target target_port variable port network key first last
   for variable in shyjpt xhyjpt; do
     hops=${!variable}; [ -n "$hops" ] || continue
     [ "$variable" = shyjpt ] && target=port_hy2 || target=port_xhy2
-    port_plan_port_for_key "$target" >/dev/null || { echo "错误：$variable 对应的 Hysteria2 入站未在本轮端口计划中。"; return 1; }
+    target_port=$(port_plan_port_for_key "$target") || { echo "错误：$variable 对应的 Hysteria2 入站未在本轮端口计划中。"; return 1; }
     hops=${hops//:/-}; first=$((10#${hops%%-*})); last=$((10#${hops##*-}))
     while read -r port network key; do
       [ "$key" = "$target" ] && continue
@@ -3353,6 +3722,7 @@ validate_hopping_ports_against_plan(){
         echo "错误：$variable 会截获 $key 的 UDP 端口 $port。"; return 1
       fi
     done < "$port_plan_file"
+    hopping_check_external_udp_conflict "$hops" "$target_port" "$variable" || return 1
   done
 }
 
@@ -3755,13 +4125,14 @@ vlp='' vmp='' vwp='' vmag='' hyp='' xhyp='' tup='' xhp='' vxp='' anp='' ssp='' a
 tls_cert_ready=no tls_cert_file='' tls_key_file='' tls_cert_source='' tls_caddy_reuse_notice_shown=no
 rep_mode='' rep_transaction_active=no rep_backup_dir='' rep_ip_policy_changed=no
 rep_manage_certificate=no rep_old_has_subscription=no rep_manage_websbx=no rep_websbx_touched=no
+rep_mita_cleanup_pending=no mieru_ufw_added_this_call=no
 rep_preserved_caddy=no rep_preserved_caddy_running=no rep_preserved_naive_domain=''
 ip_policy_recovery_only=no
 secondary_prepared='' secondary_need_singbox=no secondary_bridge_required=no secondary_mita_backend=none naive_secondary_port=''
 HOPPING_INITED='' HOPPING_RESTORE_ONLY=no
 v4v6_ip_probed='' v4v6_geo_probed='' v4v6_probed=''
 mieru_inputs_configured=no mieru_port_preset=no mieru_user_preset=no mieru_pass_preset=no mieru_transport_preset=no
-port_plan_file='' argo_persistent_mode=none subscription_core='' sxname=''
+port_plan_file='' argo_persistent_mode=none argo_active_temp_domain='' subscription_core='' sxname=''
 subscription_pending_kind='' subscription_pending_token='' subscription_pending_mode='' subscription_pending_format=''
 subscription_pending_auth_sha256='' subscription_pending_jhsub_sha256='' subscription_pending_clmi_sha256=''
 [ -z "${vlpt+x}" ] || vlp=yes
@@ -6077,7 +6448,8 @@ append_node_link(){
 }
 
 publish_node_outputs(){
-  local source_stage token="$subtoken"
+  local publish_mode="${1:-publish}" source_stage token="$subtoken" switch_mode=publish
+  [ "$publish_mode" = publish ] || switch_mode=reuse
   if [ "$sub" = yes ]; then
     subscription_certificate_host >/dev/null || return 1
     [[ "$token" =~ ^[A-Za-z0-9_-]{16,128}$ ]] || return 1
@@ -6093,7 +6465,7 @@ publish_node_outputs(){
       fi
     fi
     # 在私有暂存区完成认证与加密，再写入 V1 待发布绑定记录并整组切换。
-    if ! stage_and_switch_subscription_tree publish "$token" "$source_stage"; then
+    if ! stage_and_switch_subscription_tree "$switch_mode" "$token" "$source_stage"; then
       rm -rf -- "$source_stage"; return 1
     fi
     rm -rf -- "$source_stage" || true
@@ -6103,8 +6475,13 @@ publish_node_outputs(){
   atomic_text_file "$HOME/agsbx/jh.txt" "$node_links" || return 1
   if [ -n "$clash_config" ]; then atomic_text_file "$HOME/agsbx/clmi.yaml" "$clash_config" || return 1
   else rm -f -- "$HOME/agsbx/clmi.yaml" || return 1; fi
-  # 本次明确不启用订阅，清除旧发布意图；rep 快照仍能在后续失败时恢复旧记录。
-  rm -f -- "$HOME/agsbx/sub_publish_pending" "$HOME/agsbx/subtoken.log"
+  if [ "$publish_mode" = publish ]; then
+    # 本次明确不启用订阅，回收旧发布意图、密码与原文快照；rep 快照仍能在后续失败时恢复旧记录。
+    rm -f -- "$HOME/agsbx/sub_publish_pending" "$HOME/agsbx/subtoken.log" \
+      "$HOME/agsbx/sub_password" "$HOME/agsbx/sub_auth_mode" "$HOME/agsbx/sub_format" \
+      "$HOME/agsbx/sub_httpd.conf" "$HOME/agsbx/sub_gateway.sh" "$HOME/agsbx/sub_http_start.sh"
+    cleanup_stale_subscription_plain '' || true
+  fi
 }
 
 insuuid(){
@@ -6114,9 +6491,9 @@ uuid=$("$HOME/agsbx/sing-box" generate uuid)
 else
 uuid=$("$HOME/agsbx/xray" uuid)
 fi
-echo "$uuid" > "$HOME/agsbx/uuid"
+atomic_text_file "$HOME/agsbx/uuid" "$uuid" || return 1
 elif [ -n "$uuid" ]; then
-echo "$uuid" > "$HOME/agsbx/uuid"
+atomic_text_file "$HOME/agsbx/uuid" "$uuid" || return 1
 fi
 uuid=$(cat "$HOME/agsbx/uuid") || return 1
 [ -n "$uuid" ] && valid_plain_text "$uuid" 256 || { echo "错误：UUID/密码状态无效。"; return 1; }
@@ -6126,11 +6503,12 @@ echo "协议凭据已保存。"
 insobfspass(){
 if [ -z "$obfs_pass" ] && [ ! -e "$HOME/agsbx/obfs_pass" ]; then
   obfs_pass=$(tr -dc 'a-zA-Z0-9' </dev/urandom | head -c 16)
-  echo "$obfs_pass" > "$HOME/agsbx/obfs_pass"
+  atomic_text_file "$HOME/agsbx/obfs_pass" "$obfs_pass" || return 1
 elif [ -n "$obfs_pass" ]; then
-  echo "$obfs_pass" > "$HOME/agsbx/obfs_pass"
+  atomic_text_file "$HOME/agsbx/obfs_pass" "$obfs_pass" || return 1
 fi
-obfs_pass=$(cat "$HOME/agsbx/obfs_pass")
+obfs_pass=$(cat "$HOME/agsbx/obfs_pass") || return 1
+[ -n "$obfs_pass" ] && valid_plain_text "$obfs_pass" 256 || { echo "错误：Hysteria2 混淆密码状态无效。"; return 1; }
 echo "Hysteria2 混淆密码：$obfs_pass"
 }
 
@@ -6544,16 +6922,18 @@ ip_policy_gai_has_external_precedence(){
   ' "$ip_policy_gai_file"
 }
 
-ip_policy_strip_gai_block(){
+ip_policy_strip_gai_block_file(){
+  local source_file="$1" dest_file="$2"
   awk -v begin="$ip_policy_gai_begin" -v end="$ip_policy_gai_end" '
     $0 == begin {managed=1; next}
     $0 == end {managed=0; next}
     !managed {print}
-  ' "$ip_policy_gai_file"
+  ' "$source_file" > "$dest_file"
 }
 
 ip_policy_apply_precedence(){
-  local mode="$1" mapped_precedence created=no managed_begin_count=0
+  local mode="$1" mapped_precedence created=no managed_begin_count=0 gai_mode=644 current_mode
+  local stripped_tmp='' candidate_tmp='' verify_tmp=''
   getconf GNU_LIBC_VERSION 2>/dev/null | grep -q '^glibc ' \
     || { echo "错误：双栈优先级只支持 glibc 系统。"; return 1; }
   ip_policy_gai_markers_valid || { echo "错误：/etc/gai.conf 类型或 Airgosbx 标记异常。"; return 1; }
@@ -6567,38 +6947,86 @@ ip_policy_apply_precedence(){
       echo "错误：gai.conf 已有同名 Airgosbx 标记，但缺少原状态记录，拒绝接管。"
       return 1
     fi
+    current_mode=$(stat -c '%a' "$ip_policy_gai_file" 2>/dev/null || true)
+    [[ "$current_mode" =~ ^[0-7]{3,4}$ ]] && gai_mode="$current_mode"
   fi
   [ -e "$ip_policy_gai_file" ] || created=yes
   case "$mode" in '4;6') mapped_precedence=100 ;; '6;4') mapped_precedence=10 ;; *) return 1 ;; esac
   ip_policy_prepare_state || return 1
-  if [ ! -e "$ip_policy_dir/gai_touched" ]; then
-    ip_policy_state_write gai_created "$created" || return 1
-    ip_policy_state_write gai_touched yes || return 1
+  stripped_tmp=$(mktemp "$ip_policy_dir/.agsbx-ip-policy.XXXXXX") || return 1
+  candidate_tmp=$(mktemp "$ip_policy_dir/.agsbx-ip-policy.XXXXXX") || { rm -f -- "$stripped_tmp"; return 1; }
+  verify_tmp=$(mktemp "$ip_policy_dir/.agsbx-ip-policy.XXXXXX") || { rm -f -- "$stripped_tmp" "$candidate_tmp"; return 1; }
+  if [ -f "$ip_policy_gai_file" ]; then
+    if ! ip_policy_strip_gai_block_file "$ip_policy_gai_file" "$stripped_tmp"; then
+      rm -f -- "$stripped_tmp" "$candidate_tmp" "$verify_tmp"
+      echo "错误：读取或处理现有 /etc/gai.conf 失败，已保留原文件。"
+      return 1
+    fi
+  else
+    : > "$stripped_tmp" || { rm -f -- "$stripped_tmp" "$candidate_tmp" "$verify_tmp"; return 1; }
   fi
-  {
-    [ -f "$ip_policy_gai_file" ] && ip_policy_strip_gai_block
-    printf '%s\n' "$ip_policy_gai_begin"
-    printf '%s\n' 'precedence ::1/128 50'
-    printf '%s\n' 'precedence ::/0 40'
-    printf '%s\n' 'precedence 2002::/16 30'
-    printf '%s\n' 'precedence ::/96 20'
-    printf 'precedence ::ffff:0:0/96 %s\n' "$mapped_precedence"
-    printf '%s\n' "$ip_policy_gai_end"
-  } | ip_policy_atomic_write "$ip_policy_gai_file" 644
+  if ! cat "$stripped_tmp" > "$candidate_tmp" \
+    || ! printf '%s\n%s\n%s\n%s\n%s\nprecedence ::ffff:0:0/96 %s\n%s\n' \
+      "$ip_policy_gai_begin" \
+      'precedence ::1/128 50' \
+      'precedence ::/0 40' \
+      'precedence 2002::/16 30' \
+      'precedence ::/96 20' \
+      "$mapped_precedence" \
+      "$ip_policy_gai_end" >> "$candidate_tmp"; then
+    rm -f -- "$stripped_tmp" "$candidate_tmp" "$verify_tmp"
+    echo "错误：生成 /etc/gai.conf 候选文件失败，已保留原文件。"
+    return 1
+  fi
+  if ! ip_policy_strip_gai_block_file "$candidate_tmp" "$verify_tmp" || ! cmp -s "$stripped_tmp" "$verify_tmp"; then
+    rm -f -- "$stripped_tmp" "$candidate_tmp" "$verify_tmp"
+    echo "错误：校验 /etc/gai.conf 候选文件非受管内容一致性失败，已保留原文件。"
+    return 1
+  fi
+  if [ ! -e "$ip_policy_dir/gai_touched" ]; then
+    if ! ip_policy_state_write gai_created "$created" || ! ip_policy_state_write gai_touched yes; then
+      rm -f -- "$stripped_tmp" "$candidate_tmp" "$verify_tmp"
+      return 1
+    fi
+  fi
+  if ! ip_policy_atomic_write "$ip_policy_gai_file" "$gai_mode" < "$candidate_tmp"; then
+    rm -f -- "$stripped_tmp" "$candidate_tmp" "$verify_tmp"
+    return 1
+  fi
+  rm -f -- "$stripped_tmp" "$candidate_tmp" "$verify_tmp"
 }
 
 ip_policy_restore_gai(){
-  local created
+  local created gai_mode=644 current_mode stripped_tmp=''
   [ -e "$ip_policy_dir/gai_touched" ] || return 0
   [ "$(ip_policy_state_read gai_touched 2>/dev/null)" = yes ] || return 1
   created=$(ip_policy_state_read gai_created 2>/dev/null) || return 1
   case "$created" in yes|no) ;; *) return 1 ;; esac
   ip_policy_gai_markers_valid || { echo "错误：受管 gai.conf 标记已损坏，拒绝自动改写。"; return 1; }
   [ -f "$ip_policy_gai_file" ] || return 0
-  ip_policy_strip_gai_block | ip_policy_atomic_write "$ip_policy_gai_file" 644 || return 1
-  if [ "$created" = yes ] && ! grep -q '[^[:space:]]' "$ip_policy_gai_file" 2>/dev/null; then
-    rm -f -- "$ip_policy_gai_file"
+  current_mode=$(stat -c '%a' "$ip_policy_gai_file" 2>/dev/null || true)
+  [[ "$current_mode" =~ ^[0-7]{3,4}$ ]] && gai_mode="$current_mode"
+  stripped_tmp=$(mktemp "$ip_policy_dir/.agsbx-ip-policy.XXXXXX") || return 1
+  if ! ip_policy_strip_gai_block_file "$ip_policy_gai_file" "$stripped_tmp"; then
+    rm -f -- "$stripped_tmp"
+    echo "错误：剥离 /etc/gai.conf 受管区块失败，已保留原文件。"
+    return 1
   fi
+  if grep -Fxq "$ip_policy_gai_begin" "$stripped_tmp" 2>/dev/null || grep -Fxq "$ip_policy_gai_end" "$stripped_tmp" 2>/dev/null; then
+    rm -f -- "$stripped_tmp"
+    echo "错误：恢复后的 /etc/gai.conf 仍残留受管标记，已保留原文件。"
+    return 1
+  fi
+  if [ "$created" = yes ] && ! grep -q '[^[:space:]]' "$stripped_tmp" 2>/dev/null; then
+    rm -f -- "$stripped_tmp"
+    rm -f -- "$ip_policy_gai_file" || return 1
+    return 0
+  fi
+  if ! ip_policy_atomic_write "$ip_policy_gai_file" "$gai_mode" < "$stripped_tmp"; then
+    rm -f -- "$stripped_tmp"
+    return 1
+  fi
+  rm -f -- "$stripped_tmp"
 }
 
 ip_policy_state_write_b64(){
@@ -7127,8 +7555,11 @@ upmita(){
     rm -rf "$stage"; return 1
   fi
   echo "Mita SHA256 校验通过 ✓ ($actual)"
+  local pre_mita_user=no pre_mita_group=no created_user=no created_group=no
+  id -u mita >/dev/null 2>&1 && pre_mita_user=yes
+  command -v getent >/dev/null 2>&1 && getent group mita >/dev/null 2>&1 && pre_mita_group=yes
   # 标记在包管理器写入前创建：即使安装中途失败，也能明确这次残留由脚本创建并允许后续安全清理。
-  touch "$HOME/agsbx/mita_managed" || { echo "错误：无法写入 Mita 归属标记。"; rm -rf "$stage"; return 1; }
+  touch "$HOME/agsbx/mita_managed" && chmod 600 "$HOME/agsbx/mita_managed" || { echo "错误：无法写入 Mita 归属标记。"; rm -rf "$stage"; return 1; }
   install_log="$stage/install.log"
   if [ "$mita_pkg_type" = deb ]; then
     dpkg -i "$stage/$asset" >"$install_log" 2>&1
@@ -7143,6 +7574,12 @@ upmita(){
   if ! command -v mita >/dev/null 2>&1 || ! mita_package_installed; then
     echo "错误：包管理器执行完成，但未检测到可用的 mita 命令。"
     rm -rf "$stage"; return 1
+  fi
+  if [ ! -f "$HOME/agsbx/mita_created_resources" ]; then
+    if [ "$pre_mita_user" = no ] && id -u mita >/dev/null 2>&1; then created_user=yes; fi
+    if [ "$pre_mita_group" = no ] && command -v getent >/dev/null 2>&1 && getent group mita >/dev/null 2>&1; then created_group=yes; fi
+    atomic_text_file "$HOME/agsbx/mita_created_resources" "$(printf 'AIRGOSBX_MITA_RESOURCES_V1\npkg_type=%s\ncreated_user=%s\ncreated_group=%s' "$mita_pkg_type" "$created_user" "$created_group")" \
+      || { echo "错误：无法记录 Mita 账号与资源归属。"; rm -rf "$stage"; return 1; }
   fi
   rm -rf "$stage"
   echo "已安装官方 Mita：v$(mita_installed_version)"
@@ -7447,43 +7884,96 @@ init_mita_port(){
   cat "$port_file"
 }
 
+# 三态返回：0=active，1=未安装或 inactive，2=查询失败。
 ufw_is_active(){
+  local output first_line
   command -v ufw >/dev/null 2>&1 || return 1
-  LC_ALL=C ufw status 2>/dev/null | head -1 | grep -qi '^Status:[[:space:]]*active'
+  output=$(LC_ALL=C ufw status 2>/dev/null) || return 2
+  first_line=$(printf '%s\n' "$output" | head -n 1)
+  if printf '%s\n' "$first_line" | grep -qi '^Status:[[:space:]]*active'; then
+    return 0
+  elif printf '%s\n' "$first_line" | grep -qi '^Status:[[:space:]]*inactive'; then
+    return 1
+  fi
+  return 2
 }
 
+# 三态返回：0=已放行，1=未放行，2=查询失败。
 ufw_rule_is_allowed(){
-  local rule="$1" port="${1%%/*}"
-  LC_ALL=C ufw status 2>/dev/null | awk -v rule="$rule" -v port="$port" '($1 == rule || $1 == port) && $0 ~ /ALLOW/ && $0 !~ /ALLOW OUT/ {found=1} END {exit !found}'
+  local rule="$1" port="${1%%/*}" output
+  command -v ufw >/dev/null 2>&1 || return 2
+  output=$(LC_ALL=C ufw status 2>/dev/null) || return 2
+  printf '%s\n' "$output" | awk -v rule="$rule" -v port="$port" '($1 == rule || $1 == port) && $0 ~ /ALLOW/ && $0 !~ /ALLOW OUT/ {found=1} END {exit !found}'
 }
 
+# 三态返回：0=存在匹配规则（且未带有其他非 Airgosbx 注释），1=不存在，2=查询失败，3=存在但属于非 Airgosbx 注释规则。
 ufw_rule_is_configured(){
-  local rule="$1"
-  LC_ALL=C ufw show added 2>/dev/null | awk -v rule="$rule" '$0 ~ ("^ufw allow " rule "([[:space:]]|$)") {found=1} END {exit !found}'
+  local rule="$1" output
+  command -v ufw >/dev/null 2>&1 || return 2
+  output=$(LC_ALL=C ufw show added 2>/dev/null) || return 2
+  printf '%s\n' "$output" | awk -v rule="$rule" '
+    $1 == "ufw" && $2 == "allow" && $3 == rule {
+      if (index($0, "Airgosbx-Mieru") > 0) { managed=1 }
+      else if (index($0, "comment ") > 0) { foreign=1 }
+      else { bare=1 }
+    }
+    END {
+      if (managed || bare) exit 0
+      if (foreign) exit 3
+      exit 1
+    }
+  '
 }
 
 cleanup_mieru_ufw(){
-  local marker="$HOME/agsbx/mieru_ufw_rule" rule
+  local marker="$HOME/agsbx/mieru_ufw_rule" rule status
   [ -s "$marker" ] || return 0
+  [ ! -L "$marker" ] && [ -f "$marker" ] || { echo "错误：Mieru UFW 归属标记文件异常，拒绝清理。"; return 1; }
   rule=$(cat "$marker" 2>/dev/null)
+  [ -n "$rule" ] || return 0
   if ! command -v ufw >/dev/null 2>&1; then
     echo "错误：找不到 ufw，无法回收 Airgosbx 创建的 Mieru 防火墙规则。"
     return 1
   fi
-  if ufw_rule_is_configured "$rule" && ! ufw delete allow "$rule" >/dev/null 2>&1; then
-    echo "错误：无法删除 Airgosbx 创建的 Mieru UFW 规则。"
-    return 1
-  fi
-  if ufw_rule_is_configured "$rule"; then
-    echo "错误：Mieru 的 UFW 规则未能完全删除，已保留卸载状态供重试。"
-    return 1
-  fi
-  rm -f "$marker"
+  ufw_rule_is_configured "$rule"
+  status=$?
+  case "$status" in
+    0)
+      if ! ufw delete allow "$rule" >/dev/null 2>&1; then
+        echo "错误：无法删除 Airgosbx 创建的 Mieru UFW 规则。"
+        return 1
+      fi
+      ufw_rule_is_configured "$rule"
+      status=$?
+      if [ "$status" -ne 1 ]; then
+        echo "错误：Mieru 的 UFW 规则未能确认完全删除（状态码 $status），已保留归属标记供重试。"
+        return 1
+      fi
+      ;;
+    1) ;;
+    3)
+      echo "错误：UFW 规则 $rule 带有非 Airgosbx 注释，拒绝删除并保留标记供人工核对。"
+      return 1
+      ;;
+    *)
+      echo "错误：无法查询 UFW 规则状态，已保留 Mieru 防火墙归属标记供重试。"
+      return 1
+      ;;
+  esac
+  rm -f -- "$marker"
 }
 
 ensure_mieru_ufw(){
-  local protocol rule_port rule marker="$HOME/agsbx/mieru_ufw_rule" old_rule
-  ufw_is_active || return 0
+  local protocol rule_port rule marker="$HOME/agsbx/mieru_ufw_rule" old_rule status
+  mieru_ufw_added_this_call=no
+  ufw_is_active
+  status=$?
+  if [ "$status" -eq 1 ]; then
+    return 0
+  elif [ "$status" -ne 0 ]; then
+    echo "错误：无法确认 UFW 防火墙状态，拒绝跳过 Mieru 放行检查。"
+    return 1
+  fi
   protocol=$(printf '%s' "$mieru_protocol" | tr 'A-Z' 'a-z')
   if [ -n "$mieru_port_range" ]; then
     rule_port="${mieru_port_range//-/:}"
@@ -7497,18 +7987,33 @@ ensure_mieru_ufw(){
     cleanup_mieru_ufw || return 1
   fi
   # 已有管理员规则时直接复用，不记录归属，del 时也不会删除它。
-  ufw_rule_is_allowed "$rule" && return 0
+  ufw_rule_is_allowed "$rule"
+  status=$?
+  if [ "$status" -eq 0 ]; then
+    return 0
+  elif [ "$status" -ne 1 ]; then
+    echo "错误：无法查询 UFW 当前规则，拒绝修改 Mieru 放行状态。"
+    return 1
+  fi
   if ! ufw allow "$rule" comment 'Airgosbx-Mieru' >/dev/null 2>&1; then
     echo "错误：UFW 已启用，但无法静默放行 Mieru 的 $rule。"
     return 1
   fi
-  printf '%s\n' "$rule" > "$marker"
-  if ! ufw_rule_is_allowed "$rule" || ! ufw_rule_is_configured "$rule"; then
+  atomic_text_file "$marker" "$rule" || {
     ufw delete allow "$rule" >/dev/null 2>&1 || true
-    rm -f "$marker"
-    echo "错误：已执行 UFW 放行，但复查时未发现 Mieru 的 $rule。"
+    echo "错误：无法写入 Mieru UFW 归属标记。"
+    return 1
+  }
+  ufw_rule_is_allowed "$rule"; local allowed_status=$?
+  ufw_rule_is_configured "$rule"; local configured_status=$?
+  if [ "$allowed_status" -ne 0 ] || [ "$configured_status" -ne 0 ]; then
+    ufw delete allow "$rule" >/dev/null 2>&1 || true
+    ufw_rule_is_configured "$rule"
+    if [ "$?" -eq 1 ]; then rm -f -- "$marker"; fi
+    echo "错误：已执行 UFW 放行，但复查时未确认 Mieru 的 $rule。"
     return 1
   fi
+  mieru_ufw_added_this_call=yes
 }
 
 reset_mita_config(){
@@ -7638,6 +8143,7 @@ EOF
     changed=yes
   elif mita_secondary_dependency_owned; then
     rm -f -- "$path" || return 1
+    rmdir /etc/systemd/system/mita.service.d 2>/dev/null || true
     changed=yes
   else
     return 0
@@ -7731,6 +8237,13 @@ EOF
   [ ! -f "$HOME/agsbx/mieru_port_range" ] || chmod 600 "$HOME/agsbx/mieru_port_range"
 }
 
+rollback_added_mieru_ufw(){
+  if [ "${mieru_ufw_added_this_call:-no}" = yes ]; then
+    cleanup_mieru_ufw >/dev/null 2>&1 || true
+    mieru_ufw_added_this_call=no
+  fi
+}
+
 installmita(){
   local apply_out status_out mita_version bind_desc
   section "启用 Mita 内核"
@@ -7767,34 +8280,41 @@ installmita(){
   write_mita_config "$mita_version" || return 1
   configure_mita_secondary_dependency "${secondary_mita_backend:-none}" || return 1
   ensure_mieru_ufw || return 1
-  systemctl enable mita >/dev/null 2>&1 || { echo "错误：无法设置 Mita 开机启动。"; return 1; }
-  systemctl start mita >/dev/null 2>&1 || { echo "错误：Mita daemon 启动失败。"; return 1; }
+  systemctl enable mita >/dev/null 2>&1 || { rollback_added_mieru_ufw; echo "错误：无法设置 Mita 开机启动。"; return 1; }
+  systemctl start mita >/dev/null 2>&1 || { rollback_added_mieru_ufw; echo "错误：Mita daemon 启动失败。"; return 1; }
   if ! wait_mita_daemon; then
+    rollback_added_mieru_ufw
     echo "错误：Mita daemon 未就绪，请运行 journalctl -u mita -n 30 --no-pager 检查。"; return 1
   fi
   apply_out=$(mita_apply_config_file "$HOME/agsbx/mita.json")
   if [ $? -ne 0 ]; then
+    rollback_added_mieru_ufw
     echo "错误：Mita 配置写入失败；为避免暴露连接凭据，此处不打印原始配置错误。"; return 1
   fi
   mita stop >/dev/null 2>&1 || true
   if ! mita start >/dev/null 2>&1; then
+    rollback_added_mieru_ufw
     echo "错误：Mieru 代理启动失败，请运行 mita describe config 检查。"; return 1
   fi
   if ! wait_mita_running; then
+    rollback_added_mieru_ufw
     status_out=$(mita status 2>&1)
     echo "错误：Mieru 代理未进入 RUNNING 状态：$status_out"; return 1
   fi
   if ! mita_binding_is_listening; then
     echo "错误：Mieru 未监听预期的全部端口。"
     mita stop >/dev/null 2>&1 || true
+    rollback_added_mieru_ufw
     return 1
   fi
   if ! mita_policy_listener_is_ready; then
     echo "错误：Mieru 未监听 ipv=$effective_ipv_mode 所需的协议族。"
     mita stop >/dev/null 2>&1 || true
+    rollback_added_mieru_ufw
     return 1
   fi
-  export_mieru_traffic_pattern || { mita stop >/dev/null 2>&1 || true; return 1; }
+  export_mieru_traffic_pattern || { mita stop >/dev/null 2>&1 || true; rollback_added_mieru_ufw; return 1; }
+  rm -f -- "$HOME/agsbx/mita_cleanup_pending"
   bind_desc="${mieru_port_range:-$port_mieru}"
   echo "Mieru/Mita 已启动：${mieru_protocol} $bind_desc ✓"
   echo "请确认云平台安全组及其他非 UFW 防火墙已放行 ${mieru_protocol} 端口 $bind_desc。"
@@ -7806,9 +8326,43 @@ installmita(){
   fi
 }
 
+# 仅检查本脚本或 Mita 系统包自身必须清干净的受管残留；外部管理员自建文件不计入失败。
+mita_managed_residue_present(){
+  mita_package_present \
+    || mita_secondary_dependency_owned \
+    || [ -e /etc/mita/server.conf.pb ] \
+    || [ -s "$HOME/agsbx/mieru_ufw_rule" ] \
+    || { pidof systemd >/dev/null 2>&1 && systemctl is-active --quiet mita 2>/dev/null; }
+}
+
+mita_report_preserved_external_items(){
+  local -a preserved=()
+  [ -e /etc/mita ] && preserved+=('/etc/mita')
+  [ -e /var/lib/mita ] && preserved+=('/var/lib/mita')
+  [ -e /var/run/mita ] && preserved+=('/var/run/mita')
+  [ -e /var/spool/mail/mita ] && preserved+=('/var/spool/mail/mita')
+  [ -e /etc/systemd/system/mita.service.d ] && preserved+=('/etc/systemd/system/mita.service.d')
+  [ -e /etc/systemd/system/mita.service ] && preserved+=('/etc/systemd/system/mita.service')
+  [ -e /etc/sysctl.d/mieru_tcp_bbr.conf ] && preserved+=('/etc/sysctl.d/mieru_tcp_bbr.conf')
+  id -u mita >/dev/null 2>&1 && preserved+=('系统用户 mita')
+  if command -v getent >/dev/null 2>&1 && getent group mita >/dev/null 2>&1; then
+    preserved+=('系统用户组 mita')
+  fi
+  if [ "${#preserved[@]}" -gt 0 ]; then
+    echo "提示：以下非 Airgosbx 专属或非空 Mita 相关项目已保留，请按需人工核对："
+    local item
+    for item in "${preserved[@]}"; do
+      printf '  - %s\n' "$item"
+    done
+  fi
+}
+
 uninstall_mita_managed(){
+  local res_file="$HOME/agsbx/mita_created_resources" created_user=unknown created_group=unknown
   cleanup_mieru_ufw || return 1
-  [ -f "$HOME/agsbx/mita_managed" ] || return 0
+  if [ ! -f "$HOME/agsbx/mita_managed" ] && [ ! -f "$HOME/agsbx/mita_cleanup_pending" ]; then
+    return 0
+  fi
   configure_mita_secondary_dependency none || return 1
   detect_mita_package_target || { echo "错误：无法识别 Mita 包管理器，已保留 Mita 以免误删。"; return 1; }
   reset_mita_config || return 1
@@ -7818,20 +8372,37 @@ uninstall_mita_managed(){
   elif [ "$mita_pkg_type" = rpm ] && rpm -q mita >/dev/null 2>&1; then
     rpm -e mita >/dev/null 2>&1 || { echo "错误：Mita rpm 包卸载失败，已保留归属标记。"; return 1; }
   fi
-  # 对齐官方 setup.py --uninstall 的清理范围，并补清 systemd 启用链接/覆盖目录与包路径残留。
-  rm -rf /etc/mita /var/lib/mita /var/run/mita /var/spool/mail/mita /etc/systemd/system/mita.service.d
-  rm -f /var/run/mita.sock /usr/bin/mita \
-    /lib/systemd/system/mita.service /usr/lib/systemd/system/mita.service /etc/systemd/system/mita.service \
-    /etc/systemd/system/multi-user.target.wants/mita.service /etc/sysctl.d/mieru_tcp_bbr.conf
-  userdel mita >/dev/null 2>&1 || true
-  groupdel mita >/dev/null 2>&1 || true
-  systemctl daemon-reload >/dev/null 2>&1 || true
-  systemctl reset-failed mita >/dev/null 2>&1 || true
+  # 标准包文件交由 dpkg/rpm 卸载；此处只清理受管运行态套接字与空目录，绝不 rm -rf 外部设置或邮件目录。
+  [ ! -S /var/run/mita.sock ] || rm -f -- /var/run/mita.sock 2>/dev/null || true
+  rmdir /etc/mita 2>/dev/null || true
+  rmdir /var/lib/mita 2>/dev/null || true
+  rmdir /var/run/mita 2>/dev/null || true
+  rmdir /etc/systemd/system/mita.service.d 2>/dev/null || true
+  if [ -f "$res_file" ] && [ ! -L "$res_file" ] && [ "$(sed -n '1p' "$res_file" 2>/dev/null)" = AIRGOSBX_MITA_RESOURCES_V1 ]; then
+    created_user=$(sed -n 's/^created_user=//p' "$res_file" 2>/dev/null | head -n 1)
+    created_group=$(sed -n 's/^created_group=//p' "$res_file" 2>/dev/null | head -n 1)
+  fi
+  if [ "$created_user" = yes ] && id -u mita >/dev/null 2>&1; then
+    if ! pgrep -u mita >/dev/null 2>&1 && [ ! -e /etc/mita ] && [ ! -e /var/lib/mita ] && [ ! -s /var/spool/mail/mita ]; then
+      userdel mita >/dev/null 2>&1 || true
+    fi
+  fi
+  if [ "$created_group" = yes ] && command -v getent >/dev/null 2>&1 && getent group mita >/dev/null 2>&1; then
+    if ! id -u mita >/dev/null 2>&1; then
+      groupdel mita >/dev/null 2>&1 || true
+    fi
+  fi
+  if pidof systemd >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl reset-failed mita >/dev/null 2>&1 || true
+  fi
   hash -r 2>/dev/null || true
-  if mita_system_residue_present; then
-    echo "错误：检测到 Mita 系统残留，已保留 Airgosbx 目录和归属标记供再次卸载。"
+  if mita_managed_residue_present; then
+    echo "错误：检测到未清理完成的 Airgosbx 受管 Mita 残留，已保留归属标记供再次卸载。"
     return 1
   fi
+  rm -f -- "$HOME/agsbx/mita_managed" "$HOME/agsbx/mita_created_resources" "$HOME/agsbx/mita_cleanup_pending"
+  mita_report_preserved_external_items
   echo "已卸载由 Airgosbx 管理的 Mita。"
 }
 install_socat_if_needed(){
@@ -9233,6 +9804,30 @@ persist_zerossl_eab(){
   fi
 }
 
+# 沿用 ZeroSSL 的路径边界检查与原子替换规则保存 SSL.com EAB，避免重复追加与符号链接风险。
+persist_sslcom_eab(){
+  local directory="$HOME/agsbx" part path temporary
+  [ -n "$sslcom_eab_kid" ] && [ -n "$sslcom_eab_hmac" ] || return 1
+  for part in acme ca acme.ssl.com sslcom-dv-ecc; do
+    directory="$directory/$part"
+    [ ! -L "$directory" ] || { echo "错误：SSL.com 账户目录不能是符号链接。"; return 1; }
+    if [ -e "$directory" ]; then
+      [ -d "$directory" ] && [ "$(stat -c '%u' "$directory")" = 0 ] || return 1
+    else mkdir -m 700 "$directory" || return 1; fi
+    chmod 700 "$directory" || return 1
+  done
+  path="$directory/ca.conf"
+  [ ! -L "$path" ] && { [ ! -e "$path" ] || { [ -f "$path" ] && [ "$(stat -c '%u' "$path")" = 0 ]; }; } || return 1
+  temporary=$(mktemp "$directory/.agsbx-eab.XXXXXX") || return 1
+  if [ -f "$path" ] && ! sed '/^CA_EAB_KEY_ID=/d; /^CA_EAB_HMAC_KEY=/d' "$path" > "$temporary"; then
+    rm -f -- "$temporary"; return 1
+  fi
+  if ! printf "\nCA_EAB_KEY_ID='%s'\nCA_EAB_HMAC_KEY='%s'\n" "$sslcom_eab_kid" "$sslcom_eab_hmac" >> "$temporary" \
+    || ! chmod 600 "$temporary" || ! mv -f -- "$temporary" "$path"; then
+    rm -f -- "$temporary"; return 1
+  fi
+}
+
 # Caddy 签发失败时关闭受管启动项，保留服务定义、配置、账户和证书。
 caddy_certificate_autostart(){
   local enabled="$1" before after line expected state
@@ -9616,6 +10211,14 @@ esac
 recover_acme_certificate "${identifiers[0]}" "$source" "${identifiers[@]}"
 recovery_status=$?
 case "$recovery_status" in 0) return 0 ;; 1) return 1 ;; esac
+if [ -n "$required_port" ] && [ -n "${port_plan_file:-}" ] && [ -f "$port_plan_file" ] \
+  && port_plan_conflicts "$required_port" tcp "acme-${mode}-renewal"; then
+  local plan_conflict_key
+  plan_conflict_key=$(awk -v port="$required_port" '$1 == port && $3 !~ /^acme-.*-renewal$/ && ($2 == "tcp" || $2 == "both") {print $3; exit}' "$port_plan_file" 2>/dev/null)
+  echo "错误：$mode 模式在首次签发与后续自动续期均需独占 ${required_port}/TCP，但本轮端口计划已将该端口分配给 ${plan_conflict_key:-其他服务}。"
+  echo "请改选 Cloudflare DNS-01（acmemode=dns），或调整对应协议端口避免占用 ${required_port}/TCP。"
+  return 1
+fi
 if [ -n "$required_port" ] && port_is_listening "$required_port"; then
   echo "错误：$mode 模式需要独占 $required_port/TCP，但该端口当前已被占用。"
   echo "脚本不会停止现有服务；请释放端口，或改选 Cloudflare DNS-01。"
@@ -9752,15 +10355,10 @@ if [ "$ca_server" = sslcom ]; then
         return 10
         ;;
     esac
-    (
-      umask 077
-      mkdir -p "$(dirname "$sslcom_ca_conf")" || exit 1
-      printf "CA_EAB_KEY_ID='%s'\nCA_EAB_HMAC_KEY='%s'\n" "$sslcom_eab_kid" "$sslcom_eab_hmac" >> "$sslcom_ca_conf"
-    ) || {
+    persist_sslcom_eab || {
       echo "错误：无法安全写入 SSL.com EAB 配置。"
       return 10
     }
-    chmod 600 "$sslcom_ca_conf" 2>/dev/null
     unset sslcom_eab_kid sslcom_eab_hmac
   fi
   if ! grep -q '^CA_EAB_KEY_ID=' "$sslcom_ca_conf" 2>/dev/null || ! grep -q '^CA_EAB_HMAC_KEY=' "$sslcom_ca_conf" 2>/dev/null; then
@@ -9809,7 +10407,11 @@ for identifier in "${identifiers[@]}"; do
   issue_args+=(-d "$identifier")
 done
 attempt_log=$(mktemp "$acme_home/.attempt.XXXXXX") || return 1
-( export CF_Token CF_Account_ID CF_Zone_ID CF_Key CF_Email; timeout -k 2 "$ca_timeout" bash 8>&- "$acme_script" "${issue_args[@]}" ) > "$attempt_log" 2>&1
+if [ "$mode" = dns ]; then
+  ( export CF_Token CF_Account_ID CF_Zone_ID CF_Key CF_Email; timeout -k 2 "$ca_timeout" bash 8>&- "$acme_script" "${issue_args[@]}" ) > "$attempt_log" 2>&1
+else
+  timeout -k 2 "$ca_timeout" bash 8>&- "$acme_script" "${issue_args[@]}" > "$attempt_log" 2>&1
+fi
 ca_status=$?
 cat "$attempt_log" >> "$acme_log" || { rm -f -- "$attempt_log"; return 1; }
 if [ "$ca_status" != 0 ] && [ "$ca_status" != 2 ]; then
@@ -9834,7 +10436,7 @@ fi
 default_ca_server="$ca_server"
 [ "$ca_server" = sslcom ] && default_ca_server="https://acme.ssl.com/sslcom-dv-ecc"
 bash 8>&- "$acme_script" --home "$acme_home" --set-default-ca --server "$default_ca_server" >> "$acme_log" 2>&1 || true
-echo "$default_ca_server" > "$HOME/agsbx/acme_ca"
+atomic_text_file "$HOME/agsbx/acme_ca" "$default_ca_server" || return 1
 echo "$ca_label 签发成功。"
 unset zerossl_eab_kid zerossl_eab_hmac
 identifier="${identifiers[0]}"
@@ -10097,6 +10699,10 @@ remove_legacy_hopping_persistence(){
       $1 == "-A" && $2 == "AGSBX_HY2" {next}
       $0 == "-A PREROUTING -p udp -j AGSBX_HY2" {next}
       $0 == "-A PREROUTING -p udp -m udp -j AGSBX_HY2" {next}
+      $0 == "-A PREROUTING -p udp -m addrtype --dst-type LOCAL -j AGSBX_HY2" {next}
+      $0 == "-A PREROUTING -p udp -m udp -m addrtype --dst-type LOCAL -j AGSBX_HY2" {next}
+      $0 == "-A PREROUTING -m addrtype --dst-type LOCAL -p udp -j AGSBX_HY2" {next}
+      $0 == "-A PREROUTING -m addrtype --dst-type LOCAL -p udp -m udp -j AGSBX_HY2" {next}
       {for(i=1;i<NF;i++) if (($i == "-j" || $i == "-g") && $(i+1) == "AGSBX_HY2") bad=1; print}
       END {exit bad}
     ' "$path") || { echo "错误：$path 有自定义跳跃链引用，已保留文件。"; return 1; }
@@ -10113,6 +10719,132 @@ hopping_systemd_marker='# AIRGOSBX_HOPPING_SERVICE_V1'
 hopping_service_owned(){
   [ -f "$hopping_systemd_unit" ] && [ ! -L "$hopping_systemd_unit" ] \
     && grep -Fxq "$hopping_systemd_marker" "$hopping_systemd_unit" 2>/dev/null
+}
+
+hopping_family_command(){
+  case "$1" in
+    v4) printf 'iptables' ;;
+    v6) printf 'ip6tables' ;;
+    *) return 1 ;;
+  esac
+}
+
+hopping_family_marker_path(){
+  case "$1" in
+    v4|v6) printf '%s/agsbx/hopping_managed_%s' "$HOME" "$1" ;;
+    *) return 1 ;;
+  esac
+}
+
+hopping_family_marker_value(){
+  case "$1" in
+    v4) printf 'AIRGOSBX_HOPPING_V2_IPV4' ;;
+    v6) printf 'AIRGOSBX_HOPPING_V2_IPV6' ;;
+    *) return 1 ;;
+  esac
+}
+
+hopping_family_has_explicit_marker(){
+  local family="$1" path expected
+  path=$(hopping_family_marker_path "$family") || return 1
+  expected=$(hopping_family_marker_value "$family") || return 1
+  [ -f "$path" ] && [ ! -L "$path" ] \
+    && [ "$(stat -c '%u' "$path" 2>/dev/null)" = 0 ] \
+    && [ "$(cat "$path" 2>/dev/null)" = "$expected" ]
+}
+
+hopping_has_legacy_only_markers(){
+  [ ! -e "$HOME/agsbx/hopping_managed_v4" ] && [ ! -e "$HOME/agsbx/hopping_managed_v6" ] \
+    && { { [ -f "$HOME/agsbx/hopping_managed" ] && [ ! -L "$HOME/agsbx/hopping_managed" ] \
+      && [ "$(cat "$HOME/agsbx/hopping_managed" 2>/dev/null)" = AIRGOSBX_HOPPING_V1 ]; } \
+      || [ -s "$HOME/agsbx/shyjpt" ] || [ -s "$HOME/agsbx/xhyjpt" ]; }
+}
+
+hopping_any_managed_marker_exists(){
+  [ -f "$HOME/agsbx/hopping_managed_v4" ] || [ -f "$HOME/agsbx/hopping_managed_v6" ] \
+    || [ -f "$HOME/agsbx/hopping_managed" ] || [ -s "$HOME/agsbx/shyjpt" ] || [ -s "$HOME/agsbx/xhyjpt" ]
+}
+
+# 核对 AGSBX_HY2 链内规则与所有引用该链的 PREROUTING 规则均符合本脚本格式，避免误清空外部同名链。
+hopping_chain_rules_match_managed(){
+  local command="$1" chain_rules nat_rules
+  chain_rules=$("$command" -t nat -S AGSBX_HY2 2>/dev/null) || return 1
+  nat_rules=$("$command" -t nat -S 2>/dev/null) || return 1
+  printf '%s\n' "$chain_rules" | awk '
+    $0 == "-N AGSBX_HY2" {next}
+    $0 ~ /^-A AGSBX_HY2 -p udp (-m udp )?--dport [0-9]+(:[0-9]+)? -j DNAT --to-destination :[0-9]+$/ {next}
+    {bad=1}
+    END {exit bad}
+  ' || return 1
+  printf '%s\n' "$nat_rules" | awk '
+    {
+      refs=0
+      for (i=1; i<NF; i++) {
+        if (($i == "-j" || $i == "-g") && $(i+1) == "AGSBX_HY2") refs=1
+      }
+      if (!refs) next
+      if ($0 == "-A PREROUTING -p udp -j AGSBX_HY2") next
+      if ($0 == "-A PREROUTING -p udp -m udp -j AGSBX_HY2") next
+      if ($0 == "-A PREROUTING -p udp -m addrtype --dst-type LOCAL -j AGSBX_HY2") next
+      if ($0 == "-A PREROUTING -p udp -m udp -m addrtype --dst-type LOCAL -j AGSBX_HY2") next
+      if ($0 == "-A PREROUTING -m addrtype --dst-type LOCAL -p udp -j AGSBX_HY2") next
+      if ($0 == "-A PREROUTING -m addrtype --dst-type LOCAL -p udp -m udp -j AGSBX_HY2") next
+      bad=1
+    }
+    END {exit bad}
+  '
+}
+
+# 按协议族独立判定归属：优先认本族 v2 标记；仅当双族均无 v2 标记且存在旧版标记时，才结合链内容核对旧版归属。
+hopping_family_is_owned(){
+  local family="$1" command
+  command=$(hopping_family_command "$family") || return 1
+  if hopping_family_has_explicit_marker "$family"; then
+    return 0
+  fi
+  if hopping_has_legacy_only_markers; then
+    if command -v "$command" >/dev/null 2>&1 && "$command" -t nat -S AGSBX_HY2 >/dev/null 2>&1; then
+      hopping_chain_rules_match_managed "$command" || return 1
+    fi
+    return 0
+  fi
+  return 1
+}
+
+hopping_remove_prerouting_jumps(){
+  local command="$1"
+  while "$command" -t nat -C PREROUTING -p udp -m addrtype --dst-type LOCAL -j AGSBX_HY2 >/dev/null 2>&1; do
+    "$command" -t nat -D PREROUTING -p udp -m addrtype --dst-type LOCAL -j AGSBX_HY2 || return 1
+  done
+  while "$command" -t nat -C PREROUTING -m addrtype --dst-type LOCAL -p udp -j AGSBX_HY2 >/dev/null 2>&1; do
+    "$command" -t nat -D PREROUTING -m addrtype --dst-type LOCAL -p udp -j AGSBX_HY2 || return 1
+  done
+  while "$command" -t nat -C PREROUTING -p udp -j AGSBX_HY2 >/dev/null 2>&1; do
+    "$command" -t nat -D PREROUTING -p udp -j AGSBX_HY2 || return 1
+  done
+}
+
+# 仅撤回单次 setup_port_hopping 调用新增的规则、跳转、新建链与新建标记。
+hopping_rollback_round_changes(){
+  local ipt_ports="$1" target_port="$2" rules_list="$3" jumps_list="$4" chains_list="$5" markers_list="$6"
+  local rb_fam rb_cmd rb_marker
+  for rb_fam in $rules_list; do
+    rb_cmd=$(hopping_family_command "$rb_fam") || continue
+    "$rb_cmd" -t nat -D AGSBX_HY2 -p udp --dport "$ipt_ports" -j DNAT --to-destination ":$target_port" >/dev/null 2>&1 || true
+  done
+  for rb_fam in $jumps_list; do
+    rb_cmd=$(hopping_family_command "$rb_fam") || continue
+    "$rb_cmd" -t nat -D PREROUTING -p udp -m addrtype --dst-type LOCAL -j AGSBX_HY2 >/dev/null 2>&1 || true
+  done
+  for rb_fam in $chains_list; do
+    rb_cmd=$(hopping_family_command "$rb_fam") || continue
+    hopping_remove_prerouting_jumps "$rb_cmd" >/dev/null 2>&1 || true
+    "$rb_cmd" -t nat -F AGSBX_HY2 >/dev/null 2>&1 || true
+    "$rb_cmd" -t nat -X AGSBX_HY2 >/dev/null 2>&1 || true
+  done
+  for rb_marker in $markers_list; do
+    rm -f -- "$rb_marker" >/dev/null 2>&1 || true
+  done
 }
 
 install_hopping_systemd_service(){
@@ -10162,72 +10894,174 @@ remove_hopping_systemd_service(){
 }
 
 setup_port_hopping(){
-  local hop_ports="$1" target_port="$2" command path
+  local hop_ports="$1" target_port="$2" command path family marker_path marker_value
+  local init_this_call=no ipt_ports script_path family_existed
+  local -a families=() created_chains=() created_markers=() added_jumps=() added_rules=()
+  local existed_v4=no existed_v6=no
   [ -n "$hop_ports" ] || return 0
   hop_ports=${hop_ports//:/-}
   xray_range_valid "$hop_ports" 1 65535 && valid_port "$target_port" || return 1
-  local ipt_ports="${hop_ports//-/:}"
-  command -v iptables >/dev/null 2>&1 || return 1
-  if [ ! -f "$HOME/agsbx/hopping_managed" ] && [ ! -s "$HOME/agsbx/shyjpt" ] && [ ! -s "$HOME/agsbx/xhyjpt" ]; then
-    for path in /etc/iptables/rules.v4 /etc/iptables/rules.v6 /etc/iptables/rules-save /etc/ip6tables/rules-save /var/lib/iptables/rules-save /var/lib/ip6tables/rules-save; do
-      if [ -f "$path" ] && grep -q 'AGSBX_HY2' "$path"; then echo "错误：发现归属不明的历史跳跃规则，请先核对：$path"; return 1; fi
+  ipt_ports="${hop_ports//-/:}"
+  hopping_check_external_udp_conflict "$hop_ports" "$target_port" "Hysteria2 跳跃端口" || return 1
+  command -v iptables >/dev/null 2>&1 || { echo "错误：跳跃规则需要 iptables。"; return 1; }
+  families+=(v4)
+  if command -v ip6tables >/dev/null 2>&1; then
+    families+=(v6)
+  elif [ -n "$v6" ]; then
+    echo "错误：IPv6 跳跃规则需要 ip6tables。"
+    return 1
+  fi
+
+  [ -n "$HOPPING_INITED" ] || init_this_call=yes
+
+  # 写入任何防火墙规则前，一次性预检全部协议族、addrtype 支持与持久化归属。
+  if [ "$init_this_call" = yes ]; then
+    if ! hopping_any_managed_marker_exists; then
+      for path in /etc/iptables/rules.v4 /etc/iptables/rules.v6 /etc/iptables/rules-save /etc/ip6tables/rules-save /var/lib/iptables/rules-save /var/lib/ip6tables/rules-save; do
+        if [ -f "$path" ] && grep -q 'AGSBX_HY2' "$path"; then
+          echo "错误：发现归属不明的历史跳跃规则，请先核对：$path"
+          return 1
+        fi
+      done
+    fi
+    if [ "${HOPPING_RESTORE_ONLY:-no}" != yes ] && pidof systemd >/dev/null 2>&1 && is_root; then
+      if [ -e "$hopping_systemd_unit" ] || [ -L "$hopping_systemd_unit" ]; then
+        hopping_service_owned || { echo "错误：$hopping_systemd_unit 已被外部占用，未修改防火墙规则。"; return 1; }
+      fi
+    fi
+    for family in "${families[@]}"; do
+      command=$(hopping_family_command "$family") || return 1
+      "$command" -t nat -S >/dev/null 2>&1 || { echo "错误：无法访问 $command nat 表，未修改防火墙规则。"; return 1; }
+      if ! "$command" -m addrtype --help >/dev/null 2>&1; then
+        echo "错误：$command 不支持 addrtype 扩展（-m addrtype --dst-type LOCAL），拒绝套用无目的范围限制的跳跃规则。"
+        return 1
+      fi
+      if "$command" -t nat -S AGSBX_HY2 >/dev/null 2>&1; then
+        if ! hopping_family_is_owned "$family" || ! hopping_chain_rules_match_managed "$command"; then
+          echo "错误：检测到归属不明或含外部规则的 $command AGSBX_HY2 链，未修改任何防火墙规则。"
+          return 1
+        fi
+        if [ "$family" = v4 ]; then existed_v4=yes; else existed_v6=yes; fi
+      fi
+    done
+  else
+    for family in "${families[@]}"; do
+      command=$(hopping_family_command "$family") || return 1
+      if ! hopping_family_has_explicit_marker "$family" || ! "$command" -t nat -S AGSBX_HY2 >/dev/null 2>&1; then
+        echo "错误：本轮跳跃链状态异常（$command），拒绝追加规则。"
+        return 1
+      fi
     done
   fi
-  for command in iptables ip6tables; do
-    if ! command -v "$command" >/dev/null 2>&1; then
-      [ -z "$v6" ] || { echo "错误：IPv6 跳跃规则需要 ip6tables。"; return 1; }
-      continue
-    fi
-    if [ -z "$HOPPING_INITED" ]; then
-      if "$command" -t nat -S AGSBX_HY2 >/dev/null 2>&1; then
-        [ -f "$HOME/agsbx/hopping_managed" ] || [ -s "$HOME/agsbx/shyjpt" ] || [ -s "$HOME/agsbx/xhyjpt" ] \
-          || { echo "错误：保留归属不明的 AGSBX_HY2 链。"; return 1; }
-        "$command" -t nat -F AGSBX_HY2 || return 1
+
+  for family in "${families[@]}"; do
+    command=$(hopping_family_command "$family") || { hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"; return 1; }
+    marker_path=$(hopping_family_marker_path "$family") || { hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"; return 1; }
+    marker_value=$(hopping_family_marker_value "$family") || { hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"; return 1; }
+    if [ "$init_this_call" = yes ]; then
+      [ "$family" = v4 ] && family_existed="$existed_v4" || family_existed="$existed_v6"
+      if [ "$family_existed" = yes ]; then
+        "$command" -t nat -F AGSBX_HY2 || { hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"; return 1; }
       else
-        "$command" -t nat -N AGSBX_HY2 || return 1
+        "$command" -t nat -N AGSBX_HY2 || { hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"; return 1; }
+        created_chains+=("$family")
       fi
-      printf '%s\n' AIRGOSBX_HOPPING_V1 > "$HOME/agsbx/hopping_managed" || return 1
-      "$command" -t nat -C PREROUTING -p udp -j AGSBX_HY2 2>/dev/null \
-        || "$command" -t nat -I PREROUTING -p udp -j AGSBX_HY2 || return 1
+      if ! hopping_family_has_explicit_marker "$family"; then
+        atomic_text_file "$marker_path" "$marker_value" || { hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"; return 1; }
+        created_markers+=("$marker_path")
+      fi
+      if ! "$command" -t nat -C PREROUTING -p udp -m addrtype --dst-type LOCAL -j AGSBX_HY2 >/dev/null 2>&1; then
+        if ! "$command" -t nat -I PREROUTING -p udp -m addrtype --dst-type LOCAL -j AGSBX_HY2 >/dev/null 2>&1; then
+          hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"
+          echo "错误：$command 内核缺少 xt_addrtype 支持（无法套用 -m addrtype --dst-type LOCAL），已撤回本轮跳跃规则，拒绝回退为无目的范围限制规则。"
+          return 1
+        fi
+        added_jumps+=("$family")
+      fi
+      # 升级旧部署时移除旧版无 --dst-type LOCAL 限定的 PREROUTING 跳转。
+      while "$command" -t nat -C PREROUTING -p udp -j AGSBX_HY2 >/dev/null 2>&1; do
+        "$command" -t nat -D PREROUTING -p udp -j AGSBX_HY2 || { hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"; return 1; }
+      done
     fi
-    "$command" -t nat -A AGSBX_HY2 -p udp --dport "$ipt_ports" -j DNAT --to-destination ":$target_port" \
-      && "$command" -t nat -C AGSBX_HY2 -p udp --dport "$ipt_ports" -j DNAT --to-destination ":$target_port" || return 1
+    if ! "$command" -t nat -A AGSBX_HY2 -p udp --dport "$ipt_ports" -j DNAT --to-destination ":$target_port" \
+      || ! "$command" -t nat -C AGSBX_HY2 -p udp --dport "$ipt_ports" -j DNAT --to-destination ":$target_port" >/dev/null 2>&1; then
+      hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"
+      return 1
+    fi
+    added_rules+=("$family")
   done
-  HOPPING_INITED=yes
+
+  if ! atomic_text_file "$HOME/agsbx/hopping_managed" AIRGOSBX_HOPPING_V2; then
+    hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"
+    return 1
+  fi
   if [ "${HOPPING_RESTORE_ONLY:-no}" != yes ]; then
-    remove_legacy_hopping_persistence || return 1
-    local script_path
-    script_path=$(managed_script_path) || return 1
+    if ! remove_legacy_hopping_persistence; then
+      hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"
+      return 1
+    fi
+    script_path=$(managed_script_path) || { hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"; return 1; }
     if pidof systemd >/dev/null 2>&1 && is_root; then
-      install_hopping_systemd_service "$script_path" || return 1
+      install_hopping_systemd_service "$script_path" || { hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"; return 1; }
     else
-      write_managed_cron AIRGOSBX_HOPPING "@reboot /bin/bash $script_path __restore_hops" || return 1
+      write_managed_cron AIRGOSBX_HOPPING "@reboot /bin/bash $script_path __restore_hops" || { hopping_rollback_round_changes "$ipt_ports" "$target_port" "${added_rules[*]}" "${added_jumps[*]}" "${created_chains[*]}" "${created_markers[*]}"; return 1; }
     fi
   fi
-  echo "Hysteria2 跳跃规则已确认：$hop_ports -> $target_port"
+  HOPPING_INITED=yes
+  echo "Hysteria2 跳跃规则已确认：$hop_ports -> $target_port（限定本机目的流量 LOCAL）"
 }
+
 cleanup_port_hopping(){
-  local command
-  [ -f "$HOME/agsbx/hopping_managed" ] || [ -s "$HOME/agsbx/shyjpt" ] || [ -s "$HOME/agsbx/xhyjpt" ] \
-    || [ -e "$hopping_systemd_unit" ] || [ -L "$hopping_systemd_unit" ] || return 0
-  for command in iptables ip6tables; do
-    if ! command -v "$command" >/dev/null 2>&1; then
-      [ "$command" != iptables ] || { echo "错误：无法清理跳跃规则，缺少 iptables。"; return 1; }
+  local family command marker_path
+  local explicit_v4=no explicit_v6=no legacy_only=no owned_service=no has_any_marker=no
+  hopping_family_has_explicit_marker v4 && explicit_v4=yes
+  hopping_family_has_explicit_marker v6 && explicit_v6=yes
+  hopping_has_legacy_only_markers && legacy_only=yes
+  hopping_service_owned && owned_service=yes
+  hopping_any_managed_marker_exists && has_any_marker=yes
+  if [ "$explicit_v4" = no ] && [ "$explicit_v6" = no ] && [ "$legacy_only" = no ] \
+    && [ "$owned_service" = no ] && [ "$has_any_marker" = no ]; then
+    return 0
+  fi
+  # 先核对持久化服务归属，避免先清防火墙再因外部同名服务失败。
+  if [ -e "$hopping_systemd_unit" ] || [ -L "$hopping_systemd_unit" ]; then
+    hopping_service_owned || { echo "错误：$hopping_systemd_unit 归属不明，拒绝清理跳跃规则。"; return 1; }
+  fi
+  for family in v4 v6; do
+    local family_explicit=no
+    [ "$family" = v4 ] && family_explicit="$explicit_v4" || family_explicit="$explicit_v6"
+    if [ "$family_explicit" != yes ] && [ "$legacy_only" != yes ]; then
       continue
     fi
-    "$command" -t nat -S >/dev/null 2>&1 || return 1
-    if "$command" -t nat -S AGSBX_HY2 >/dev/null 2>&1; then
-      while "$command" -t nat -C PREROUTING -p udp -j AGSBX_HY2 >/dev/null 2>&1; do
-        "$command" -t nat -D PREROUTING -p udp -j AGSBX_HY2 || return 1
-      done
-      "$command" -t nat -F AGSBX_HY2 && "$command" -t nat -X AGSBX_HY2 || return 1
+    command=$(hopping_family_command "$family") || return 1
+    marker_path=$(hopping_family_marker_path "$family") || return 1
+    if ! command -v "$command" >/dev/null 2>&1; then
+      if [ "$family_explicit" = yes ] || [ "$family" = v4 ]; then
+        echo "错误：无法清理 $family 跳跃规则，缺少 $command，已保留归属标记。"
+        return 1
+      fi
+      continue
     fi
+    "$command" -t nat -S >/dev/null 2>&1 || { echo "错误：无法读取 $command nat 表，已保留归属标记。"; return 1; }
+    if "$command" -t nat -S AGSBX_HY2 >/dev/null 2>&1; then
+      if ! hopping_chain_rules_match_managed "$command"; then
+        echo "错误：$command AGSBX_HY2 链包含非受管规则或外部引用，已停止清理并保留归属标记。"
+        return 1
+      fi
+      hopping_remove_prerouting_jumps "$command" || return 1
+      "$command" -t nat -F AGSBX_HY2 && "$command" -t nat -X AGSBX_HY2 || return 1
+      if "$command" -t nat -S AGSBX_HY2 >/dev/null 2>&1; then
+        echo "错误：$command AGSBX_HY2 链未能确认删除，已保留归属标记。"
+        return 1
+      fi
+    fi
+    rm -f -- "$marker_path" || return 1
   done
   remove_hopping_systemd_service || return 1
   remove_managed_cron AIRGOSBX_HOPPING || return 1
   remove_legacy_hopping_persistence || return 1
   unset HOPPING_INITED
-  rm -f "$HOME/agsbx/hopping_managed"
+  rm -f -- "$HOME/agsbx/hopping_managed"
 }
 # XDNS 固定 TXT、MTU=80；8字节会话标识和填充经 base32 编码后仍须容纳域名。
 parse_xdns_resolver(){
@@ -11303,11 +12137,18 @@ local caddy_admin_address="unix/$caddy_admin_socket"
 # 容错：伪装站允许带或不带 scheme，统一剥离后由模板固定以 https 回源（伪装站须支持 HTTPS）
 naivesite="${naivesite#http://}"; naivesite="${naivesite#https://}"
 valid_domain "$naivesite" || { echo "错误：naivesite 必须是 HTTPS 伪装站域名，不含端口、路径或配置片段。"; return 1; }
+local naive_norm naivesite_norm
+naive_norm=$(printf '%s' "${naive%.}" | tr 'A-Z' 'a-z')
+naivesite_norm=$(printf '%s' "${naivesite%.}" | tr 'A-Z' 'a-z')
+if [ "$naivesite_norm" = "$naive_norm" ]; then
+  echo "错误：naivesite 不能与 naive 相同（会形成反向代理回源循环）。"
+  return 1
+fi
 [[ "$naivemail" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || { echo "错误：ACME 邮箱格式无效。"; return 1; }
 # Location 改写使用 RE2 正则；域名中的点必须转义，避免被解释为任意字符。
 naivesite_regex="${naivesite//./\\.}"
 # 持久化域名：供后续 agsbx list 渲染节点卡片时读取（彼时 naive 环境变量已不在作用域）
-echo "$naive" > "$HOME/agsbx/naive_domain"
+atomic_text_file "$HOME/agsbx/naive_domain" "$naive" || return 1
 cat > "$caddyfile_tmp" <<EOF
 {
   # 认证代理请求必须最先进入 forward_proxy；未认证请求再落到后面的统一伪装站路由。
@@ -11390,7 +12231,15 @@ fi
 cat >> "$caddyfile_tmp" <<EOF
   }
 
-  # 5. 未认证的普通网站请求全部反代到真实 Linux 镜像，保留原始 URI 与查询参数。
+  # 5. 未认证的普通网站请求仅放行只读方法，反代到真实 Linux 镜像并剥离认证头，保留原始 URI 与查询参数。
+  @disallowed_site_method {
+    not {
+      method GET HEAD OPTIONS
+    }
+  }
+  handle @disallowed_site_method {
+    respond 405
+  }
   reverse_proxy https://$naivesite {
     header_up Host {upstream_hostport}
     header_up -Forwarded
@@ -11400,6 +12249,7 @@ cat >> "$caddyfile_tmp" <<EOF
     header_up -X-Client-IP
     header_up -Proxy-Connection
     header_up -Proxy-Authorization
+    header_up -Authorization
     header_up -Cookie
     header_up -Origin
     header_up -Referer
@@ -11425,7 +12275,8 @@ printf '%s\n' "${C_RED}错误：新 Caddyfile 与当前 Caddy(naive) 内核不�
 echo "待检查配置保留在：$caddyfile_tmp"
 return 1
 fi
-mv -f "$caddyfile_tmp" "$HOME/agsbx/Caddyfile"
+chmod 600 "$caddyfile_tmp" && mv -f -- "$caddyfile_tmp" "$HOME/agsbx/Caddyfile" \
+  || { echo "错误：无法原子替换正式 Caddyfile，已终止 Caddy 安装。"; return 1; }
 # 服务注册三后端（systemd / openrc / 裸 nohup），对齐 xr/argo 既有写法；root 运行 + NoNewPrivileges 收敛。
 local caddy_systemd_after="After=network.target network-online.target"
 local caddy_systemd_wants="Wants=network-online.target"
@@ -11441,18 +12292,18 @@ if pidof systemd >/dev/null 2>&1 && is_root; then
 local caddy_unit="/etc/systemd/system/agsbx-caddy.service"
 local caddy_unit_tmp="$HOME/agsbx/.agsbx-caddy.service.new"
 local legacy_caddy_unit="/etc/systemd/system/caddy.service"
-if [ -L "$caddy_unit" ] || { [ -e "$caddy_unit" ] && ! grep -Fq "ExecStart=$HOME/agsbx/caddy run" "$caddy_unit"; }; then
+if [ -L "$caddy_unit" ] || { [ -e "$caddy_unit" ] && ! service_file_owned "$caddy_unit" caddy systemd; }; then
   echo "错误：$caddy_unit 已存在但不属于 Airgosbx，已拒绝覆盖。"
   return 1
 fi
-if [ -f "$legacy_caddy_unit" ] && grep -Fq "ExecStart=$HOME/agsbx/caddy run" "$legacy_caddy_unit"; then
+if service_file_owned "$legacy_caddy_unit" caddy systemd; then
   systemctl stop caddy >/dev/null 2>&1 || true
   if systemctl is-active --quiet caddy; then
     echo "错误：旧版 Airgosbx caddy.service 无法停止，已保留原 Unit 并终止迁移。"
     return 1
   fi
   systemctl disable caddy >/dev/null 2>&1 || { echo "错误：无法禁用旧版 Airgosbx caddy.service，已终止迁移。"; return 1; }
-  rm -f "$legacy_caddy_unit" || { echo "错误：无法移除旧版 Airgosbx caddy.service。"; return 1; }
+  rm -f -- "$legacy_caddy_unit" || { echo "错误：无法移除旧版 Airgosbx caddy.service。"; return 1; }
 fi
 cat > "$caddy_unit_tmp" <<EOF
 [Unit]
@@ -11499,14 +12350,22 @@ elif command -v rc-service >/dev/null 2>&1 && is_root; then
 local caddy_init="/etc/init.d/agsbx-caddy"
 local caddy_init_tmp="$HOME/agsbx/.agsbx-caddy.init.new"
 local legacy_caddy_init="/etc/init.d/caddy"
-if [ -L "$caddy_init" ] || { [ -e "$caddy_init" ] && ! grep -Fq "command=\"$HOME/agsbx/caddy\"" "$caddy_init"; }; then
+if [ -L "$caddy_init" ] || { [ -e "$caddy_init" ] && ! service_file_owned "$caddy_init" caddy openrc; }; then
   echo "错误：$caddy_init 已存在但不属于 Airgosbx，已拒绝覆盖。"
   return 1
 fi
-if [ -f "$legacy_caddy_init" ] && grep -Fq "command=\"$HOME/agsbx/caddy\"" "$legacy_caddy_init"; then
-  rc-service caddy stop >/dev/null 2>&1 || true
-  rc-update del caddy default >/dev/null 2>&1 || true
-  rm -f "$legacy_caddy_init" || { echo "错误：无法移除旧版 Airgosbx OpenRC caddy 服务。"; return 1; }
+if service_file_owned "$legacy_caddy_init" caddy openrc; then
+  if rc-service caddy status >/dev/null 2>&1; then
+    rc-service caddy stop >/dev/null 2>&1 || { echo "错误：无法停止旧版 Airgosbx OpenRC caddy 服务，已保留原服务并终止迁移。"; return 1; }
+  fi
+  if rc-service caddy status >/dev/null 2>&1 || agsbx_component_running caddy; then
+    echo "错误：旧版 Airgosbx OpenRC caddy 服务未能确认停止，已保留原服务并终止迁移。"
+    return 1
+  fi
+  if command -v rc-update >/dev/null 2>&1 && rc-update show default 2>/dev/null | awk '$1 == "caddy" {found=1} END {exit !found}'; then
+    rc-update del caddy default >/dev/null 2>&1 || { echo "错误：无法禁用旧版 Airgosbx OpenRC caddy 服务，已终止迁移。"; return 1; }
+  fi
+  rm -f -- "$legacy_caddy_init" || { echo "错误：无法移除旧版 Airgosbx OpenRC caddy 服务。"; return 1; }
 fi
 cat > "$caddy_init_tmp" <<EOF
 #!/sbin/openrc-run
@@ -14301,8 +15160,44 @@ write_argo_noinit_cron(){
   rm -f "$cron_tmp" "$filtered_tmp"
 }
 
+argo_origin_core(){
+  local vlvm_mode
+  vlvm_mode=$(cat "$HOME/agsbx/vlvm" 2>/dev/null)
+  case "$vlvm_mode" in
+    XrayVlessArgo) printf 'xray'; return 0 ;;
+    Vmess|Vless) printf 'sing-box'; return 0 ;;
+  esac
+  if [ -s "$HOME/agsbx/xr.json" ] && grep -Fq '"vless-xhttp-argo"' "$HOME/agsbx/xr.json" 2>/dev/null; then
+    printf 'xray'; return 0
+  fi
+  if [ -s "$HOME/agsbx/sb.json" ]; then
+    printf 'sing-box'; return 0
+  fi
+  return 1
+}
+
+argo_extract_temp_domain(){
+  local since_epoch="${1:-}" domain=''
+  if [ -z "$since_epoch" ] && [ -n "${argo_active_temp_domain:-}" ]; then
+    printf '%s' "$argo_active_temp_domain"
+    return 0
+  fi
+  if [ "${argo_persistent_backend:-}" = systemd ] && command -v journalctl >/dev/null 2>&1; then
+    if [[ "$since_epoch" =~ ^[0-9]+$ ]]; then
+      domain=$(journalctl -u argo --since "@$since_epoch" -n 50 --no-pager 2>/dev/null | grep -oE '[a-zA-Z0-9.-]+\.trycloudflare\.com' | tail -n 1)
+    else
+      domain=$(journalctl -u argo -n 50 --no-pager 2>/dev/null | grep -oE '[a-zA-Z0-9.-]+\.trycloudflare\.com' | tail -n 1)
+    fi
+  fi
+  if [ -z "$domain" ] && [ -f "$HOME/agsbx/argo.log" ] && [ ! -L "$HOME/agsbx/argo.log" ]; then
+    domain=$(grep -oE '[a-zA-Z0-9.-]+\.trycloudflare\.com' "$HOME/agsbx/argo.log" 2>/dev/null | tail -n 1)
+  fi
+  [ -n "$domain" ] || return 1
+  printf '%s' "$domain"
+}
+
 migrate_argo_persistent_startup(){
-  local legacy_inline=no init_backend=none init_mode=none
+  local legacy_inline=no init_backend=none init_mode=none exec_line=''
   argo_persistent_mode=none
   argo_persistent_backend=none
   argo_cron_mode=none
@@ -14313,36 +15208,30 @@ migrate_argo_persistent_startup(){
   fi
 
   if pidof systemd >/dev/null 2>&1; then
-    if [ -e /etc/systemd/system/argo.service ] \
-      && grep -Fq "ExecStart=$HOME/agsbx/cloudflared tunnel" /etc/systemd/system/argo.service 2>/dev/null; then
+    if service_file_owned /etc/systemd/system/argo.service cloudflared systemd; then
       init_backend=systemd
-      if grep -Fq -- ' --token ' /etc/systemd/system/argo.service 2>/dev/null; then
-        init_mode=fixed
-        legacy_inline=yes
-      elif grep -Fq -- ' --token-file ' /etc/systemd/system/argo.service 2>/dev/null; then
-        init_mode=fixed
-      elif grep -Fq -- ' --url ' /etc/systemd/system/argo.service 2>/dev/null; then
-        init_mode=temporary
-      else
-        echo "错误：发现无法识别的 Airgosbx Argo systemd 启动项。"
-        return 1
-      fi
+      exec_line=$(awk '/^[[:space:]]*ExecStart=/{print; exit}' /etc/systemd/system/argo.service 2>/dev/null)
+      case "$exec_line" in
+        *' --token '*) init_mode=fixed; legacy_inline=yes ;;
+        *' --token-file '*) init_mode=fixed ;;
+        *' --url '*) init_mode=temporary ;;
+        *)
+          echo "错误：发现无法识别的 Airgosbx Argo systemd 启动项。"
+          return 1 ;;
+      esac
     fi
   elif command -v rc-service >/dev/null 2>&1; then
-    if [ -e /etc/init.d/argo ] \
-      && service_file_owned /etc/init.d/argo cloudflared openrc; then
+    if service_file_owned /etc/init.d/argo cloudflared openrc; then
       init_backend=openrc
-      if grep -Fq -- ' --token ' /etc/init.d/argo 2>/dev/null; then
-        init_mode=fixed
-        legacy_inline=yes
-      elif grep -Fq -- ' --token-file ' /etc/init.d/argo 2>/dev/null; then
-        init_mode=fixed
-      elif grep -Fq -- ' --url ' /etc/init.d/argo 2>/dev/null; then
-        init_mode=temporary
-      else
-        echo "错误：发现无法识别的 Airgosbx Argo OpenRC 启动项。"
-        return 1
-      fi
+      exec_line=$(awk '/^[[:space:]]*command(_args)?=/{printf "%s ", $0}' /etc/init.d/argo 2>/dev/null)
+      case "$exec_line" in
+        *' --token '*) init_mode=fixed; legacy_inline=yes ;;
+        *' --token-file '*) init_mode=fixed ;;
+        *' --url '*) init_mode=temporary ;;
+        *)
+          echo "错误：发现无法识别的 Airgosbx Argo OpenRC 启动项。"
+          return 1 ;;
+      esac
     fi
   fi
 
@@ -14362,39 +15251,21 @@ migrate_argo_persistent_startup(){
 
   [ "$argo_persistent_mode" != temporary ] || return 0
 
+  # 固定隧道迁移前置校验：先确认 token 文件与 cloudflared --token-file 能力，均通过后再替换现有启动项。
+  secure_existing_argo_token_file \
+    || { echo "错误：固定 Argo 启动项缺少安全 token 文件，已保留原启动配置未覆盖。"; return 1; }
+  cloudflared_supports_token_file \
+    || { echo "错误：当前 Cloudflared 不支持 --token-file，已保留原启动配置未覆盖。"; return 1; }
+
   case "$argo_persistent_backend" in
   systemd)
-    if [ "$legacy_inline" = yes ]; then
-      write_argo_systemd_service && systemctl daemon-reload >/dev/null 2>&1 \
-        || { echo "错误：无法清除旧 Argo systemd 服务中的内联 token。"; return 1; }
-    fi
-    secure_existing_argo_token_file \
-      || { echo "错误：固定 Argo systemd 服务缺少安全 token 文件。"; return 1; }
-    cloudflared_supports_token_file \
-      || { echo "错误：旧 Cloudflared 不支持安全迁移固定隧道 systemd 服务。"; return 1; }
     write_argo_systemd_service || return 1
     systemctl daemon-reload >/dev/null 2>&1 || return 1
     ;;
   openrc)
-    if [ "$legacy_inline" = yes ]; then
-      write_argo_openrc_service \
-        || { echo "错误：无法清除旧 Argo OpenRC 服务中的内联 token。"; return 1; }
-    fi
-    secure_existing_argo_token_file \
-      || { echo "错误：固定 Argo OpenRC 服务缺少安全 token 文件。"; return 1; }
-    cloudflared_supports_token_file \
-      || { echo "错误：旧 Cloudflared 不支持安全迁移固定隧道 OpenRC 服务。"; return 1; }
     write_argo_openrc_service || return 1
     ;;
   cron)
-    if [ "$legacy_inline" = yes ]; then
-      write_argo_noinit_cron \
-        || { echo "错误：无法清除旧 Argo crontab 中的内联 token。"; return 1; }
-    fi
-    secure_existing_argo_token_file \
-      || { echo "错误：固定 Argo crontab 缺少安全 token 文件。"; return 1; }
-    cloudflared_supports_token_file \
-      || { echo "错误：旧 Cloudflared 不支持安全迁移固定隧道 crontab。"; return 1; }
     write_argo_noinit_cron || return 1
     ;;
   *)
@@ -14429,6 +15300,7 @@ secondary_init_naive_sidecar || return 1
 secondary_init_bridge || return 1
 persist_secondary_proxy_state || return 1
 plan_deployment_ports || return 1
+agsbx_write_install_marker || return 1
 prepare_transport_paths || return 1
 if [ -n "$name" ]; then
   sxname="${name}-"
@@ -14632,10 +15504,14 @@ else
   done
 fi
 if [ -n "${argodomain}" ]; then
-echo "Argo$argoname隧道申请成功"
+  if [ "$argo_fixed" = yes ]; then
+    echo "Argo 固定隧道进程已启动（域名：$argodomain；端到端连通性请以 Cloudflare Dashboard 隧道状态与客户端实测为准）。"
+  else
+    echo "Argo 临时隧道已建立并分配域名：$argodomain（实际端到端连通性仍需客户端实测）。"
+  fi
 else
-echo "Argo$argoname隧道申请失败，请稍后再试"
-return 1
+  echo "Argo$argoname隧道申请失败，请稍后再试"
+  return 1
 fi
 fi
 # NaiveProxy（Caddy）已在本函数开头优先装配并签发证书（供 TLS 节点复用），此处不再重复。
@@ -14888,6 +15764,13 @@ cip_xray_warp_mode=$(core_warp_route_mode xray)
 cip_sb_warp_mode=$(core_warp_route_mode sing-box)
 if [ "$cip_mode" = publish ]; then
   [ "$sub" != yes ] || setup_tls_certificate || return 1
+elif [ "$cip_mode" = refresh ]; then
+  sub=''
+  if subtoken=$(subscription_recovery_token 2>/dev/null) && load_subscription_auth; then
+    sub=yes
+  fi
+elif [ "$cip_mode" = refresh-local ]; then
+  sub=''
 else
   sub=''
   if [ -e "$HOME/agsbx/sub_publish_pending" ] || [ -L "$HOME/agsbx/sub_publish_pending" ]; then
@@ -15551,7 +16434,7 @@ fi
 # ─── Cloudflare Argo 隧道节点 ───
 argodomain=$(cat "$HOME/agsbx/sbargoym.log" 2>/dev/null)
 if [ -z "$argodomain" ]; then
-  argodomain=$(grep -oE '[a-zA-Z0-9.-]+\.trycloudflare\.com' "$HOME/agsbx/argo.log" 2>/dev/null | head -n1)
+  argodomain=$(argo_extract_temp_domain 2>/dev/null || true)
 fi
 if [ -n "$argodomain" ]; then
 vlvm=$(cat "$HOME/agsbx/vlvm" 2>/dev/null)
@@ -15883,7 +16766,11 @@ EOF
 fi
 fi
 if [ "$sub" = yes ]; then
-  subtoken=$(cat "$HOME/agsbx/subtoken.log" 2>/dev/null)
+  if [ "$cip_mode" = refresh ]; then
+    [ -n "$subtoken" ] || subtoken=$(subscription_recovery_token 2>/dev/null || cat "$HOME/agsbx/subtoken.log" 2>/dev/null)
+  else
+    subtoken=$(cat "$HOME/agsbx/subtoken.log" 2>/dev/null)
+  fi
   if [ "$cip_mode" = publish ]; then
     if [ -n "$subid" ]; then subtoken="$subid"
     elif [ "$subtoken" = "$uuid" ] || ! [[ "$subtoken" =~ ^[A-Za-z0-9_-]{16,128}$ ]]; then
@@ -15896,11 +16783,12 @@ if [ "$sub" = yes ]; then
   clash_sub_info=''
   if subdomain=$(subscription_certificate_host); then
     suburl="https://${subdomain}:${subport_show}/${subtoken}"
-    if { [ "$cip_mode" = publish ] && [ -n "$clash_config" ]; } || { [ "$cip_mode" != publish ] && [ -f "$HOME/websbx/$subtoken/clmi.yaml" ]; }; then
+    if { { [ "$cip_mode" = publish ] || [ "$cip_mode" = refresh ]; } && [ -n "$clash_config" ]; } \
+      || { [ "$cip_mode" != publish ] && [ "$cip_mode" != refresh ] && [ -f "$HOME/websbx/$subtoken/clmi.yaml" ]; }; then
       clash_sub_info="Clash 订阅地址：${suburl}/clmi.yaml"
     fi
   else
-    [ "$cip_mode" != publish ] || return 1
+    [ "$cip_mode" != publish ] && [ "$cip_mode" != refresh ] || return 1
     echo "现有订阅未满足公信 CA 要求，已隐藏分享链接；请用 sub=y 并指定 ACME 方式执行 agsbx rep 迁移。"
     sub=''
   fi
@@ -15909,7 +16797,9 @@ if [ "$sub" = yes ]; then
     sub=''
   fi
 fi
-if [ "$cip_mode" = publish ]; then publish_node_outputs || return 1; fi
+if [ "$cip_mode" = publish ] || [ "$cip_mode" = refresh ] || [ "$cip_mode" = refresh-local ]; then
+  publish_node_outputs "$cip_mode" || return 1
+fi
 if [ "$sub" = yes ]; then
 [ "$printed_protocol" = no ] || echo
 subsection "HTTPS 订阅分发"
@@ -15957,27 +16847,27 @@ subsection "本地聚合文件"
 kv_row "聚合节点文件：" "$HOME/agsbx/jh.txt" 16
 kv_row "查看命令：" "cat $HOME/agsbx/jh.txt" 16
 fi
-# 安全加固：全局收紧敏感文件权限（阻断多用户环境下的未授权文件读取）
+# 安全加固：仅对受管条目收紧敏感文件权限，不改动用户额外放置的非受管文件。
 if [ "$cip_mode" = publish ]; then
-if [ "$rep_mode" = yes ]; then
   for permission_path in "$HOME/agsbx"/* "$HOME/agsbx"/.[!.]* "$HOME/agsbx"/..?*; do
     [ -e "$permission_path" ] || [ -L "$permission_path" ] || continue
-    rep_entry_is_preserved "${permission_path##*/}" && continue
+    permission_entry=${permission_path##*/}
+    agsbx_entry_is_managed "$permission_entry" || continue
+    if [ "$rep_mode" = yes ] && rep_entry_is_preserved "$permission_entry"; then continue; fi
     if [ -d "$permission_path" ]; then
       find "$permission_path" -type d -exec chmod 700 {} + 2>/dev/null
       find "$permission_path" -type f -exec chmod 600 {} + 2>/dev/null
     fi
     [ -f "$permission_path" ] && chmod 600 "$permission_path" 2>/dev/null
   done
-  chmod 700 "$HOME/agsbx/xray" "$HOME/agsbx/sing-box" "$HOME/agsbx/cloudflared" 2>/dev/null
-else
-  find "$HOME/agsbx" -type d -exec chmod 700 {} + 2>/dev/null
-  find "$HOME/agsbx" -type f -exec chmod 600 {} + 2>/dev/null
-  chmod 700 "$HOME/agsbx/xray" "$HOME/agsbx/sing-box" "$HOME/agsbx/cloudflared" "$HOME/agsbx/caddy" 2>/dev/null
+  if [ "$rep_mode" = yes ]; then
+    chmod 700 "$HOME/agsbx/xray" "$HOME/agsbx/sing-box" "$HOME/agsbx/cloudflared" 2>/dev/null
+  else
+    chmod 700 "$HOME/agsbx/xray" "$HOME/agsbx/sing-box" "$HOME/agsbx/cloudflared" "$HOME/agsbx/caddy" 2>/dev/null
+  fi
+  [ ! -f "$HOME/agsbx/acme.sh" ] || chmod 700 "$HOME/agsbx/acme.sh" || return 1
 fi
-[ ! -f "$HOME/agsbx/acme.sh" ] || chmod 700 "$HOME/agsbx/acme.sh" || return 1
-fi
-[ "$cip_mode" = publish ] || showmode
+[ "$cip_mode" = publish ] || [ "$cip_mode" = refresh ] || [ "$cip_mode" = refresh-local ] || showmode
 return 0
 }
 #============================================================
@@ -15989,10 +16879,11 @@ return 0
 #============================================================
 rep_entry_is_preserved(){
   if [ "$rep_manage_certificate" = yes ]; then
-    case "$1" in acme*|dnsapi|ca.conf) return 1 ;; esac
+    # 回滚仅切换线上生效的证书副本（acmecer）与部署指针，保留外部 CA 账户、已签发历史与限流退避记录。
+    case "$1" in acmecer) return 1 ;; esac
   fi
   case "$1" in
-    caddy|caddy*|.caddy*|Caddyfile|naive_*|acme*|acmecer|dnsapi|ca.conf|sbx_update)
+    .airgosbx-install|caddy|caddy*|.caddy*|Caddyfile|naive_*|acme|acme.sh|acme_ca|acme_issue.log|acme_upstream_ref|acmecer|dnsapi|ca.conf|cert_renewal.log|sbx_update)
       return 0 ;;
     *) return 1 ;;
   esac
@@ -16052,6 +16943,17 @@ rep_validate_preserved_certificate(){
       fi
       if [ "$source" = external ]; then
         verify_trusted_certificate_chain "$cert_file" "$identifier" || { echo "错误：外部证书未通过系统信任库或身份校验。"; return 1; }
+      fi
+      # 停服前预检保留 ACME 证书的独立续期端口，避免本轮显式端口配置导致后续自动续期冲突。
+      local preserved_acme_port=''
+      case "$source" in
+        acme-ip|acme-http) preserved_acme_port=80 ;;
+        acme-alpn) preserved_acme_port=443 ;;
+      esac
+      if [ -n "$preserved_acme_port" ] && port_requested_for_deployment "$preserved_acme_port" tcp; then
+        echo "错误：rep 保留的 $source 证书后续自动续期需独占 ${preserved_acme_port}/TCP，与本轮配置的端口冲突，未停止现有部署。"
+        echo "请调整本轮端口避开 ${preserved_acme_port}/TCP，或改用 Cloudflare DNS-01 证书。"
+        return 1
       fi
       tls_cert_source="rep 前置校验通过的本地受信任证书"
       ;;
@@ -16189,18 +17091,19 @@ rep_service_is_enabled(){
 }
 
 rep_snapshot_mutable_entries(){
-  local destination="$1" path name
+  local destination="$1" path entry_name
   mkdir -p "$destination" || return 1
   for path in "$HOME/agsbx"/* "$HOME/agsbx"/.[!.]* "$HOME/agsbx"/..?*; do
     [ -e "$path" ] || [ -L "$path" ] || continue
-    name=${path##*/}
-    rep_entry_is_preserved "$name" && continue
+    entry_name=${path##*/}
+    agsbx_entry_is_managed "$entry_name" || continue
+    rep_entry_is_preserved "$entry_name" && continue
     cp -a -- "$path" "$destination/" || return 1
   done
 }
 
 rep_remove_mutable_entries(){
-  local agsbx_dir="$HOME/agsbx" path name
+  local agsbx_dir="$HOME/agsbx" path entry_name
   [ -n "$HOME" ] && [ "$HOME" != / ] && [ "$agsbx_dir" = "$HOME/agsbx" ] || {
     echo "错误：rep 回滚目录边界检查失败。"
     return 1
@@ -16208,8 +17111,9 @@ rep_remove_mutable_entries(){
   [ -d "$agsbx_dir" ] || return 0
   for path in "$agsbx_dir"/* "$agsbx_dir"/.[!.]* "$agsbx_dir"/..?*; do
     [ -e "$path" ] || [ -L "$path" ] || continue
-    name=${path##*/}
-    rep_entry_is_preserved "$name" && continue
+    entry_name=${path##*/}
+    agsbx_entry_is_managed "$entry_name" || continue
+    rep_entry_is_preserved "$entry_name" && continue
     rm -rf -- "$path" || return 1
   done
 }
@@ -16281,6 +17185,10 @@ rep_begin_transaction(){
     : > "$rep_backup_dir/had_crontab"
   fi
   [ -f "$rep_backup_dir/crontab" ] || { rep_remove_backup >/dev/null 2>&1 || true; return 1; }
+  if ! split_managed_cron_lines "$rep_backup_dir/crontab" "$rep_backup_dir/crontab.managed" '' all; then
+    rep_remove_backup >/dev/null 2>&1 || true
+    return 1
+  fi
   chmod -R go-rwx "$rep_backup_dir" 2>/dev/null \
     || { rep_remove_backup >/dev/null 2>&1 || true; return 1; }
 
@@ -16319,11 +17227,72 @@ ip_policy_restore_transaction(){
   reset_v4v6_probe
 }
 
+rep_restore_merged_crontab(){
+  local backup_dir="$1" current_cron unmanaged_cron merged_cron line
+  [ -f "$backup_dir/crontab.managed" ] || { echo "错误：缺少回滚受管排程快照，已保留现有 crontab。"; return 1; }
+  current_cron=$(mktemp) || return 1
+  unmanaged_cron=$(mktemp) || { rm -f -- "$current_cron"; return 1; }
+  merged_cron=$(mktemp) || { rm -f -- "$current_cron" "$unmanaged_cron"; return 1; }
+  if ! read_crontab_or_empty "$current_cron"; then
+    rm -f -- "$current_cron" "$unmanaged_cron" "$merged_cron"
+    echo "错误：回滚无法读取当前 crontab，已保留现有任务与回滚快照。"
+    return 1
+  fi
+  if ! split_managed_cron_lines "$current_cron" '' "$unmanaged_cron" all; then
+    rm -f -- "$current_cron" "$unmanaged_cron" "$merged_cron"
+    echo "错误：当前 crontab 含无法安全识别的旧受管项，已保留现有任务与回滚快照。"
+    return 1
+  fi
+  if ! cp -f -- "$unmanaged_cron" "$merged_cron"; then
+    rm -f -- "$current_cron" "$unmanaged_cron" "$merged_cron"
+    return 1
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    if ! grep -Fxq -- "$line" "$merged_cron" 2>/dev/null; then
+      printf '%s\n' "$line" >> "$merged_cron" || { rm -f -- "$current_cron" "$unmanaged_cron" "$merged_cron"; return 1; }
+    fi
+  done < "$backup_dir/crontab.managed"
+  if [ -s "$merged_cron" ]; then
+    if ! crontab "$merged_cron" >/dev/null 2>&1; then
+      rm -f -- "$current_cron" "$unmanaged_cron" "$merged_cron"
+      echo "错误：无法写回合并后的 crontab，已保留回滚快照。"
+      return 1
+    fi
+  elif [ "$crontab_read_state" = present ]; then
+    if [ ! -e "$backup_dir/had_crontab" ]; then
+      crontab -r >/dev/null 2>&1 || crontab "$merged_cron" >/dev/null 2>&1 || {
+        rm -f -- "$current_cron" "$unmanaged_cron" "$merged_cron"; return 1
+      }
+    else
+      crontab "$merged_cron" >/dev/null 2>&1 || {
+        rm -f -- "$current_cron" "$unmanaged_cron" "$merged_cron"; return 1
+      }
+    fi
+  fi
+  rm -f -- "$current_cron" "$unmanaged_cron" "$merged_cron"
+}
+
 rep_restore_snapshot_files(){
   local unit component path backend saved websbx_restore_failed=no
   rep_remove_mutable_entries || return 1
   mkdir -p "$HOME/agsbx" || return 1
   cp -a -- "$rep_backup_dir/agsbx/." "$HOME/agsbx/" || return 1
+  if [ "$rep_mita_cleanup_pending" = yes ]; then
+    if [ -f "$rep_backup_dir/pending_mita/mita_managed" ]; then
+      cp -a -- "$rep_backup_dir/pending_mita/mita_managed" "$HOME/agsbx/mita_managed" || return 1
+    else
+      touch "$HOME/agsbx/mita_managed" && chmod 600 "$HOME/agsbx/mita_managed" || return 1
+    fi
+    if [ -f "$rep_backup_dir/pending_mita/mita_created_resources" ]; then
+      cp -a -- "$rep_backup_dir/pending_mita/mita_created_resources" "$HOME/agsbx/mita_created_resources" || true
+    fi
+    if [ -f "$rep_backup_dir/pending_mita/mieru_ufw_rule" ] && [ ! -s "$HOME/agsbx/mieru_ufw_rule" ]; then
+      cp -a -- "$rep_backup_dir/pending_mita/mieru_ufw_rule" "$HOME/agsbx/mieru_ufw_rule" || true
+    fi
+    atomic_text_file "$HOME/agsbx/mita_cleanup_pending" AIRGOSBX_MITA_CLEANUP_PENDING_V1 || true
+    echo "警告：回滚期间新增的 Mita 卸载未完成，已保留 $HOME/agsbx/mita_managed 与待清理标记供后续重试。"
+  fi
 
   if [ "$rep_websbx_touched" = yes ]; then
     if ! remove_subscription_tree; then
@@ -16391,11 +17360,7 @@ rep_restore_snapshot_files(){
     if [ -e "$saved" ]; then mkdir -p "${path%/*}" && cp -a -- "$saved" "$path" || return 1; fi
   done
 
-  if [ -e "$rep_backup_dir/had_crontab" ]; then
-    crontab "$rep_backup_dir/crontab" >/dev/null 2>&1 || return 1
-  else
-    crontab -r >/dev/null 2>&1 || true
-  fi
+  rep_restore_merged_crontab "$rep_backup_dir" || return 1
   rep_argo_persistence_ready=yes
   rep_subscription_persistence_ready=yes
   migrate_argo_persistent_startup || rep_argo_persistence_ready=no
@@ -16540,11 +17505,20 @@ rep_remove_backup(){
 }
 
 rep_rollback_transaction(){
-  local external_restore_failed=no
+  local external_restore_failed=no pending_mita_dir='' item
+  rep_mita_cleanup_pending=no
   rep_transaction_active=restoring
   echo "rep 新部署失败，正在恢复旧部署……"
-  if [ "$rep_old_mita_managed" = no ] && [ -f "$HOME/agsbx/mita_managed" ]; then
-    uninstall_mita_managed >/dev/null 2>&1 || external_restore_failed=yes
+  if [ "$rep_old_mita_managed" = no ] && { [ -f "$HOME/agsbx/mita_managed" ] || [ -f "$HOME/agsbx/mita_cleanup_pending" ]; }; then
+    if ! uninstall_mita_managed; then
+      external_restore_failed=yes
+      rep_mita_cleanup_pending=yes
+      pending_mita_dir="$rep_backup_dir/pending_mita"
+      mkdir -p -m 700 "$pending_mita_dir" 2>/dev/null || true
+      for item in mita_managed mita_created_resources mieru_ufw_rule; do
+        [ -f "$HOME/agsbx/$item" ] && cp -a -- "$HOME/agsbx/$item" "$pending_mita_dir/$item" 2>/dev/null || true
+      done
+    fi
   fi
   if ! cleanup_mieru_ufw || ! cleandel rep; then
     echo "错误：新部署未能安全停止，未覆盖运行文件；恢复快照保留在：$rep_backup_dir"
@@ -16619,8 +17593,13 @@ if ! read_crontab_or_empty "$cron_tmp"; then
   return 1
 fi
 filtered_tmp=$(mktemp) || { rm -f "$cron_tmp"; return 1; }
-if ! filter_component_cron "$cron_tmp" "$filtered_tmp" "$cleanup_mode" \
-  || ! crontab "$filtered_tmp" >/dev/null 2>&1; then
+if ! filter_component_cron "$cron_tmp" "$filtered_tmp" "$cleanup_mode"; then
+  rm -f "$cron_tmp" "$filtered_tmp"
+  echo "错误：无法安全清理 crontab，已保留部署文件。"
+  return 1
+fi
+if { [ "$crontab_read_state" = present ] || [ -s "$filtered_tmp" ]; } \
+  && ! crontab "$filtered_tmp" >/dev/null 2>&1; then
   rm -f "$cron_tmp" "$filtered_tmp"
   echo "错误：无法安全清理 crontab，已保留部署文件。"
   return 1
@@ -17041,16 +18020,16 @@ case "$1" in
     exit 0 ;;
 esac
 if [ "$1" = "del" ]; then
+agsbx_verify_uninstall_ownership || exit 1
 ip_policy_cancel_and_restore || exit 1
 cleandel del || exit 1
 uninstall_mita_managed || exit 1
-# 注：sbx_update 标记文件位于 $HOME/agsbx 内，随该目录一并删除；此前裸写的相对路径 sbx_update
-# 只删除当前受管目录；不自动清理缺少归属记录的历史 agsb 目录。
-rm -rf -- "$HOME/agsbx" || { echo "错误：部署目录未完全删除。"; exit 1; }
+# 只删除受管清册内的文件与空目录；未知内容保留并列出，不自动清理无归属记录的历史 agsb 目录。
+remove_managed_agsbx_dir || { echo "错误：部署目录受管内容未完全删除。"; exit 1; }
 for shortcut in "$HOME/bin/agsbx" /usr/local/bin/agsbx /usr/bin/agsbx; do
   if shortcut_is_owned "$shortcut"; then rm -f -- "$shortcut" || exit 1; fi
 done
-echo "卸载完成；未改动无归属记录的旧目录和 shell 配置。"
+echo "卸载完成；未改动无归属记录的旧目录、非受管内容和 shell 配置。"
 echo "欢迎继续使用 Airgosbx 小钢炮脚本 💣" && sleep 2
 showmode
 exit
@@ -17175,21 +18154,117 @@ showstats
 exit
 elif [ "$1" = "res" ]; then
 res_failed=0
-migrate_argo_persistent_startup || res_failed=1
-migrate_subscription_persistent_startup || res_failed=1
+res_argo_migration_ok=yes
+res_sub_migration_ok=yes
+res_sb_ok=yes
+res_xray_ok=yes
+res_caddy_ok=yes
+res_argo_ok=yes
+res_sub_ok=yes
+argo_temp_domain_changed=no
+old_argo_temp_domain=''
+new_argo_temp_domain=''
+migrate_argo_persistent_startup || { res_argo_migration_ok=no; res_failed=1; }
+migrate_subscription_persistent_startup || { res_sub_migration_ok=no; res_failed=1; }
 for component in sing-box xray caddy; do
   case "$component" in xray) cfg=xr.json; target=xray ;; sing-box) cfg=sb.json; target=sb ;; caddy) cfg=Caddyfile; target=caddy ;; esac
-  [ ! -s "$HOME/agsbx/$cfg" ] || kctl restart "$target" || res_failed=1
+  [ -s "$HOME/agsbx/$cfg" ] || continue
+  if ! kctl restart "$target"; then
+    res_failed=1
+    case "$component" in
+      sing-box) res_sb_ok=no ;;
+      xray) res_xray_ok=no ;;
+      caddy) res_caddy_ok=no ;;
+    esac
+  fi
 done
-# HTTPS 订阅验证依赖上面的 TLS 内核就绪；订阅收尾只校验已有证书，不调用证书申请函数。
-if [ "$res_failed" = 0 ]; then
-  restart_managed_subscription_http || res_failed=1
+# 先重启 Argo 并确认临时隧道新域名，以便后续按需同步刷新分享内容与订阅。
+if [ "$argo_persistent_mode" != none ]; then
+  argo_dep_core=$(argo_origin_core 2>/dev/null || true)
+  argo_dep_ready=no
+  case "$argo_dep_core" in
+    xray) [ "$res_xray_ok" = yes ] && argo_dep_ready=yes ;;
+    sing-box) [ "$res_sb_ok" = yes ] && argo_dep_ready=yes ;;
+    *) [ "$res_sb_ok" = yes ] && [ "$res_xray_ok" = yes ] && argo_dep_ready=yes ;;
+  esac
+  if [ "$res_argo_migration_ok" = yes ] && [ "$argo_dep_ready" = yes ]; then
+    if [ "$argo_persistent_mode" = temporary ]; then
+      old_argo_temp_domain=$(argo_extract_temp_domain 2>/dev/null || true)
+    fi
+    argo_restart_epoch=$(date +%s 2>/dev/null || true)
+    if ! stop_managed_service cloudflared || ! rep_restore_argo_runtime; then
+      res_argo_ok=no
+      res_failed=1
+    elif [ "$argo_persistent_mode" = temporary ]; then
+      argo_retry=0
+      while [ "$argo_retry" -lt 15 ]; do
+        new_argo_temp_domain=$(argo_extract_temp_domain "$argo_restart_epoch" 2>/dev/null || true)
+        [ -n "$new_argo_temp_domain" ] && break
+        sleep 1
+        argo_retry=$((argo_retry + 1))
+      done
+      if [ -n "$new_argo_temp_domain" ]; then
+        argo_active_temp_domain="$new_argo_temp_domain"
+        echo "临时 Argo 隧道已建立并分配域名：$new_argo_temp_domain（端到端连通性仍需客户端实测）。"
+        if [ "$new_argo_temp_domain" != "$old_argo_temp_domain" ] \
+          || { [ -s "$HOME/agsbx/jh.txt" ] && ! grep -Fq "$new_argo_temp_domain" "$HOME/agsbx/jh.txt" 2>/dev/null; }; then
+          argo_temp_domain_changed=yes
+        fi
+      else
+        echo "错误：临时 Argo 进程已启动，但在 15 秒内未获取到新的 trycloudflare.com 域名。"
+        res_argo_ok=no
+        res_failed=1
+      fi
+    fi
+  else
+    res_argo_ok=no
+    res_failed=1
+  fi
 fi
-if [ "$argo_persistent_mode" != none ] && [ "$res_failed" = 0 ]; then
-  stop_managed_service cloudflared || res_failed=1
-  [ "$res_failed" != 0 ] || rep_restore_argo_runtime || res_failed=1
+# HTTPS 订阅恢复仅依赖实际承载 sub-https-proxy 的 TLS 核心与订阅自身状态，不被无关组件失败牵连。
+sub_dep_core=$(subscription_tls_core 2>/dev/null || true)
+sub_dep_ready=no
+case "$sub_dep_core" in
+  xray) [ "$res_xray_ok" = yes ] && sub_dep_ready=yes ;;
+  sing-box) [ "$res_sb_ok" = yes ] && sub_dep_ready=yes ;;
+  *)
+    if [ "${subscription_persistent_present:-no}" != yes ]; then
+      sub_dep_ready=yes
+    elif [ "$res_sb_ok" = yes ] && [ "$res_xray_ok" = yes ]; then
+      sub_dep_ready=yes
+    fi ;;
+esac
+if [ "$argo_temp_domain_changed" = yes ]; then
+  res_refresh_tmp=$(mktemp) || { res_sub_ok=no; res_failed=1; }
+  if [ -n "${res_refresh_tmp:-}" ]; then
+    if [ "$res_sub_migration_ok" != yes ] || { [ "${subscription_persistent_present:-no}" = yes ] && [ "$sub_dep_ready" != yes ]; }; then
+      echo "提示：临时 Argo 域名已变更，但订阅依赖核心或状态未就绪，仅更新本地聚合文件并保持订阅关闭。"
+      res_sub_ok=no; res_failed=1
+      if ! cip refresh-local > "$res_refresh_tmp" 2>&1; then
+        grep -E '错误|警告' "$res_refresh_tmp" || tail -n 10 "$res_refresh_tmp"
+        res_failed=1
+      fi
+    else
+      if ! cip refresh > "$res_refresh_tmp" 2>&1; then
+        grep -E '错误|警告' "$res_refresh_tmp" || tail -n 10 "$res_refresh_tmp"
+        res_sub_ok=no; res_failed=1
+      else
+        echo "临时 Argo 域名已变更，已同步更新分享内容与订阅。"
+      fi
+    fi
+    rm -f -- "$res_refresh_tmp"
+  fi
+elif [ "$res_sub_migration_ok" = yes ] && [ "$sub_dep_ready" = yes ]; then
+  restart_managed_subscription_http || { res_sub_ok=no; res_failed=1; }
+elif [ "${subscription_persistent_present:-no}" = yes ]; then
+  echo "错误：承载订阅 TLS 的核心（${sub_dep_core:-未知}）或订阅状态未就绪，订阅保持关闭。"
+  res_sub_ok=no
+  res_failed=1
 fi
-[ "$res_failed" = 0 ] || { echo "重启未全部完成，请检查上方错误。"; exit 1; }
+if [ "$res_failed" != 0 ]; then
+  echo "重启未全部完成（sing-box=$res_sb_ok, xray=$res_xray_ok, caddy=$res_caddy_ok, argo=$res_argo_ok, subscription=$res_sub_ok），请检查上方错误。"
+  exit 1
+fi
 migrate_certificate_jobs || exit 1
 echo "所有已配置组件均已重启。"
 cip
