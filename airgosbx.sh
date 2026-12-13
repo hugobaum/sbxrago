@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.4 (261213)'
+AIRGOSBX_VERSION='v1.3.4 (261213.01)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -969,44 +969,79 @@ load_subscription_auth(){
   esac
 }
 
-prepare_subscription_auth(){
-  local mode="${1:-reuse}" token="${2:-}" path password selected_mode
-  export -n password 2>/dev/null || true
-  case "$mode" in reuse|publish) ;; *) return 1 ;; esac
-  for path in "$HOME/agsbx/sub_auth_mode" "$HOME/agsbx/sub_password" "$HOME/agsbx/sub_httpd.conf" "$HOME/agsbx/sub_format"; do
-    [ ! -L "$path" ] && { [ ! -e "$path" ] || [ -f "$path" ]; } || return 1
-  done
-  # res、开机和 rep 回滚只读取保存状态；不能因文件丢失而关闭认证或轮换密码。
-  if [ "$mode" = reuse ]; then
-    load_subscription_auth || { echo "错误：订阅密码保护状态缺失或不完整，拒绝自动改为免密码访问。"; return 1; }
-    if [ ! -e "$HOME/agsbx/sub_auth_mode" ]; then
-      atomic_text_file "$HOME/agsbx/sub_auth_mode" "$subscription_auth_mode" || return 1
+# 构造新版待发布绑定记录，将本轮 Token、保护模式、格式、凭据摘要与内容摘要绑定在一起。
+format_subscription_pending_record(){
+  printf 'AIRGOSBX_SUBSCRIPTION_PENDING_V1\ntoken=%s\nmode=%s\nformat=%s\nauth_sha256=%s\njhsub_sha256=%s\nclmi_sha256=%s' \
+    "$1" "$2" "$3" "$4" "$5" "$6"
+}
+
+# 解析 sub_publish_pending：兼容旧纯 Token 读取，新版 V1 严格校验全部绑定字段。
+# 返回 0=有效记录，1=文件不存在，2=格式、权限或类型异常。
+load_subscription_pending_record(){
+  local path="$HOME/agsbx/sub_publish_pending" line line_no=0
+  local kind='' token='' mode='' format='' auth='' jhsub='' clmi=''
+  local LC_ALL=C
+  export -n subscription_pending_kind subscription_pending_token subscription_pending_mode \
+    subscription_pending_format subscription_pending_auth_sha256 \
+    subscription_pending_jhsub_sha256 subscription_pending_clmi_sha256 2>/dev/null || true
+  subscription_pending_kind=''
+  subscription_pending_token=''
+  subscription_pending_mode=''
+  subscription_pending_format=''
+  subscription_pending_auth_sha256=''
+  subscription_pending_jhsub_sha256=''
+  subscription_pending_clmi_sha256=''
+  if [ ! -e "$path" ] && [ ! -L "$path" ]; then return 1; fi
+  [ -f "$path" ] && [ ! -L "$path" ] \
+    && [ "$(stat -c '%u:%a' "$path" 2>/dev/null)" = '0:600' ] || return 2
+  while IFS= read -r line || [ -n "$line" ]; do
+    line_no=$((line_no + 1))
+    [ "$line_no" -le 7 ] || return 2
+    if [ "$line_no" -eq 1 ]; then
+      if [ "$line" = AIRGOSBX_SUBSCRIPTION_PENDING_V1 ]; then
+        kind=v1
+      elif [[ "$line" =~ ^[A-Za-z0-9_-]{16,128}$ ]]; then
+        kind=legacy
+        token="$line"
+      else
+        return 2
+      fi
+      continue
     fi
+    [ "$kind" = v1 ] || return 2
+    case "$line" in
+      token=*) [ -z "$token" ] && [ -n "${line#token=}" ] && token=${line#token=} || return 2 ;;
+      mode=*) [ -z "$mode" ] && [ -n "${line#mode=}" ] && mode=${line#mode=} || return 2 ;;
+      format=*) [ -z "$format" ] && [ -n "${line#format=}" ] && format=${line#format=} || return 2 ;;
+      auth_sha256=*) [ -z "$auth" ] && [ -n "${line#auth_sha256=}" ] && auth=${line#auth_sha256=} || return 2 ;;
+      jhsub_sha256=*) [ -z "$jhsub" ] && [ -n "${line#jhsub_sha256=}" ] && jhsub=${line#jhsub_sha256=} || return 2 ;;
+      clmi_sha256=*) [ -z "$clmi" ] && [ -n "${line#clmi_sha256=}" ] && clmi=${line#clmi_sha256=} || return 2 ;;
+      *) return 2 ;;
+    esac
+  done < "$path"
+  if [ "$kind" = legacy ]; then
+    [ "$line_no" -eq 1 ] || return 2
+    subscription_pending_kind=legacy
+    subscription_pending_token="$token"
     return 0
   fi
-  selected_mode="${subauth:-no}"
-  case "$selected_mode" in yes|no) ;; *) return 1 ;; esac
-  # 新发布启用保护且留空时独立随机生成，不复用协议凭据或上一次订阅密码。
-  if [ "$selected_mode" = yes ]; then
-    if [ -n "${subpass:-}" ]; then password="$subpass"
-    else
-      password=$(openssl rand -hex 32) || return 1
-      [[ "$password" =~ ^[0-9a-f]{64}$ ]] || return 1
-    fi
-    valid_subscription_password "$password" || return 1
-    [ "$password" != "$token" ] || { echo "错误：订阅密码必须与订阅路径 Token 不同。"; return 1; }
-    atomic_text_file "$HOME/agsbx/sub_password" "$password" || return 1
-    atomic_text_file "$HOME/agsbx/sub_httpd.conf" "/:agsbx:$password" \
-      && atomic_text_file "$HOME/agsbx/sub_format" plain-pending-v1 || return 1
-  else
-    [ -z "${subpass:-}" ] || return 1
-    atomic_text_file "$HOME/agsbx/sub_httpd.conf" '# AIRGOSBX_SUBSCRIPTION_AUTH_DISABLED' || return 1
-    rm -f -- "$HOME/agsbx/sub_password" || return 1
-    atomic_text_file "$HOME/agsbx/sub_format" plain-v1 || return 1
-  fi
-  atomic_text_file "$HOME/agsbx/sub_auth_mode" "$selected_mode" || return 1
-  unset subpass
-  load_subscription_auth
+  [ "$kind" = v1 ] && [ "$line_no" -eq 7 ] || return 2
+  [[ "$token" =~ ^[A-Za-z0-9_-]{16,128}$ ]] || return 2
+  [[ "$jhsub" =~ ^[0-9a-f]{64}$ ]] || return 2
+  [ "$clmi" = none ] || [[ "$clmi" =~ ^[0-9a-f]{64}$ ]] || return 2
+  case "$mode" in
+    yes) [ "$format" = aes-v1 ] && [[ "$auth" =~ ^[0-9a-f]{64}$ ]] || return 2 ;;
+    no) [ "$format" = plain-v1 ] && [ "$auth" = none ] || return 2 ;;
+    *) return 2 ;;
+  esac
+  subscription_pending_kind=v1
+  subscription_pending_token="$token"
+  subscription_pending_mode="$mode"
+  subscription_pending_format="$format"
+  subscription_pending_auth_sha256="$auth"
+  subscription_pending_jhsub_sha256="$jhsub"
+  subscription_pending_clmi_sha256="$clmi"
+  return 0
 }
 
 subscription_gateway_wrapper(){
@@ -1026,16 +1061,6 @@ for saved in sub_auth_mode sub_format; do
   [ -f "$state/$saved" ] && [ ! -L "$state/$saved" ] && [ "$(stat -c '%u:%a' "$state/$saved")" = '0:600' ] || fail '503 Service Unavailable'
 done
 mode=$(cat "$state/sub_auth_mode"); format=$(cat "$state/sub_format")
-published=''
-for saved in sub_publish_pending subtoken.log; do
-  if [ -e "$state/$saved" ] || [ -L "$state/$saved" ]; then
-    [ -f "$state/$saved" ] && [ ! -L "$state/$saved" ] || fail '503 Service Unavailable'
-    published=$(cat "$state/$saved"); break
-  fi
-done
-[ "$published" = "$token" ] || fail '404 Not Found'
-payload="$root/$token/$file"
-[ -d "$root/$token" ] && [ ! -L "$root/$token" ] && [ -f "$payload" ] && [ ! -L "$payload" ] || fail '404 Not Found'
 encrypted=no
 if [ "$mode" = yes ]; then
   [ "$format" = aes-v1 ] || fail '503 Service Unavailable'
@@ -1043,6 +1068,92 @@ if [ "$mode" = yes ]; then
 elif [ "$mode" = no ]; then
   [ "$format" = plain-v1 ] || fail '503 Service Unavailable'
 else fail '503 Service Unavailable'; fi
+published=''
+pending_kind=''
+pending_mode=''
+pending_format=''
+pending_auth=''
+pending_jhsub=''
+pending_clmi=''
+if [ -e "$state/sub_publish_pending" ] || [ -L "$state/sub_publish_pending" ]; then
+  [ -f "$state/sub_publish_pending" ] && [ ! -L "$state/sub_publish_pending" ] \
+    && [ "$(stat -c '%u:%a' "$state/sub_publish_pending")" = '0:600' ] || fail '503 Service Unavailable'
+  line_no=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line_no=$((line_no + 1))
+    [ "$line_no" -le 7 ] || fail '503 Service Unavailable'
+    if [ "$line_no" -eq 1 ]; then
+      if [ "$line" = AIRGOSBX_SUBSCRIPTION_PENDING_V1 ]; then
+        pending_kind=v1
+      elif [[ "$line" =~ ^[A-Za-z0-9_-]{16,128}$ ]]; then
+        pending_kind=legacy
+        published="$line"
+      else
+        fail '503 Service Unavailable'
+      fi
+      continue
+    fi
+    [ "$pending_kind" = v1 ] || fail '503 Service Unavailable'
+    case "$line" in
+      token=*) [ -z "$published" ] && [ -n "${line#token=}" ] && published=${line#token=} || fail '503 Service Unavailable' ;;
+      mode=*) [ -z "$pending_mode" ] && [ -n "${line#mode=}" ] && pending_mode=${line#mode=} || fail '503 Service Unavailable' ;;
+      format=*) [ -z "$pending_format" ] && [ -n "${line#format=}" ] && pending_format=${line#format=} || fail '503 Service Unavailable' ;;
+      auth_sha256=*) [ -z "$pending_auth" ] && [ -n "${line#auth_sha256=}" ] && pending_auth=${line#auth_sha256=} || fail '503 Service Unavailable' ;;
+      jhsub_sha256=*) [ -z "$pending_jhsub" ] && [ -n "${line#jhsub_sha256=}" ] && pending_jhsub=${line#jhsub_sha256=} || fail '503 Service Unavailable' ;;
+      clmi_sha256=*) [ -z "$pending_clmi" ] && [ -n "${line#clmi_sha256=}" ] && pending_clmi=${line#clmi_sha256=} || fail '503 Service Unavailable' ;;
+      *) fail '503 Service Unavailable' ;;
+    esac
+  done < "$state/sub_publish_pending"
+  if [ "$pending_kind" = v1 ]; then
+    [ "$line_no" -eq 7 ] \
+      && [[ "$published" =~ ^[A-Za-z0-9_-]{16,128}$ ]] \
+      && [[ "$pending_jhsub" =~ ^[0-9a-f]{64}$ ]] \
+      && { [ "$pending_clmi" = none ] || [[ "$pending_clmi" =~ ^[0-9a-f]{64}$ ]]; } || fail '503 Service Unavailable'
+    if [ "$pending_mode" = yes ]; then
+      [ "$pending_format" = aes-v1 ] && [[ "$pending_auth" =~ ^[0-9a-f]{64}$ ]] || fail '503 Service Unavailable'
+    elif [ "$pending_mode" = no ]; then
+      [ "$pending_format" = plain-v1 ] && [ "$pending_auth" = none ] || fail '503 Service Unavailable'
+    else
+      fail '503 Service Unavailable'
+    fi
+    [ "$pending_mode" = "$mode" ] && [ "$pending_format" = "$format" ] || fail '503 Service Unavailable'
+  elif [ "$pending_kind" != legacy ] || [ "$line_no" -ne 1 ]; then
+    fail '503 Service Unavailable'
+  fi
+elif [ -e "$state/subtoken.log" ] || [ -L "$state/subtoken.log" ]; then
+  [ -f "$state/subtoken.log" ] && [ ! -L "$state/subtoken.log" ] || fail '503 Service Unavailable'
+  published=$(cat "$state/subtoken.log")
+fi
+[ "$published" = "$token" ] || fail '404 Not Found'
+payload="$root/$token/$file"
+[ -d "$root/$token" ] && [ ! -L "$root/$token" ] && [ -f "$payload" ] && [ ! -L "$payload" ] || fail '404 Not Found'
+if [ "$pending_kind" = v1 ]; then
+  if [ "$mode" = yes ]; then
+    [ -f "$state/sub_password" ] && [ ! -L "$state/sub_password" ] && [ "$(stat -c '%u:%a' "$state/sub_password")" = '0:600' ] || fail '503 Service Unavailable'
+    expected=$(cat "$state/sub_password")
+    [[ "$expected" =~ ^[A-Za-z0-9._~-]{16,128}$ ]] || fail '503 Service Unavailable'
+    auth_hash=$(printf '%s' "$expected" | sha256sum) || fail '503 Service Unavailable'
+    unset expected
+    [ "${auth_hash%% *}" = "$pending_auth" ] || fail '503 Service Unavailable'
+  else
+    [ ! -e "$state/sub_password" ] && [ ! -L "$state/sub_password" ] || fail '503 Service Unavailable'
+  fi
+  if [ "$file" = jhsub.txt ]; then wanted_hash="$pending_jhsub"
+  else
+    [ "$pending_clmi" != none ] || fail '503 Service Unavailable'
+    wanted_hash="$pending_clmi"
+  fi
+  actual_hash=$(sha256sum < "$payload") || fail '503 Service Unavailable'
+  [ "${actual_hash%% *}" = "$wanted_hash" ] || fail '503 Service Unavailable'
+elif [ "$pending_kind" = legacy ]; then
+  [ -f "$root/$token/httpd.conf" ] && [ ! -L "$root/$token/httpd.conf" ] \
+    && [ "$(stat -c '%u:%a' "$root/$token/httpd.conf")" = '0:600' ] || fail '503 Service Unavailable'
+  if [ "$mode" = yes ]; then
+    [ "$(cat "$root/$token/httpd.conf")" = '# AIRGOSBX_SUBSCRIPTION_CIPHER_V1' ] || fail '503 Service Unavailable'
+  else
+    [ "$(cat "$root/$token/httpd.conf")" = '# AIRGOSBX_SUBSCRIPTION_AUTH_DISABLED' ] || fail '503 Service Unavailable'
+  fi
+fi
 method=${REQUEST_METHOD:-}
 if [ "$method" = POST ]; then
   [ "$mode" = yes ] || fail '405 Method Not Allowed'
@@ -1059,6 +1170,14 @@ if [ "$method" = POST ]; then
   payload="$state/sub_plain/$token/$file"
   [ -d "$state/sub_plain" ] && [ ! -L "$state/sub_plain" ] && [ -d "$state/sub_plain/$token" ] && [ ! -L "$state/sub_plain/$token" ] \
     && [ -f "$payload" ] && [ ! -L "$payload" ] && [ "$(stat -c '%u:%a' "$payload")" = '0:600' ] || fail '503 Service Unavailable'
+  if [ "$pending_kind" = v1 ]; then
+    [ -f "$state/sub_plain/$token/password.sha256" ] && [ ! -L "$state/sub_plain/$token/password.sha256" ] \
+      && [ "$(stat -c '%u:%a' "$state/sub_plain/$token/password.sha256")" = '0:600' ] \
+      && [ "$(cat "$state/sub_plain/$token/password.sha256")" = "$pending_auth" ] \
+      && [ -f "$payload.cipher.sha256" ] && [ ! -L "$payload.cipher.sha256" ] \
+      && [ "$(stat -c '%u:%a' "$payload.cipher.sha256")" = '0:600' ] \
+      && [ "$(cat "$payload.cipher.sha256")" = "$wanted_hash" ] || fail '503 Service Unavailable'
+  fi
   encrypted=no
 elif [ "$method" != GET ] && [ "$method" != HEAD ]; then fail '405 Method Not Allowed'; fi
 size=$(wc -c < "$payload"); size=${size//[[:space:]]/}
@@ -1112,43 +1231,9 @@ subscription_plain_valid(){
   done
 }
 
-# 完整快照原子就位后才允许改写 Web 文件；中断后只从此快照继续，绝不二次加密。
-prepare_subscription_plain(){
-  local token="$1" directory="$HOME/agsbx/sub_plain/$1" stage file hash
-  case "$subscription_format" in
-    aes-preparing-v1|aes-v1) subscription_plain_valid "$token"; return $? ;;
-    basic-v1|plain-pending-v1) ;;
-    *) return 1 ;;
-  esac
-  # 此阶段 Web 仍是本轮原文；即使 Token/密码相同，也不能复用上一轮的私有快照。
-  if [ -e "$directory" ] || [ -L "$directory" ]; then
-    subscription_plain_valid "$token" no || return 1
-  fi
-  [ ! -L "$HOME/agsbx/sub_plain" ] || return 1
-  mkdir -p -m 700 "$HOME/agsbx/sub_plain" || return 1
-  [ "$(stat -c '%u:%a' "$HOME/agsbx/sub_plain")" = '0:700' ] || return 1
-  stage=$(mktemp -d "$HOME/agsbx/.subscription-plain.XXXXXX") || return 1
-  chmod 700 "$stage" || return 1
-  for file in jhsub.txt clmi.yaml; do
-    [ "$file" != clmi.yaml ] || [ -e "$HOME/websbx/$token/$file" ] || continue
-    [ -s "$HOME/websbx/$token/$file" ] \
-      && ip_policy_atomic_write "$stage/$file" 600 < "$HOME/websbx/$token/$file" \
-      && hash=$(sha256sum < "$stage/$file") \
-      && atomic_text_file "$stage/$file.sha256" "${hash%% *}" || { rm -rf -- "$stage"; return 1; }
-  done
-  hash=$(printf '%s' "$subscription_password" | sha256sum) \
-    && atomic_text_file "$stage/password.sha256" "${hash%% *}" \
-    && atomic_text_file "$stage/.complete" AIRGOSBX_SUBSCRIPTION_PLAIN_V1 || { rm -rf -- "$stage"; return 1; }
-  # 新快照完整后才替换旧目录；此时格式仍标记 Web 为原文，中断后可再次从本轮 Web 重建。
-  if [ -e "$directory" ] || [ -L "$directory" ]; then
-    subscription_plain_valid "$token" no && rm -rf -- "$directory" || { rm -rf -- "$stage"; return 1; }
-  fi
-  mv -- "$stage" "$directory" || { rm -rf -- "$stage"; return 1; }
-  subscription_plain_valid "$token"
-}
-
 encrypt_subscription_file(){
-  local source="$1" destination="$2" stage iv_hex hash
+  local source="$1" destination="$2" password="${3:-$subscription_password}" stage iv_hex hash
+  export -n password 2>/dev/null || true
   stage=$(mktemp -d "$HOME/agsbx/.subscription-cipher.XXXXXX") || return 1
   chmod 700 "$stage" || return 1
   # EVP_BytesToKey(MD5, no salt, count=1) 的 AES-128 key 即 MD5(password)；显式 IV 覆盖派生 IV。
@@ -1156,14 +1241,14 @@ encrypt_subscription_file(){
     || ! iv_hex=$(od -An -v -tx1 "$stage/iv" | tr -d '[:space:]') \
     || ! [[ "$iv_hex" =~ ^[0-9a-f]{32}$ ]] \
     || ! openssl enc -aes-128-cbc -nosalt -md md5 -iv "$iv_hex" -pass fd:3 \
-      -in "$source" -out "$stage/cipher" 3< <(printf '%s\n' "$subscription_password") 2>/dev/null \
+      -in "$source" -out "$stage/cipher" 3< <(printf '%s\n' "$password") 2>/dev/null \
     || ! cat "$stage/iv" "$stage/cipher" > "$stage/packed" \
     || ! openssl base64 -A -in "$stage/packed" -out "$stage/encoded" \
     || ! openssl base64 -d -A -in "$stage/encoded" -out "$stage/decoded" \
     || ! cmp -s "$stage/decoded" "$stage/packed" \
     || ! dd if="$stage/decoded" of="$stage/check-cipher" bs=1 skip=16 2>/dev/null \
     || ! openssl enc -d -aes-128-cbc -nosalt -md md5 -iv "$iv_hex" -pass fd:3 \
-      -in "$stage/check-cipher" -out "$stage/plain" 3< <(printf '%s\n' "$subscription_password") 2>/dev/null \
+      -in "$stage/check-cipher" -out "$stage/plain" 3< <(printf '%s\n' "$password") 2>/dev/null \
     || ! cmp -s "$stage/plain" "$source" \
     || ! chmod 600 "$stage/encoded" || ! mv -f -- "$stage/encoded" "$destination" \
     || ! hash=$(sha256sum < "$destination") \
@@ -1173,86 +1258,293 @@ encrypt_subscription_file(){
   rm -rf -- "$stage"
 }
 
-# 仅供已停止 HTTP 的发布、旧部署迁移及回滚使用；普通启动仍严格要求既有状态完整。
-prepare_subscription_http_tree(){
-  local mode="${1:-reuse}" token="${2:-}" directory candidate file
+# 校验 websbx 目录结构、单 Token 归属、httpd.conf 标记与加密快照一致性（不强制比对脚本哈希）。
+subscription_tree_payload_consistent(){
+  local expected_token="${1:-}" directory config token='' candidate file hash token_count=0
   subscription_tree_is_owned || return 1
-  [ -n "$token" ] || token=$(subscription_recovery_token) || return 1
-  [[ "$token" =~ ^[A-Za-z0-9_-]{16,128}$ ]] || return 1
-  prepare_subscription_auth "$mode" "$token" || return 1
-  chmod 700 "$HOME/websbx" || return 1
+  [ "$(stat -c '%u:%a' "$HOME/websbx" 2>/dev/null)" = '0:700' ] || return 1
+  [ -f "$HOME/websbx/.airgosbx-subscription" ] && [ ! -L "$HOME/websbx/.airgosbx-subscription" ] \
+    && [ "$(stat -c '%u' "$HOME/websbx/.airgosbx-subscription" 2>/dev/null)" = 0 ] \
+    && [ "$(cat "$HOME/websbx/.airgosbx-subscription" 2>/dev/null)" = AIRGOSBX_SUBSCRIPTION_V1 ] || return 1
+  if [ "$subscription_auth_mode" = yes ]; then
+    config='# AIRGOSBX_SUBSCRIPTION_CIPHER_V1'
+    [ "$subscription_format" = aes-v1 ] || return 1
+  elif [ "$subscription_auth_mode" = no ]; then
+    config='# AIRGOSBX_SUBSCRIPTION_AUTH_DISABLED'
+    [ "$subscription_format" = plain-v1 ] || return 1
+    [ ! -e "$HOME/agsbx/sub_password" ] && [ ! -L "$HOME/agsbx/sub_password" ] || return 1
+  else
+    return 1
+  fi
   for directory in "$HOME/websbx"/*; do
     [ -d "$directory" ] && [ ! -L "$directory" ] || continue
     candidate=${directory##*/}
     [ "$candidate" != cgi-bin ] || continue
-    [ "$candidate" = "$token" ] || { echo "错误：订阅目录含多个 Token，拒绝猜测迁移范围。"; return 1; }
+    [[ "$candidate" =~ ^[A-Za-z0-9_-]{16,128}$ ]] || return 1
+    token_count=$((token_count + 1))
+    token="$candidate"
   done
+  [ "$token_count" -eq 1 ] || return 1
+  [ -z "$expected_token" ] || [ "$token" = "$expected_token" ] || return 1
   directory="$HOME/websbx/$token"
-  chmod 700 "$directory" || return 1
-  if [ "$subscription_auth_mode" = yes ]; then
-    prepare_subscription_plain "$token" || return 1
-    atomic_text_file "$HOME/agsbx/sub_format" aes-preparing-v1 || return 1
-    for file in jhsub.txt clmi.yaml; do
-      [ "$file" != clmi.yaml ] || [ -e "$HOME/agsbx/sub_plain/$token/$file" ] || continue
-      encrypt_subscription_file "$HOME/agsbx/sub_plain/$token/$file" "$directory/$file" || return 1
-    done
-    atomic_text_file "$directory/httpd.conf" '# AIRGOSBX_SUBSCRIPTION_CIPHER_V1' \
-      && atomic_text_file "$HOME/agsbx/sub_httpd.conf" '# AIRGOSBX_SUBSCRIPTION_CIPHER_V1' || return 1
-  else
-    atomic_text_file "$directory/httpd.conf" '# AIRGOSBX_SUBSCRIPTION_AUTH_DISABLED' \
-      && atomic_text_file "$HOME/agsbx/sub_format" plain-v1 || return 1
+  [ "$(stat -c '%u:%a' "$directory" 2>/dev/null)" = '0:700' ] \
+    && [ -f "$directory/jhsub.txt" ] && [ ! -L "$directory/jhsub.txt" ] && [ -s "$directory/jhsub.txt" ] \
+    && [ "$(stat -c '%u' "$directory/jhsub.txt" 2>/dev/null)" = 0 ] \
+    && [ -f "$directory/httpd.conf" ] && [ ! -L "$directory/httpd.conf" ] \
+    && [ "$(stat -c '%u:%a' "$directory/httpd.conf" 2>/dev/null)" = '0:600' ] \
+    && [ "$(cat "$directory/httpd.conf" 2>/dev/null)" = "$config" ] || return 1
+  if [ -e "$directory/clmi.yaml" ] || [ -L "$directory/clmi.yaml" ]; then
+    [ -f "$directory/clmi.yaml" ] && [ ! -L "$directory/clmi.yaml" ] && [ -s "$directory/clmi.yaml" ] \
+      && [ "$(stat -c '%u' "$directory/clmi.yaml" 2>/dev/null)" = 0 ] || return 1
   fi
+  if [ "$subscription_auth_mode" = yes ]; then
+    subscription_plain_valid "$token" || return 1
+    for file in jhsub.txt clmi.yaml; do
+      if [ ! -e "$HOME/agsbx/sub_plain/$token/$file" ]; then
+        [ ! -e "$directory/$file" ] && [ ! -L "$directory/$file" ] || return 1
+        continue
+      fi
+      [ -f "$directory/$file" ] && [ ! -L "$directory/$file" ] \
+        && [ "$(stat -c '%u:%a' "$directory/$file" 2>/dev/null)" = '0:600' ] || return 1
+      hash=$(sha256sum < "$directory/$file") || return 1
+      [ "${hash%% *}" = "$(cat "$HOME/agsbx/sub_plain/$token/$file.cipher.sha256" 2>/dev/null)" ] || return 1
+    done
+  fi
+}
+
+# 兼容旧纯 Token sub_publish_pending：仅当整套保护标记、浏览页与密文校验均已完成时才允许继续收尾。
+subscription_legacy_pending_consistent(){
+  local token="$1" page_line
+  subscription_tree_payload_consistent "$token" || return 1
+  subscription_cgi_tree_owned && [ -f "$HOME/websbx/cgi-bin/sub" ] || return 1
+  subscription_browser_page_owned || return 1
+  page_line=$(sed -n '3p' "$HOME/websbx/index.html" 2>/dev/null) || return 1
+  case "$page_line" in
+    *"data-protected=\"$subscription_auth_mode\""*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# 校对待发布记录与磁盘实况一致性；返回 0=完全一致，1=无待发布记录，2=损坏或不一致（fail-closed）。
+subscription_verify_pending_state(){
+  local token="$1" pending_status hash
+  if load_subscription_pending_record; then :
+  else
+    pending_status=$?
+    [ "$pending_status" -eq 1 ] && return 1
+    return 2
+  fi
+  [ "$subscription_pending_token" = "$token" ] || return 2
+  if [ "$subscription_pending_kind" = legacy ]; then
+    subscription_legacy_pending_consistent "$token" || return 2
+    return 0
+  fi
+  [ "$subscription_pending_mode" = "$subscription_auth_mode" ] \
+    && [ "$subscription_pending_format" = "$subscription_format" ] || return 2
+  if [ "$subscription_pending_mode" = yes ]; then
+    hash=$(printf '%s' "$subscription_password" | sha256sum) || return 2
+    [ "${hash%% *}" = "$subscription_pending_auth_sha256" ] || return 2
+  else
+    [ "$subscription_pending_auth_sha256" = none ] || return 2
+  fi
+  subscription_tree_payload_consistent "$token" || return 2
+  hash=$(sha256sum < "$HOME/websbx/$token/jhsub.txt") || return 2
+  [ "${hash%% *}" = "$subscription_pending_jhsub_sha256" ] || return 2
+  if [ "$subscription_pending_clmi_sha256" = none ]; then
+    [ ! -e "$HOME/websbx/$token/clmi.yaml" ] && [ ! -L "$HOME/websbx/$token/clmi.yaml" ] || return 2
+  else
+    [ -f "$HOME/websbx/$token/clmi.yaml" ] && [ ! -L "$HOME/websbx/$token/clmi.yaml" ] \
+      && [ -s "$HOME/websbx/$token/clmi.yaml" ] || return 2
+    hash=$(sha256sum < "$HOME/websbx/$token/clmi.yaml") || return 2
+    [ "${hash%% *}" = "$subscription_pending_clmi_sha256" ] || return 2
+  fi
+  return 0
+}
+
+subscription_build_pending_from_live(){
+  local token="$1" auth_hash='none' jhsub_hash clmi_hash='none' hash
+  subscription_tree_payload_consistent "$token" || return 1
+  if [ "$subscription_auth_mode" = yes ]; then
+    hash=$(printf '%s' "$subscription_password" | sha256sum) || return 1
+    auth_hash="${hash%% *}"
+  fi
+  hash=$(sha256sum < "$HOME/websbx/$token/jhsub.txt") || return 1
+  jhsub_hash="${hash%% *}"
+  if [ -e "$HOME/websbx/$token/clmi.yaml" ]; then
+    hash=$(sha256sum < "$HOME/websbx/$token/clmi.yaml") || return 1
+    clmi_hash="${hash%% *}"
+  fi
+  format_subscription_pending_record \
+    "$token" "$subscription_auth_mode" "$subscription_format" "$auth_hash" "$jhsub_hash" "$clmi_hash"
+}
+
+# 仅刷新网关包装器、处理脚本与浏览页，不改动已验证的密文/正文或认证凭据。
+subscription_refresh_managed_endpoints(){
   atomic_text_file "$HOME/websbx/.airgosbx-subscription" AIRGOSBX_SUBSCRIPTION_V1 || return 1
   [ ! -L "$HOME/websbx/cgi-bin" ] || return 1
-  mkdir -p -m 700 "$HOME/websbx/cgi-bin" || return 1
+  mkdir -p -m 700 "$HOME/websbx/cgi-bin" && chmod 700 "$HOME/websbx/cgi-bin" || return 1
   subscription_gateway_wrapper | ip_policy_atomic_write "$HOME/websbx/cgi-bin/sub" 700 || return 1
   subscription_gateway_handler | ip_policy_atomic_write "$HOME/agsbx/sub_gateway.sh" 600 || return 1
   subscription_browser_page | ip_policy_atomic_write "$HOME/websbx/index.html" 600 || return 1
-  if [ "$subscription_auth_mode" = yes ]; then
-    atomic_text_file "$HOME/agsbx/sub_format" aes-v1 || return 1
+}
+
+# 在私有暂存区完成认证、原文快照、加密与网关/浏览页准备后，先写 V1 待发布绑定记录再整组切换。
+stage_and_switch_subscription_tree(){
+  local mode="${1:-reuse}" token="${2:-}" source_dir="${3:-}"
+  local path selected_mode password='' target_format target_httpd_conf
+  local auth_hash jhsub_hash clmi_hash='none' pending_record stage file hash
+  export -n password 2>/dev/null || true
+  case "$mode" in reuse|publish) ;; *) return 1 ;; esac
+  [[ "$token" =~ ^[A-Za-z0-9_-]{16,128}$ ]] || return 1
+  [ -d "$source_dir" ] && [ ! -L "$source_dir" ] \
+    && [ -f "$source_dir/jhsub.txt" ] && [ ! -L "$source_dir/jhsub.txt" ] && [ -s "$source_dir/jhsub.txt" ] || return 1
+  if [ -e "$source_dir/clmi.yaml" ] || [ -L "$source_dir/clmi.yaml" ]; then
+    [ -f "$source_dir/clmi.yaml" ] && [ ! -L "$source_dir/clmi.yaml" ] && [ -s "$source_dir/clmi.yaml" ] || return 1
   fi
-  subscription_http_tree_valid
+  for path in "$HOME/agsbx/sub_auth_mode" "$HOME/agsbx/sub_password" "$HOME/agsbx/sub_httpd.conf" \
+    "$HOME/agsbx/sub_format" "$HOME/agsbx/sub_gateway.sh" "$HOME/agsbx/sub_publish_pending"; do
+    [ ! -L "$path" ] && { [ ! -e "$path" ] || [ -f "$path" ]; } || return 1
+  done
+  if [ -e "$HOME/websbx" ] || [ -L "$HOME/websbx" ]; then
+    subscription_tree_is_owned || { echo "错误：websbx 目录含有非受管内容，已保留。" >&2; return 1; }
+  fi
+  if [ "$mode" = reuse ]; then
+    load_subscription_auth || { echo "错误：订阅密码保护状态缺失或不完整，拒绝自动改为免密码访问。"; return 1; }
+    selected_mode="$subscription_auth_mode"
+    password="$subscription_password"
+  else
+    selected_mode="${subauth:-no}"
+    case "$selected_mode" in yes|no) ;; *) return 1 ;; esac
+    # 新发布启用保护且留空时独立随机生成，不复用协议凭据或上一次订阅密码。
+    if [ "$selected_mode" = yes ]; then
+      if [ -n "${subpass:-}" ]; then password="$subpass"
+      else
+        password=$(openssl rand -hex 32) || return 1
+        [[ "$password" =~ ^[0-9a-f]{64}$ ]] || return 1
+      fi
+      valid_subscription_password "$password" || return 1
+      [ "$password" != "$token" ] || { echo "错误：订阅密码必须与订阅路径 Token 不同。"; return 1; }
+    else
+      [ -z "${subpass:-}" ] || return 1
+    fi
+  fi
+  if [ "$selected_mode" = yes ]; then
+    valid_subscription_password "$password" || return 1
+    if [ -e "$HOME/agsbx/sub_plain" ] || [ -L "$HOME/agsbx/sub_plain" ]; then
+      [ -d "$HOME/agsbx/sub_plain" ] && [ ! -L "$HOME/agsbx/sub_plain" ] \
+        && [ "$(stat -c '%u:%a' "$HOME/agsbx/sub_plain" 2>/dev/null)" = '0:700' ] || return 1
+      if [ -e "$HOME/agsbx/sub_plain/$token" ] || [ -L "$HOME/agsbx/sub_plain/$token" ]; then
+        subscription_plain_valid "$token" no || return 1
+      fi
+    fi
+    target_format=aes-v1
+    target_httpd_conf='# AIRGOSBX_SUBSCRIPTION_CIPHER_V1'
+    hash=$(printf '%s' "$password" | sha256sum) || return 1
+    auth_hash="${hash%% *}"
+  else
+    target_format=plain-v1
+    target_httpd_conf='# AIRGOSBX_SUBSCRIPTION_AUTH_DISABLED'
+    auth_hash='none'
+  fi
+  stage=$(mktemp -d "$HOME/agsbx/.subscription-stage.XXXXXX") || return 1
+  if ! chmod 700 "$stage" \
+    || ! mkdir -m 700 "$stage/websbx" "$stage/websbx/$token" "$stage/websbx/cgi-bin" "$stage/state" \
+    || ! chmod 700 "$stage/websbx" "$stage/websbx/$token" "$stage/websbx/cgi-bin" "$stage/state"; then
+    rm -rf -- "$stage"; return 1
+  fi
+  if [ "$selected_mode" = yes ]; then
+    if ! mkdir -p -m 700 "$stage/sub_plain/$token" || ! chmod 700 "$stage/sub_plain" "$stage/sub_plain/$token"; then
+      rm -rf -- "$stage"; return 1
+    fi
+    for file in jhsub.txt clmi.yaml; do
+      [ "$file" != clmi.yaml ] || [ -e "$source_dir/$file" ] || continue
+      if ! ip_policy_atomic_write "$stage/sub_plain/$token/$file" 600 < "$source_dir/$file" \
+        || ! [ -s "$stage/sub_plain/$token/$file" ] \
+        || ! hash=$(sha256sum < "$stage/sub_plain/$token/$file") \
+        || ! atomic_text_file "$stage/sub_plain/$token/$file.sha256" "${hash%% *}" \
+        || ! encrypt_subscription_file "$stage/sub_plain/$token/$file" "$stage/websbx/$token/$file" "$password"; then
+        rm -rf -- "$stage"; return 1
+      fi
+    done
+    if ! atomic_text_file "$stage/sub_plain/$token/password.sha256" "$auth_hash" \
+      || ! atomic_text_file "$stage/sub_plain/$token/.complete" AIRGOSBX_SUBSCRIPTION_PLAIN_V1 \
+      || ! atomic_text_file "$stage/state/sub_password" "$password"; then
+      rm -rf -- "$stage"; return 1
+    fi
+  else
+    for file in jhsub.txt clmi.yaml; do
+      [ "$file" != clmi.yaml ] || [ -e "$source_dir/$file" ] || continue
+      if ! ip_policy_atomic_write "$stage/websbx/$token/$file" 600 < "$source_dir/$file" \
+        || ! [ -s "$stage/websbx/$token/$file" ]; then
+        rm -rf -- "$stage"; return 1
+      fi
+    done
+  fi
+  if ! atomic_text_file "$stage/websbx/$token/httpd.conf" "$target_httpd_conf" \
+    || ! atomic_text_file "$stage/websbx/.airgosbx-subscription" AIRGOSBX_SUBSCRIPTION_V1 \
+    || ! { subscription_gateway_wrapper | ip_policy_atomic_write "$stage/websbx/cgi-bin/sub" 700; } \
+    || ! { subscription_gateway_handler | ip_policy_atomic_write "$stage/state/sub_gateway.sh" 600; } \
+    || ! { { subscription_auth_mode="$selected_mode"; subscription_browser_page; } | ip_policy_atomic_write "$stage/websbx/index.html" 600; } \
+    || ! atomic_text_file "$stage/state/sub_httpd.conf" "$target_httpd_conf" \
+    || ! atomic_text_file "$stage/state/sub_format" "$target_format" \
+    || ! atomic_text_file "$stage/state/sub_auth_mode" "$selected_mode"; then
+    rm -rf -- "$stage"; return 1
+  fi
+  hash=$(sha256sum < "$stage/websbx/$token/jhsub.txt") || { rm -rf -- "$stage"; return 1; }
+  jhsub_hash="${hash%% *}"
+  if [ -e "$stage/websbx/$token/clmi.yaml" ]; then
+    hash=$(sha256sum < "$stage/websbx/$token/clmi.yaml") || { rm -rf -- "$stage"; return 1; }
+    clmi_hash="${hash%% *}"
+  fi
+  pending_record=$(format_subscription_pending_record \
+    "$token" "$selected_mode" "$target_format" "$auth_hash" "$jhsub_hash" "$clmi_hash") \
+    || { rm -rf -- "$stage"; return 1; }
+  # 全部私有暂存产物准备完成后，再停服、写入绑定记录并整组切换，杜绝半途错配旧认证。
+  if ! stop_subscription_http || ! neutralize_subscription_persistent_startup \
+    || ! atomic_text_file "$HOME/agsbx/sub_publish_pending" "$pending_record"; then
+    rm -rf -- "$stage"; return 1
+  fi
+  if [ "$selected_mode" = yes ]; then
+    if [ ! -e "$HOME/agsbx/sub_plain" ]; then
+      mkdir -p -m 700 "$HOME/agsbx/sub_plain" && chmod 700 "$HOME/agsbx/sub_plain" || { rm -rf -- "$stage"; return 1; }
+    fi
+    [ -d "$HOME/agsbx/sub_plain" ] && [ ! -L "$HOME/agsbx/sub_plain" ] \
+      && [ "$(stat -c '%u:%a' "$HOME/agsbx/sub_plain" 2>/dev/null)" = '0:700' ] || { rm -rf -- "$stage"; return 1; }
+    if [ -e "$HOME/agsbx/sub_plain/$token" ] || [ -L "$HOME/agsbx/sub_plain/$token" ]; then
+      subscription_plain_valid "$token" no && rm -rf -- "$HOME/agsbx/sub_plain/$token" || { rm -rf -- "$stage"; return 1; }
+    fi
+    mv -- "$stage/sub_plain/$token" "$HOME/agsbx/sub_plain/$token" || { rm -rf -- "$stage"; return 1; }
+    mv -f -- "$stage/state/sub_password" "$HOME/agsbx/sub_password" || { rm -rf -- "$stage"; return 1; }
+  else
+    rm -f -- "$HOME/agsbx/sub_password" || { rm -rf -- "$stage"; return 1; }
+  fi
+  if ! mv -f -- "$stage/state/sub_httpd.conf" "$HOME/agsbx/sub_httpd.conf" \
+    || ! mv -f -- "$stage/state/sub_format" "$HOME/agsbx/sub_format" \
+    || ! mv -f -- "$stage/state/sub_auth_mode" "$HOME/agsbx/sub_auth_mode" \
+    || ! mv -f -- "$stage/state/sub_gateway.sh" "$HOME/agsbx/sub_gateway.sh" \
+    || ! remove_subscription_tree; then
+    rm -rf -- "$stage"; return 1
+  fi
+  [ "${rep_mode:-no}" != yes ] || rep_websbx_touched=yes
+  if ! mv -- "$stage/websbx" "$HOME/websbx"; then
+    rm -rf -- "$stage"; return 1
+  fi
+  rm -rf -- "$stage" || true
+  [ "$mode" != publish ] || unset subpass
+  load_subscription_auth || return 1
+  subscription_http_tree_valid "$token" || return 1
+  subscription_verify_pending_state "$token"
 }
 
 # 不允许“公开根配置 + 缺失或过期子目录规则”成为可启动状态。
 subscription_http_tree_valid(){
-  local directory config token file hash
-  subscription_tree_is_owned && load_subscription_auth || return 1
-  [ "$(stat -c '%u:%a' "$HOME/websbx")" = '0:700' ] || return 1
+  local expected_token="${1:-}"
+  load_subscription_auth || return 1
+  subscription_tree_payload_consistent "$expected_token" || return 1
   subscription_browser_page_valid || return 1
-  if [ "$subscription_auth_mode" = yes ]; then
-    config='# AIRGOSBX_SUBSCRIPTION_CIPHER_V1'
-    [ "$subscription_format" = aes-v1 ] || return 1
-  else
-    config='# AIRGOSBX_SUBSCRIPTION_AUTH_DISABLED'
-  fi
   subscription_cgi_tree_owned \
     && subscription_managed_script_valid "$HOME/websbx/cgi-bin/sub" subscription_gateway_wrapper \
-    && subscription_managed_script_valid "$HOME/agsbx/sub_gateway.sh" subscription_gateway_handler 600 || return 1
-  for directory in "$HOME/websbx"/*; do
-    [ -d "$directory" ] && [ ! -L "$directory" ] || continue
-    token=${directory##*/}
-    [ "$token" != cgi-bin ] || continue
-    [[ "$token" =~ ^[A-Za-z0-9_-]{16,128}$ ]] || return 1
-    [ "$(stat -c '%u:%a' "$directory" 2>/dev/null)" = '0:700' ] \
-      && [ -s "$directory/jhsub.txt" ] \
-      && [ -f "$directory/httpd.conf" ] && [ ! -L "$directory/httpd.conf" ] \
-      && [ "$(stat -c '%u:%a' "$directory/httpd.conf" 2>/dev/null)" = '0:600' ] \
-      && [ "$(cat "$directory/httpd.conf")" = "$config" ] || return 1
-    if [ "$subscription_auth_mode" = yes ]; then
-      subscription_plain_valid "$token" || return 1
-      for file in jhsub.txt clmi.yaml; do
-        if [ ! -e "$HOME/agsbx/sub_plain/$token/$file" ]; then
-          [ ! -e "$directory/$file" ] && [ ! -L "$directory/$file" ] || return 1
-          continue
-        fi
-        [ -f "$directory/$file" ] && [ ! -L "$directory/$file" ] \
-          && [ "$(stat -c '%u:%a' "$directory/$file")" = '0:600' ] || return 1
-        hash=$(sha256sum < "$directory/$file") || return 1
-        [ "${hash%% *}" = "$(cat "$HOME/agsbx/sub_plain/$token/$file.cipher.sha256")" ] || return 1
-      done
-    fi
-  done
+    && subscription_managed_script_valid "$HOME/agsbx/sub_gateway.sh" subscription_gateway_handler 600
 }
 
 # 仅接受受管的订阅文件；旧部署的两个固定符号链接仍可读取，其他链接和额外文件拒绝恢复。
@@ -1276,15 +1568,21 @@ subscription_payload_valid(){
 
 # 返回 0=可恢复且输出 token，1=未配置订阅，2=状态异常。不得把失败发布当作未启用。
 subscription_recovery_token(){
-  local state token='' entry candidate
-  for state in sub_publish_pending subtoken.log; do
-    if [ -e "$HOME/agsbx/$state" ] || [ -L "$HOME/agsbx/$state" ]; then
-      [ -f "$HOME/agsbx/$state" ] && [ ! -L "$HOME/agsbx/$state" ] || return 2
-      token=$(cat "$HOME/agsbx/$state") || return 2
-      subscription_payload_valid "$token" || return 2
-      printf '%s' "$token"; return 0
-    fi
-  done
+  local token='' entry candidate pending_status
+  if load_subscription_pending_record; then
+    token="$subscription_pending_token"
+    subscription_payload_valid "$token" || return 2
+    printf '%s' "$token"; return 0
+  else
+    pending_status=$?
+    [ "$pending_status" -eq 1 ] || return 2
+  fi
+  if [ -e "$HOME/agsbx/subtoken.log" ] || [ -L "$HOME/agsbx/subtoken.log" ]; then
+    [ -f "$HOME/agsbx/subtoken.log" ] && [ ! -L "$HOME/agsbx/subtoken.log" ] || return 2
+    token=$(cat "$HOME/agsbx/subtoken.log") || return 2
+    subscription_payload_valid "$token" || return 2
+    printf '%s' "$token"; return 0
+  fi
   [ -e "$HOME/websbx" ] || [ -L "$HOME/websbx" ] || return 1
   subscription_tree_is_owned || return 2
   # 兼容旧版在写 subtoken.log 前失败的部署；只能收养唯一、完整且没有额外内容的订阅目录。
@@ -1303,10 +1601,25 @@ subscription_recovery_token(){
 
 # 初装与 res 共用发布收尾；只使用已有文件和证书，不重新生成协议、轮换密码或申请证书。
 complete_subscription_publish(){
-  local token="$1" port file source_root
-  subscription_payload_valid "$token" && load_subscription_auth || return 1
+  local token="$1" port file source_root pending_status pending_record
+  subscription_payload_valid "$token" && load_subscription_auth \
+    && subscription_http_tree_valid "$token" || return 1
+  if subscription_verify_pending_state "$token"; then
+    if [ "$subscription_pending_kind" = legacy ]; then
+      pending_record=$(subscription_build_pending_from_live "$token") || return 1
+      atomic_text_file "$HOME/agsbx/sub_publish_pending" "$pending_record" || return 1
+    fi
+  else
+    pending_status=$?
+    if [ "$pending_status" -eq 1 ]; then
+      pending_record=$(subscription_build_pending_from_live "$token") || return 1
+      atomic_text_file "$HOME/agsbx/sub_publish_pending" "$pending_record" || return 1
+    else
+      echo "错误：待发布订阅记录与当前文件或凭据不一致，拒绝完成发布并保持关闭。"
+      return 1
+    fi
+  fi
   port=$(cat "$HOME/agsbx/subport_real.log") && valid_port "$port" || return 1
-  atomic_text_file "$HOME/agsbx/sub_publish_pending" "$token" || return 1
   stop_subscription_http && neutralize_subscription_persistent_startup || return 1
   if ! start_subscription_http "$port" || ! verify_subscription_https "$token"; then
     stop_subscription_http || true
@@ -1368,7 +1681,15 @@ start_subscription_http(){
   local port="$1" binary pid attempt failure='' subscription_http_error=''
   valid_port "$port" || { echo "错误：订阅监听端口无效。"; return 1; }
   load_subscription_auth || { echo "错误：订阅密码保护状态缺失或异常，拒绝启动；请核对保存状态或用完整参数执行 rep 并明确指定 subauth。"; return 1; }
-  subscription_http_tree_valid || return 1
+  if [ -e "$HOME/agsbx/sub_publish_pending" ] || [ -L "$HOME/agsbx/sub_publish_pending" ]; then
+    if ! load_subscription_pending_record || ! subscription_verify_pending_state "$subscription_pending_token"; then
+      echo "错误：待发布订阅记录与当前文件或凭据不一致，拒绝启动订阅服务。"
+      return 1
+    fi
+    subscription_http_tree_valid "$subscription_pending_token" || return 1
+  else
+    subscription_http_tree_valid || return 1
+  fi
   if subscription_http_managed_is_running; then
     subscription_http_is_running "$port" && subscription_http_responds "$port" && return 0
     stop_subscription_http || return 1
@@ -1411,7 +1732,8 @@ write_subscription_http_autostart(){
     declare -f valid_subscription_password load_subscription_auth subscription_browser_page \
       subscription_browser_page_owned subscription_browser_page_valid subscription_gateway_wrapper \
       subscription_gateway_handler subscription_managed_script_valid subscription_cgi_tree_owned \
-      subscription_tree_is_owned subscription_plain_valid subscription_http_tree_valid || exit 1
+      subscription_tree_is_owned subscription_plain_valid subscription_tree_payload_consistent \
+      subscription_http_tree_valid || exit 1
     cat <<'AIRGOSBX_HTTP_START'
 state="$HOME/agsbx"
 root="$HOME/websbx"
@@ -1420,7 +1742,7 @@ root="$HOME/websbx"
 token=$(cat "$state/subtoken.log")
 [[ "$token" =~ ^[A-Za-z0-9_-]{16,128}$ ]] || exit 1
 [ -s "$root/$token/jhsub.txt" ] || exit 1
-subscription_http_tree_valid || exit 1
+subscription_http_tree_valid "$token" || exit 1
 port=$(cat "$state/subport_real.log")
 [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$((10#$port))" -ge 1 ] && [ "$((10#$port))" -le 65535 ] || exit 1
 unset subscription_password
@@ -1495,7 +1817,8 @@ start_restored_subscription_http(){
 }
 
 migrate_subscription_persistent_startup(){
-  local mode="${1:-restart}" port query_status token was_persistent=no was_pending=no
+  local mode="${1:-restart}" query_status token was_persistent=no was_pending=no
+  local pending_record source_stage directory candidate token_count=0
   case "$mode" in restart|restore) ;; *) return 1 ;; esac
   subscription_persistent_present=no
   if [ -e "$HOME/agsbx/sub_publish_pending" ] || [ -L "$HOME/agsbx/sub_publish_pending" ]; then was_pending=yes; fi
@@ -1528,24 +1851,84 @@ migrate_subscription_persistent_startup(){
   else
     query_status=$?
     if [ "$query_status" = 1 ] && [ "$was_persistent" = no ] && ! subscription_http_managed_is_running; then return 0; fi
-    echo "错误：订阅保存状态不完整或目录存在歧义，未将它当作未启用订阅。"
+    if [ "$was_pending" = yes ] || [ "$was_persistent" = yes ] || subscription_http_managed_is_running; then
+      stop_subscription_http || true
+      neutralize_subscription_persistent_startup || true
+    fi
+    echo "错误：订阅保存状态不完整或目录存在歧义，已保持关闭；请带完整部署参数执行 rep 并明确指定 subauth=y 或 subauth=n。"
     return 1
   fi
   subscription_persistent_present=yes
-  if [ "$mode" = restart ] || [ ! -s "$HOME/agsbx/subtoken.log" ]; then
-    atomic_text_file "$HOME/agsbx/sub_publish_pending" "$token" || return 1
-  fi
   stop_subscription_http || return 1
   neutralize_subscription_persistent_startup || {
     echo "错误：订阅 HTTP 已停止，但无法禁用旧启动项；修复启动项前请勿重启 VPS。"
     return 1
   }
-  # 待发布状态必须保留当时的密码；缺失时明确失败，不能在恢复中擅自替换手填密码。
-  if [ "$was_pending" = yes ] || [ ! -s "$HOME/agsbx/subtoken.log" ]; then
-    load_subscription_auth || { echo "错误：待发布订阅的认证状态缺失或异常。"; return 1; }
+  load_subscription_auth || {
+    echo "错误：订阅密码保护状态缺失或异常，已保持关闭；请带完整部署参数执行 rep 并明确指定 subauth=y 或 subauth=n。"
+    return 1
+  }
+  # 待发布状态必须证明本轮模式、格式、凭据与内容完全一致；任何混用或缺失均保持关闭。
+  if [ "$was_pending" = yes ]; then
+    if subscription_verify_pending_state "$token"; then
+      if ! subscription_http_tree_valid "$token"; then
+        subscription_refresh_managed_endpoints || return 1
+      fi
+      if [ "$subscription_pending_kind" = legacy ]; then
+        pending_record=$(subscription_build_pending_from_live "$token") || return 1
+        atomic_text_file "$HOME/agsbx/sub_publish_pending" "$pending_record" || return 1
+      fi
+      subscription_http_tree_valid "$token" && subscription_verify_pending_state "$token" || return 1
+      return 0
+    fi
+    echo "错误：检测到上次订阅发布在切换保护模式、密码或内容中途异常中断，无法证明当前文件与预期凭据一致，已保持关闭；请带完整部署参数执行 rep 并明确指定 subauth=y 或 subauth=n。"
+    return 1
   fi
-  prepare_subscription_http_tree || return 1
-  port=$(cat "$HOME/agsbx/subport_real.log" 2>/dev/null)
+  # 无待发布记录时仅接受已完成现代格式或旧版稳态格式，拒绝来历不明的中间过渡态。
+  case "$subscription_format" in
+    plain-pending-v1|aes-preparing-v1)
+      echo "错误：检测到未完成的旧版订阅过渡状态，无法确认保护模式与内容一致性，已保持关闭；请带完整部署参数执行 rep 并明确指定 subauth=y 或 subauth=n。"
+      return 1 ;;
+  esac
+  if subscription_tree_payload_consistent "$token"; then
+    pending_record=$(subscription_build_pending_from_live "$token") || return 1
+    atomic_text_file "$HOME/agsbx/sub_publish_pending" "$pending_record" || return 1
+    if ! subscription_http_tree_valid "$token"; then
+      subscription_refresh_managed_endpoints || return 1
+    fi
+    subscription_http_tree_valid "$token" && subscription_verify_pending_state "$token" || return 1
+    return 0
+  fi
+  # 已为加密格式但校验失败时绝不把 Web 文件当作明文重加密，直接保持关闭。
+  if [ "$subscription_auth_mode" = yes ] && [ "$subscription_format" != basic-v1 ]; then
+    echo "错误：已加密订阅目录或私有快照校验失败，拒绝重复加密，已保持关闭；请带完整部署参数执行 rep 并明确指定 subauth=y 或 subauth=n。"
+    return 1
+  fi
+  # 兼容旧版稳态部署（basic-v1 或旧版免密目录/符号链接）：在私有暂存区完成迁移并写入 V1 绑定记录后再切换。
+  for directory in "$HOME/websbx"/*; do
+    [ -d "$directory" ] && [ ! -L "$directory" ] || continue
+    candidate=${directory##*/}
+    [ "$candidate" != cgi-bin ] || continue
+    [ "$candidate" = "$token" ] || { echo "错误：订阅目录含多个 Token，拒绝猜测迁移范围。"; return 1; }
+    token_count=$((token_count + 1))
+  done
+  [ "$token_count" -eq 1 ] || return 1
+  source_stage=$(mktemp -d "$HOME/agsbx/.subscription-src.XXXXXX") || return 1
+  if ! chmod 700 "$source_stage" \
+    || ! ip_policy_atomic_write "$source_stage/jhsub.txt" 600 < "$HOME/websbx/$token/jhsub.txt" \
+    || ! [ -s "$source_stage/jhsub.txt" ]; then
+    rm -rf -- "$source_stage"; return 1
+  fi
+  if [ -e "$HOME/websbx/$token/clmi.yaml" ]; then
+    if ! ip_policy_atomic_write "$source_stage/clmi.yaml" 600 < "$HOME/websbx/$token/clmi.yaml" \
+      || ! [ -s "$source_stage/clmi.yaml" ]; then
+      rm -rf -- "$source_stage"; return 1
+    fi
+  fi
+  if ! stage_and_switch_subscription_tree reuse "$token" "$source_stage"; then
+    rm -rf -- "$source_stage"; return 1
+  fi
+  rm -rf -- "$source_stage" || true
   return 0
 }
 
@@ -3379,6 +3762,8 @@ HOPPING_INITED='' HOPPING_RESTORE_ONLY=no
 v4v6_ip_probed='' v4v6_geo_probed='' v4v6_probed=''
 mieru_inputs_configured=no mieru_port_preset=no mieru_user_preset=no mieru_pass_preset=no mieru_transport_preset=no
 port_plan_file='' argo_persistent_mode=none subscription_core='' sxname=''
+subscription_pending_kind='' subscription_pending_token='' subscription_pending_mode='' subscription_pending_format=''
+subscription_pending_auth_sha256='' subscription_pending_jhsub_sha256='' subscription_pending_clmi_sha256=''
 [ -z "${vlpt+x}" ] || vlp=yes
 [ -z "${vmpt+x}" ] || { vmp=yes; vmag=yes; }
 [ -z "${vwpt+x}" ] || { vwp=yes; vmag=yes; }
@@ -5692,26 +6077,26 @@ append_node_link(){
 }
 
 publish_node_outputs(){
-  local stage token="$subtoken"
+  local source_stage token="$subtoken"
   if [ "$sub" = yes ]; then
     subscription_certificate_host >/dev/null || return 1
     [[ "$token" =~ ^[A-Za-z0-9_-]{16,128}$ ]] || return 1
-    stage=$(mktemp -d "$HOME/agsbx/.subscription.XXXXXX") || return 1
-    mkdir -m 700 "$stage/$token" || { rm -rf -- "$stage"; return 1; }
-    printf '%s\n' AIRGOSBX_SUBSCRIPTION_V1 > "$stage/.airgosbx-subscription" \
-      && printf '%s' "$node_links" > "$stage/$token/jhsub.txt" || { rm -rf -- "$stage"; return 1; }
-    if [ -n "$clash_config" ]; then printf '%s\n' "$clash_config" > "$stage/$token/clmi.yaml" || { rm -rf -- "$stage"; return 1; }; fi
-    # 在替换前持久化待发布状态；失败后 res 可以恢复，开机助手不会启动未完成发布的服务。
-    if ! stop_subscription_http || ! neutralize_subscription_persistent_startup \
-      || ! atomic_text_file "$HOME/agsbx/sub_publish_pending" "$token" \
-      || ! remove_subscription_tree; then
-      rm -rf -- "$stage"; return 1
+    [ -n "$node_links" ] || return 1
+    source_stage=$(mktemp -d "$HOME/agsbx/.subscription-src.XXXXXX") || return 1
+    if ! chmod 700 "$source_stage" \
+      || ! { printf '%s' "$node_links" | ip_policy_atomic_write "$source_stage/jhsub.txt" 600; }; then
+      rm -rf -- "$source_stage"; return 1
     fi
-    [ "${rep_mode:-no}" != yes ] || rep_websbx_touched=yes
-    if ! mv -- "$stage" "$HOME/websbx"; then
-      rm -rf -- "$stage"; return 1
+    if [ -n "$clash_config" ]; then
+      if ! { printf '%s\n' "$clash_config" | ip_policy_atomic_write "$source_stage/clmi.yaml" 600; }; then
+        rm -rf -- "$source_stage"; return 1
+      fi
     fi
-    prepare_subscription_http_tree publish "$token" || return 1
+    # 在私有暂存区完成认证与加密，再写入 V1 待发布绑定记录并整组切换。
+    if ! stage_and_switch_subscription_tree publish "$token" "$source_stage"; then
+      rm -rf -- "$source_stage"; return 1
+    fi
+    rm -rf -- "$source_stage" || true
     complete_subscription_publish "$token"
     return $?
   fi
@@ -15694,7 +16079,8 @@ rep_old_deployment_has_subscription(){
   for state_path in "$HOME/agsbx/subtoken.log" "$HOME/agsbx/sub_publish_pending" \
     "$HOME/agsbx/subport.log" "$HOME/agsbx/subport_real.log" \
     "$HOME/agsbx/sub_auth_mode" "$HOME/agsbx/sub_password" \
-    "$HOME/agsbx/sub_httpd.conf" "$HOME/agsbx/sub_gateway.sh" \
+    "$HOME/agsbx/sub_format" "$HOME/agsbx/sub_httpd.conf" \
+    "$HOME/agsbx/sub_gateway.sh" "$HOME/agsbx/sub_http_start.sh" \
     "$HOME/agsbx/sub_helper.sh" "$HOME/agsbx/sub_plain"; do
     if [ -e "$state_path" ] || [ -L "$state_path" ]; then
       return 0
@@ -16677,6 +17063,11 @@ if [ "$sub" = yes ] && [ "$subauth_requested" = no ] && [ -z "$subpass" ]; then
     "$HOME/agsbx/subtoken.log" "$HOME/agsbx/sub_publish_pending" "$HOME/websbx"; do
     if [ -e "$subscription_state_path" ] || [ -L "$subscription_state_path" ]; then
       load_subscription_auth || { echo "错误：旧订阅保护状态不完整；请用完整部署参数执行 rep，并明确指定 subauth=y 或 subauth=n。"; exit 1; }
+      if [ -e "$HOME/agsbx/sub_publish_pending" ] || [ -L "$HOME/agsbx/sub_publish_pending" ]; then
+        load_subscription_pending_record \
+          && subscription_verify_pending_state "$subscription_pending_token" \
+          || { echo "错误：检测到未完成或状态不一致的订阅发布记录；请用完整部署参数执行 rep，并明确指定 subauth=y 或 subauth=n。"; exit 1; }
+      fi
       subauth="$subscription_auth_mode"
       unset subscription_password
       break
