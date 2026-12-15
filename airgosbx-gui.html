@@ -8,7 +8,7 @@
     参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
     修改 showvars、协议归属、secp、warp、rep 或 URL 生成规则时，
     同时核对 PROTOCOLS、XRAY_PROFILES、FIELDS、collect、savedCommandPlan 和 validate。
-    GUI 版本：v1.3.4 (261212.01)。XHTTP_DEFAULTS_VERSION 与 BUILD.presetVersion 仅在默认参数变化时更新。
+    GUI 版本：v1.3.5 (261214)。XHTTP_DEFAULTS_VERSION 与 BUILD.presetVersion 仅在默认参数变化时更新。
     发布前须核对配套脚本是否已同步到 GitHub main；存在未发布接口变更时 remoteAligned 保持 false。
     无外部资源、请求、遥测或自动持久化。
     页面只生成文本，不执行命令。选择“对照脚本”时只读取用户明确选择的文件。
@@ -165,8 +165,8 @@
     .field input:not([type=checkbox]):disabled,.field select:disabled,.field textarea:disabled{background:var(--sunken);border-color:var(--line);color:var(--faint);cursor:not-allowed}
     .field [aria-invalid=true]:not([type=checkbox]),.port[aria-invalid=true]{border-color:var(--danger)!important}
     .field-error{font-size:12px;color:var(--danger)!important;line-height:1.6}
-    .check-field{display:flex;flex-direction:row;align-items:center;gap:10px;min-height:42px;font-size:13.5px;cursor:pointer}
-    #show-secrets{width:17px;height:17px;margin:0;accent-color:var(--accent);flex-shrink:0}
+    .check-field{display:flex;flex-direction:row;align-items:center;gap:10px;min-height:42px;font-size:13.5px}
+    #show-secrets{width:17px;height:17px;margin:0;accent-color:var(--accent);flex-shrink:0;cursor:pointer}
     .check-field .field-label{display:flex;justify-content:flex-start;gap:6px}.wide{grid-column:1/-1}
     .form-grid .check-field{display:grid;grid-template-columns:42px minmax(0,1fr);align-items:start;gap:4px 10px;align-content:start}
     .form-grid .check-field .field-label{min-height:24px;align-items:center}
@@ -187,6 +187,7 @@
     /* 折叠说明 */
     details{margin-top:16px;border-top:1px solid var(--line);padding-top:10px}
     summary{cursor:pointer;font-size:13px;min-height:38px;padding:7px 0;color:var(--accent-text)}
+    summary:not(.core-heading):not(.tree-heading):not(.reference-heading){width:fit-content;max-width:100%}
     details>.form-grid{margin-top:12px}
     .explanation{margin-top:8px;border:0;padding-top:0}
     .explanation>summary{font-weight:500}
@@ -534,8 +535,8 @@
     .field input:not([type=checkbox]):disabled,.field select:disabled,.field textarea:disabled,.protocol .port:disabled{background:var(--soft);border-color:var(--line);color:var(--muted);cursor:not-allowed;opacity:1}
     .field [aria-invalid=true]:not([type=checkbox]),.port[aria-invalid=true]{border-color:var(--red)!important}
     .field-error{font-size:11px;color:var(--red)!important;line-height:1.6}
-    .check-field{display:flex;flex-direction:row;align-items:center;gap:10px;min-height:42px;font-size:13px;cursor:pointer}
-    #show-secrets{width:18px;height:18px;margin:0;accent-color:var(--accent);flex-shrink:0}
+    .check-field{display:flex;flex-direction:row;align-items:center;gap:10px;min-height:42px;font-size:13px}
+    #show-secrets{width:18px;height:18px;margin:0;accent-color:var(--accent);flex-shrink:0;cursor:pointer}
     .check-field .field-label{display:flex;justify-content:flex-start;gap:6px}.wide{grid-column:1/-1}
     .form-grid .check-field{display:grid;grid-template-columns:42px minmax(0,1fr);align-items:start;gap:4px 10px;align-content:start}
     .form-grid .check-field .field-label{min-height:24px;align-items:center}
@@ -551,6 +552,7 @@
     .list-toolbar .tools{gap:2px}.list-toolbar button{font-size:11px}
     details{margin-top:16px;border-top:1px solid var(--line);padding-top:10px}
     summary{cursor:pointer;font-size:12px;min-height:40px;padding:7px 0;color:var(--accent)}
+    summary:not(.core-heading):not(.tree-heading):not(.reference-heading){width:fit-content;max-width:100%}
     details>.form-grid{margin-top:12px}
     .explanation{margin-top:8px;border:0;padding-top:0}
     .explanation>summary{font-weight:600}
@@ -1017,8 +1019,8 @@
     .field input:not([type=checkbox]):disabled,.field select:disabled,.field textarea:disabled{background:var(--tonal);border-color:var(--line);color:var(--faint);cursor:not-allowed}
     .field [aria-invalid=true]:not([type=checkbox]),.port[aria-invalid=true]{border-color:var(--danger)!important}
     .field-error{font-size:12px;color:var(--danger)!important;line-height:1.6}
-    .check-field{display:flex;flex-direction:row;align-items:center;gap:10px;min-height:42px;font-size:13.5px;cursor:pointer}
-    #show-secrets{width:18px;height:18px;margin:0;accent-color:var(--accent-strong);flex-shrink:0}
+    .check-field{display:flex;flex-direction:row;align-items:center;gap:10px;min-height:42px;font-size:13.5px}
+    #show-secrets{width:18px;height:18px;margin:0;accent-color:var(--accent-strong);flex-shrink:0;cursor:pointer}
     .check-field .field-label{display:flex;justify-content:flex-start;gap:6px}.wide{grid-column:1/-1}
     .form-grid .check-field{display:grid;grid-template-columns:42px minmax(0,1fr);align-items:start;gap:4px 10px;align-content:start}
     .form-grid .check-field .field-label{min-height:24px;align-items:center}
@@ -1039,6 +1041,7 @@
     /* 折叠说明 */
     details{margin-top:16px;border-top:1px solid var(--line);padding-top:10px}
     summary{cursor:pointer;font-size:13px;min-height:38px;padding:7px 0;color:var(--accent-text);font-weight:500}
+    summary:not(.core-heading):not(.tree-heading):not(.reference-heading){width:fit-content;max-width:100%}
     details>.form-grid{margin-top:12px}
     .explanation{margin-top:8px;border:0;padding-top:0}
     .explanation>summary{font-weight:500}
@@ -1300,7 +1303,7 @@
       </g>
     </svg><svg class="brand-mark-claude" viewBox="0 0 32 32" focusable="false"><path d="M16 3.5v9M16 19.5v9M3.5 16h9M19.5 16h9M7.2 7.2l6.1 6.1M18.7 18.7l6.1 6.1M24.8 7.2l-6.1 6.1M13.3 18.7l-6.1 6.1" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg><svg class="brand-mark-gemini" viewBox="0 0 32 32" focusable="false"><defs><clipPath id="gemini-star-clip"><path d="M16 2C16 10 22 16 30 16C22 16 16 22 16 30C16 22 10 16 2 16C10 16 16 10 16 2Z"/></clipPath><radialGradient id="g-spark-red" cx="15" cy="3" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#ea4335"/><stop offset="40%" stop-color="#ea4335"/><stop offset="100%" stop-color="#ea4335" stop-opacity="0"/></radialGradient><radialGradient id="g-spark-yellow" cx="3" cy="17" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#fbbc04"/><stop offset="42%" stop-color="#fbbc04"/><stop offset="100%" stop-color="#fbbc04" stop-opacity="0"/></radialGradient><radialGradient id="g-spark-green" cx="17" cy="29" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#34a853"/><stop offset="42%" stop-color="#34a853"/><stop offset="100%" stop-color="#34a853" stop-opacity="0"/></radialGradient><radialGradient id="g-spark-blue" cx="29" cy="15" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#4285f4"/><stop offset="44%" stop-color="#4285f4"/><stop offset="100%" stop-color="#4285f4" stop-opacity="0"/></radialGradient></defs><g class="gemini-star-fill" clip-path="url(#gemini-star-clip)"><rect width="32" height="32" fill="#4285f4"/><rect width="32" height="32" fill="url(#g-spark-red)"/><rect width="32" height="32" fill="url(#g-spark-yellow)"/><rect width="32" height="32" fill="url(#g-spark-green)"/><rect width="32" height="32" fill="url(#g-spark-blue)"/></g><path class="gemini-star-hc" fill="none" d="M16 2C16 10 22 16 30 16C22 16 16 22 16 30C16 22 10 16 2 16C10 16 16 10 16 2Z"/></svg></div><div><div class="eyebrow">AirGoSBX / Workbench</div><h1>配置工作台</h1><p class="meta">配置连接，生成 VPS 命令。</p></div></div>
     <div class="tools">
-      <span id="build-version" class="meta">v1.3.4 (261212.01) · 离线单文件</span>
+      <span id="build-version" class="meta">v1.3.5 (261214) · 离线单文件</span>
       <div class="ui-preferences">
         <label class="ui-preference" for="ui-style"><span>风格</span><select id="ui-style" autocomplete="off"><option value="claude" data-ui-raw>Claude</option><option value="gpt" data-ui-raw>GPT</option><option value="gemini" data-ui-raw>Gemini</option></select></label>
         <label class="ui-preference" for="ui-language"><span>语言</span><select id="ui-language" autocomplete="off"><option value="zh" data-ui-raw>简体中文</option><option value="en" data-ui-raw>English</option></select></label>
@@ -1369,7 +1372,7 @@
         <div class="reference-body">
           <p class="section-description">脚本与 GUI 的维护对照</p><p class="intro">页面以当前工作区脚本为依据；HTML 不会自动读取磁盘或远端代码。</p>
           <div class="table-wrap"><table class="help-table"><thead><tr><th>功能位置</th><th>脚本入口</th><th>GUI 同步点</th></tr></thead><tbody><tr><td>协议及所属核心</td><td><code>showvars / ins</code></td><td>协议清单、能力标记、核心推导</td></tr><tr><td>Xray 扩展</td><td><code>各入口的 extra / mode / fm 变量</code></td><td>按协议默认方案、FM 组合与独立调参</td></tr><tr><td>XDRIVE 云存储</td><td><code>xdrive / xdriveservice / xdrivefolder / xdriveauthfile / xdriveclientfolder</code></td><td>后端与路径校验、条件字段、专用 JSON、命令往返</td></tr><tr><td>CDN / Argo</td><td><code>cdnym / argo / agn / agk</code></td><td>接入条件、端口、隧道绑定</td></tr><tr><td>出站</td><td><code>warp / secpN / securlN / secuotN</code></td><td>B1–B16 的目标、独立范围及 WARP 出站互斥；兼容旧版单 B</td></tr><tr><td>订阅</td><td><code>sub / subauth / subpt / subid / subpass / res</code></td><td>独立密码保护开关、路径 Token、手填或 VPS 独立随机密码、已有保护模式恢复</td></tr><tr><td>命令生成与还原</td><td><code>环境变量与管理命令</code></td><td>字段映射、引用转义、旧版通用参数继承</td></tr><tr><td>生命周期</td><td><code>rep / del / upx / ups …</code></td><td>操作清单、参数过滤、影响说明</td></tr></tbody></table></div>
-          <p class="note">覆盖范围：常用部署、证书、订阅、出站和管理入口。XDNS / XICMP 使用 Xray ≥26.7.28 的专用配置；XDRIVE 要求两端核心包含 2026-09-19 合并的官方实现，v26.9.9 不支持。这三类入口使用完整客户端 JSON，不加入通用订阅。XDRIVE 不监听公网端口，Google Drive 模式的 JSON 含云盘凭据，脚本仅提示路径。目录中标为不可配置的核心字段未接入脚本，内部证书续期和跳跃规则恢复命令由脚本管理。端口占用、服务归属、证书和真实连通性须在 VPS 检查。</p><p class="note">对照功能只提取你选择的脚本中的变量声明与帮助条目，不执行、不上传。它能提示变量清单差异，不能代替调用逻辑审查。</p><div class="tools" style="margin-top:14px"><label class="file-label">选择 airgosbx.sh 对照<input id="source-file" class="visually-hidden" type="file" accept=".sh,text/plain"></label><button id="clear-compare" type="button" class="text-button">清除对照</button></div><p id="sync-result" class="sync-result" role="status">GUI 版本：v1.3.4 (261212.01)；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。</p>
+          <p class="note">覆盖范围：常用部署、证书、订阅、出站和管理入口。XDNS / XICMP 使用 Xray ≥26.7.28 的专用配置；XDRIVE 要求两端核心包含 2026-09-19 合并的官方实现，v26.9.9 不支持。这三类入口使用完整客户端 JSON，不加入通用订阅。XDRIVE 不监听公网端口，Google Drive 模式的 JSON 含云盘凭据，脚本仅提示路径。目录中标为不可配置的核心字段未接入脚本，内部证书续期和跳跃规则恢复命令由脚本管理。端口占用、服务归属、证书和真实连通性须在 VPS 检查。</p><p class="note">对照功能只提取你选择的脚本中的变量声明与帮助条目，不执行、不上传。它能提示变量清单差异，不能代替调用逻辑审查。</p><div class="tools" style="margin-top:14px"><label class="file-label">选择 airgosbx.sh 对照<input id="source-file" class="visually-hidden" type="file" accept=".sh,text/plain"></label><button id="clear-compare" type="button" class="text-button">清除对照</button></div><p id="sync-result" class="sync-result" role="status">GUI 版本：v1.3.5 (261214)；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。</p>
         </div>
       </details>
     </main>
@@ -1387,7 +1390,7 @@
         <p id="command-hint" class="command-hint"></p>
         <div class="command-actions">
           <div id="command-generate-actions" aria-hidden="false">
-            <label class="check-field"><input id="show-secrets" type="checkbox">在预览中显示凭据</label>
+            <div class="check-field"><input id="show-secrets" type="checkbox" aria-labelledby="show-secrets-label"><span id="show-secrets-label">在预览中显示凭据</span></div>
             <button id="copy-command" type="button" class="primary" disabled>复制完整命令</button>
             <p id="copy-status" class="copy-status" role="status" aria-live="polite"></p>
           </div>
@@ -1409,7 +1412,7 @@
 <script>
 /* 配置清单集中在这里，避免表单、架构图与命令生成各自维护一套名称。 */
 'use strict';
-const BUILD = {version:'v1.3.4 (261212.01)',presetVersion:'V26.09.08.1',remoteAligned:true, source:'https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh', schema:'通用字段基线：Xray v26.3.27；XDNS/XICMP：v26.7.28；XDRIVE：须包含 2026-09-19 合并的官方实现，v26.9.9 不支持'};
+const BUILD = {version:'v1.3.5 (261214)',presetVersion:'V26.09.08.1',remoteAligned:true, source:'https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh', schema:'通用字段基线：Xray v26.3.27；XDNS/XICMP：v26.7.28；XDRIVE：须包含 2026-09-19 合并的官方实现，v26.9.9 不支持'};
 const OPERATIONS = [
   ['cert','维护已有证书（cert）'],
   ['install','安装 / 创建节点'],['rep','重建协议配置（rep）'],['restore-ip','恢复原 IP 策略'],['list','显示节点（list）'],['status','资源与流量（status）'],['check','环境与依赖检测（check）'],['update','更新脚本（update）'],['res','重启代理与隧道（res）'],['start','启动核心（start）'],['stop','停止核心（stop）'],['restart','重启核心（restart）'],['reload','重载配置（reload）'],['upx','升级 Xray（upx）'],['ups','升级 Sing-box（ups）'],['upm','升级 Mita（upm）'],['downx','降级 Xray（downx）'],['downs','降级 Sing-box（downs）'],['del','卸载（del）'],['vars','查看变量（vars）'],['cmds','查看命令（cmds）'],['help','完整帮助（help）']
@@ -2210,7 +2213,7 @@ function makeExtension(key){
 function makeField(key){
   const spec=FIELDS[key];
   if(['masks','extra'].includes(spec.type))return makeExtension(key);
-  const wrap=node('label',spec.type==='checkbox'?'field check-field':'field');wrap.dataset.field=key;
+  const wrap=node(spec.type==='checkbox'?'div':'label',spec.type==='checkbox'?'field check-field':'field');wrap.dataset.field=key;
   const title=node('span','field-label');title.append(parameterLabel(spec.label,spec.side));if(!UI_ONLY.has(key))title.append(node('code','',key));
   let input;
   if(spec.options){input=node('select');for(const [v,label] of spec.options){const option=node('option','',label);option.value=v;input.append(option);}}
@@ -2221,7 +2224,7 @@ function makeField(key){
   input.id=key;input.name=key;
   if(/^secuot\d*$/.test(key)){wrap.hidden=true;input.disabled=true;}
   if(/^securl\d*$/.test(key))wrap.classList.add('wide');
-  if(spec.type==='checkbox'){input.checked=Boolean(spec.value);wrap.append(input,title);}else{input.value=spec.value??'';wrap.append(title,input);}
+  if(spec.type==='checkbox'){title.id='label-'+key;input.setAttribute('aria-labelledby',title.id);input.checked=Boolean(spec.value);wrap.append(input,title);}else{input.value=spec.value??'';wrap.append(title,input);}
   if(spec.help){const help=node('small','',spec.help);help.id='help-'+key;input.setAttribute('aria-describedby',help.id);wrap.append(help);}
   if(key==='scriptURL'){const preview=node('small');preview.id='script-url-preview';preview.hidden=true;preview.setAttribute('role','status');input.setAttribute('aria-describedby',(input.getAttribute('aria-describedby')||'')+' '+preview.id);wrap.append(preview);}
   if(/^securl\d+$/.test(key)){const summary=node('small');summary.id='secondary-summary-'+key.slice(6);summary.hidden=true;summary.setAttribute('role','status');input.setAttribute('aria-describedby',(input.getAttribute('aria-describedby')||'')+' '+summary.id);wrap.append(summary);}
@@ -3600,7 +3603,7 @@ function update(){
     }
   }
   text('source-hint',source==='local'?(!BUILD.remoteAligned?'当前接口尚未发布，请先将配套脚本放到 VPS。':'')+'使用 VPS 上与此 GUI 配套的脚本文件。安装时优先复制它作为 agsbx 快捷命令；agsbxurl 控制后续更新与下载回退来源。':source==='repo'?(BUILD.remoteAligned?'默认使用 GitHub main 的配套脚本。下载和执行发生在 VPS，页面只生成命令文本。':'当前工作区接口尚未发布，请使用配套的 VPS 本地脚本或指定来源。'):source==='custom'?'解析后的脚本 URL 会同时传入 agsbxurl，保持本次执行与后续快捷命令来源一致。页面不访问这个地址。':'执行 VPS 上已有的 agsbx。请确认已安装脚本包含本页所使用的变量。');
-  text('operation-hint',op==='rep'?'rep 会停止并重建所选非 Caddy 协议，保留已有 Naive/Caddy；未开订阅时保留证书，无证书时可首次自签。开启订阅必须复用 CA 或申请 IP / 域名证书，相关文件纳入回滚。本页按密码保护开关显式生成 subauth=y 或 n，请确认选择。未选协议可能移除。路径和 SOCKS 凭据会重新生成，请重新导入节点。已有 Naive 二级链路不支持此重建方式。':op==='cert'?'维护已有证书，不重建协议、不删除账户。Caddy 手动尝试最多 60 秒，失败后停止受管进程并关闭开机启动。ACME 沿用原账户续期，最多 600 秒，并遵守 CA 限流等待时间。平时保留客户端原有的更早续期安排；若仍未续期，脚本会在到期前 7 天（IP 短期证书为 24 小时）的下限之前预留巡检时间，主动续期，同一域名或 IP 每 6 小时最多补充尝试一次。失败后退出，不新建后台重试进程；返回“无需续期”时可恢复已有有效证书。成功后继续自动续期。':op==='restore-ip'?'仅用于已有部署：生成 ipv=空值 的恢复命令。按 VPS 保存的快照恢复网络策略；快照不完整时脚本会停止并提示人工处理。':op==='install'?'用于首次安装；开始部署前会准备 agsbx 管理入口，证书失败可先用 cert 维护，避免卸载重装。已有部署变更协议请选 rep。执行时可能安装依赖、下载核心、修改 VPS 服务与系统网络设置，页面只生成文本。':op==='res'?'res 重启已配置的 Xray / Sing-box / Caddy、Argo 与订阅服务；不包含 Mita。保留已有可信状态的保护开关和密码，旧 HTTP Basic 保护会迁移为内容加密；迁移后用 agsbx list 查看新的订阅 URL，并配置客户端解密密码。缺少认证状态的旧订阅须通过 rep 明确选择。此操作不传入部署表单中的 subauth 或 subpass。':op==='reload'?'Xray 与 Sing-box 的 reload 都会执行配置预检后的重启，并检查监听；连接会短暂中断。Caddy 保留原生重载；all 不包含 Mita，显式指定 Mita 时会先同步 mita.json 再执行原生热重载。':op==='upm'?'升级由 Airgosbx 管理的 Mita 系统包（留空取官方最新正式版）；保留已有 Mieru 配置并在原为运行状态时恢复代理与监听检查。':op==='check'?'只读检测 VPS 配置、时钟同步、脚本依赖缺失/当前版本/本地源更新状态，以及 OpenSSL 与 OpenSSH 版本和后量子能力；不安装依赖，不修改系统或现有部署，未安装前也可运行。':op==='update'?'update 只更新脚本，不修改运行配置、密码保护模式或订阅内容；二级出站变更需重新配置。':op==='del'?'卸载操作的影响发生在执行命令的 VPS 上。':'管理已有部署；协议表单中的选择不会附加到这条命令。');
+  text('operation-hint',op==='rep'?'rep 会停止并重建所选非 Caddy 协议，保留已有 Naive/Caddy；未开订阅时保留证书，无证书时可首次自签。开启订阅必须复用 CA 或申请 IP / 域名证书，相关文件纳入回滚。本页按密码保护开关显式生成 subauth=y 或 n，请确认选择。未选协议可能移除。路径和 SOCKS 凭据会重新生成，请重新导入节点。已有 Naive 二级链路不支持此重建方式。':op==='cert'?'维护已有证书，不重建协议、不删除账户。Caddy 手动尝试最多 60 秒，失败后停止受管进程并关闭开机启动。ACME 沿用原账户续期，最多 600 秒，并遵守 CA 限流等待时间。平时保留客户端原有的更早续期安排；若仍未续期，脚本会在到期前 7 天（IP 短期证书为 24 小时）的下限之前预留巡检时间，主动续期，同一域名或 IP 每 6 小时最多补充尝试一次。失败后退出，不新建后台重试进程；返回“无需续期”时可恢复已有有效证书。成功后继续自动续期。':op==='restore-ip'?'仅用于已有部署：生成 ipv=空值 的恢复命令。按 VPS 保存的快照恢复系统网络策略；快照不完整时脚本会停止并提示人工处理。若已配置内核仍沿用旧监听地址或 DNS 策略，脚本会列出受影响组件并提示使用 agsbx rep 重建同步。':op==='list'?'只读显示已部署节点与订阅链接（默认仅探测基本公网地址，不阻塞于第三方地理 API；如需多来源 IP 诊断可在 VPS 运行 agsbx list full）。':op==='install'?'用于首次安装；开始部署前会准备 agsbx 管理入口，证书失败可先用 cert 维护，避免卸载重装。已有部署变更协议请选 rep。执行时可能安装依赖、下载核心、修改 VPS 服务与系统网络设置，页面只生成文本。':op==='res'?'res 重启已配置的 Xray / Sing-box / Caddy、Argo 与订阅服务；不包含 Mita。保留已有可信状态的保护开关和密码，旧 HTTP Basic 保护会迁移为内容加密；迁移后用 agsbx list 查看新的订阅 URL，并配置客户端解密密码。缺少认证状态的旧订阅须通过 rep 明确选择。此操作不传入部署表单中的 subauth 或 subpass。':op==='reload'?'Xray 与 Sing-box 的 reload 都会执行配置预检后的重启，并检查监听；连接会短暂中断。Caddy 保留原生重载；all 不包含 Mita，显式指定 Mita 时仅在代理 RUNNING 且无端口/协议/监听地址等不可热重载变更时执行原生热重载，并同步状态与订阅。':op==='upm'?'升级由 Airgosbx 管理的 Mita 系统包（留空取官方最新正式版）；升级前备份配置与服务状态，升级后按原开机自启、daemon 在线与代理 RUNNING/IDLE 状态恢复并完成版本与监听验收。':op==='check'?'默认执行本机只读环境检查（零外网请求），涵盖 VPS 配置、本机全局地址、DNS、时钟同步、脚本依赖与本地源更新状态，以及 OpenSSL/OpenSSH 版本和后量子能力；支持 agsbx check basic（基本部署检查）与 agsbx check full（完整网络与多来源 IP 诊断）。不安装依赖、不修改系统，未安装前也可运行。':op==='update'?'update 只更新脚本，不修改运行配置、密码保护模式或订阅内容；二级出站变更需重新配置。':op==='del'?'卸载操作的影响发生在执行命令的 VPS 上。':'管理已有部署；协议表单中的选择不会附加到这条命令。');
   updateArchitecture(deploy,protocols,cores);
 }
 async function copyCommand(){
@@ -3717,7 +3720,7 @@ const UI_EN_TEXT=Object.freeze({
   "Airgosbx · 本地配置工作台": "Airgosbx · Local Configuration Workbench",
   "配置工作台": "Configuration Workbench",
   "配置连接，生成 VPS 命令。": "Configure connections and generate VPS commands.",
-  "v1.3.4 (261212.01) · 离线单文件": "v1.3.4 (261212.01) · Offline, single file",
+  "v1.3.5 (261214) · 离线单文件": "v1.3.5 (261214) · Offline, single file",
   "重置表单": "Reset form",
   "此页面需要浏览器 JavaScript 才能生成命令。所有逻辑都在当前 HTML 内，不加载外部资源。": "This page requires browser JavaScript to generate commands. All logic is contained in this HTML file; no external resources are loaded.",
   "连接概览": "Connection overview",
@@ -3794,7 +3797,7 @@ const UI_EN_TEXT=Object.freeze({
   "对照功能只提取你选择的脚本中的变量声明与帮助条目，不执行、不上传。它能提示变量清单差异，不能代替调用逻辑审查。": "The comparison only extracts variable declarations and help entries from the script you select. It does not execute or upload the file. It can flag differences in the variable list, but cannot replace a review of the calling logic.",
   "选择 airgosbx.sh 对照": "Select airgosbx.sh to compare",
   "清除对照": "Clear comparison",
-  "GUI 版本：v1.3.4 (261212.01)；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。": "GUI version: v1.3.4 (261212.01); XHTTP default parameter version: V26.09.08.1. No other files have been read.",
+  "GUI 版本：v1.3.5 (261214)；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。": "GUI version: v1.3.5 (261214); XHTTP default parameter version: V26.09.08.1. No other files have been read.",
   "VPS 命令与配置": "VPS command & configuration",
   "协议": "Protocols",
   "命令区域模式": "Command panel mode",
@@ -4830,12 +4833,13 @@ const UI_EN_TEXT=Object.freeze({
   "执行 VPS 上已有的 agsbx。请确认已安装脚本包含本页所使用的变量。": "Run the existing agsbx on the VPS. Confirm that the installed script supports the variables used by this page.",
   "rep 会停止并重建所选非 Caddy 协议，保留已有 Naive/Caddy；未开订阅时保留证书，无证书时可首次自签。开启订阅必须复用 CA 或申请 IP / 域名证书，相关文件纳入回滚。本页按密码保护开关显式生成 subauth=y 或 n，请确认选择。未选协议可能移除。路径和 SOCKS 凭据会重新生成，请重新导入节点。已有 Naive 二级链路不支持此重建方式。": "rep stops and rebuilds the selected non-Caddy protocols while preserving the existing Naive/Caddy deployment. With subscriptions disabled, certificates are retained; a self-signed certificate can be created initially if none exists. Enabling subscriptions requires reusing a CA certificate or requesting an IP / domain certificate, with the relevant files included in rollback. This page explicitly generates subauth=y or n based on the password protection toggle; confirm your selection. Unselected protocols may be removed. Paths and SOCKS credentials are regenerated, so reimport your nodes. Existing Naive secondary proxy routes do not support this rebuild method.",
   "维护已有证书，不重建协议、不删除账户。Caddy 手动尝试最多 60 秒，失败后停止受管进程并关闭开机启动。ACME 沿用原账户续期，最多 600 秒，并遵守 CA 限流等待时间。平时保留客户端原有的更早续期安排；若仍未续期，脚本会在到期前 7 天（IP 短期证书为 24 小时）的下限之前预留巡检时间，主动续期，同一域名或 IP 每 6 小时最多补充尝试一次。失败后退出，不新建后台重试进程；返回“无需续期”时可恢复已有有效证书。成功后继续自动续期。": "Maintain existing certificates without rebuilding protocols or deleting accounts. A manual Caddy attempt lasts at most 60 seconds; on failure, the managed process is stopped and startup at boot is disabled. ACME renews using the original account, for at most 600 seconds, while respecting CA rate-limit wait times. The client's existing earlier renewal schedule is normally retained. If renewal still has not occurred, the script reserves inspection time before the minimum renewal margin of 7 days before expiry, or 24 hours for short-lived IP certificates, and proactively renews. At most one supplementary attempt is made per domain or IP every 6 hours. On failure, it exits without creating a new background retry process. A \"No renewal needed\" result can restore an existing valid certificate. Automatic renewal continues after success.",
-  "仅用于已有部署：生成 ipv=空值 的恢复命令。按 VPS 保存的快照恢复网络策略；快照不完整时脚本会停止并提示人工处理。": "For existing deployments only: generates a recovery command with an empty ipv value. Network policy is restored from the snapshot saved on the VPS. If the snapshot is incomplete, the script stops and asks for manual intervention.",
+  "仅用于已有部署：生成 ipv=空值 的恢复命令。按 VPS 保存的快照恢复系统网络策略；快照不完整时脚本会停止并提示人工处理。若已配置内核仍沿用旧监听地址或 DNS 策略，脚本会列出受影响组件并提示使用 agsbx rep 重建同步。": "For existing deployments only: generates a recovery command with an empty ipv value. System network policy is restored from the snapshot saved on the VPS. If the snapshot is incomplete, the script stops and asks for manual intervention. If configured cores still retain legacy listen addresses or DNS policies, the script lists affected components and advises running agsbx rep to sync.",
+  "只读显示已部署节点与订阅链接（默认仅探测基本公网地址，不阻塞于第三方地理 API；如需多来源 IP 诊断可在 VPS 运行 agsbx list full）。": "Read-only display of deployed nodes and subscription URLs (by default probes only basic public IP addresses without blocking on third-party geo APIs; run agsbx list full on the VPS for multi-source IP diagnostics).",
   "用于首次安装；开始部署前会准备 agsbx 管理入口，证书失败可先用 cert 维护，避免卸载重装。已有部署变更协议请选 rep。执行时可能安装依赖、下载核心、修改 VPS 服务与系统网络设置，页面只生成文本。": "For initial installation. The agsbx management entry point is prepared before deployment begins, so certificate failures can first be handled with cert maintenance instead of uninstalling and reinstalling. To change protocols in an existing deployment, select rep. Execution may install dependencies, download cores, and modify VPS services and system network settings. This page only generates text.",
   "res 重启已配置的 Xray / Sing-box / Caddy、Argo 与订阅服务；不包含 Mita。保留已有可信状态的保护开关和密码，旧 HTTP Basic 保护会迁移为内容加密；迁移后用 agsbx list 查看新的订阅 URL，并配置客户端解密密码。缺少认证状态的旧订阅须通过 rep 明确选择。此操作不传入部署表单中的 subauth 或 subpass。": "res restarts the configured Xray / Sing-box / Caddy, Argo, and subscription services; it does not include Mita. It preserves the protection toggle and password from existing trusted state. Legacy HTTP Basic protection is migrated to content encryption. After migration, use agsbx list to view the new subscription URL and configure the client's decryption password. Legacy subscriptions without authentication state require an explicit choice through rep. This operation does not pass subauth or subpass from the deployment form.",
-  "Xray 与 Sing-box 的 reload 都会执行配置预检后的重启，并检查监听；连接会短暂中断。Caddy 保留原生重载；all 不包含 Mita，显式指定 Mita 时会先同步 mita.json 再执行原生热重载。": "For both Xray and Sing-box, reload performs a configuration preflight check followed by a restart and verifies listeners. Connections are briefly interrupted. Caddy retains native reload behavior. all does not include Mita; explicitly selecting Mita syncs mita.json before running native hot reload.",
-  "升级由 Airgosbx 管理的 Mita 系统包（留空取官方最新正式版）；保留已有 Mieru 配置并在原为运行状态时恢复代理与监听检查。": "Upgrade the Airgosbx-managed Mita system package (leave version blank for the latest official release). Existing Mieru configuration is preserved, and if it was running, the proxy and listener checks are restored.",
-  "只读检测 VPS 配置、时钟同步、脚本依赖缺失/当前版本/本地源更新状态，以及 OpenSSL 与 OpenSSH 版本和后量子能力；不安装依赖，不修改系统或现有部署，未安装前也可运行。": "Read-only check of VPS configuration, clock synchronization, missing/installed/updatable script dependencies, and OpenSSL/OpenSSH versions and post-quantum capabilities. Installs nothing and modifies nothing; can also run before installation.",
+  "Xray 与 Sing-box 的 reload 都会执行配置预检后的重启，并检查监听；连接会短暂中断。Caddy 保留原生重载；all 不包含 Mita，显式指定 Mita 时仅在代理 RUNNING 且无端口/协议/监听地址等不可热重载变更时执行原生热重载，并同步状态与订阅。": "For both Xray and Sing-box, reload performs a configuration preflight check followed by a restart and verifies listeners. Connections are briefly interrupted. Caddy retains native reload behavior. all does not include Mita; explicitly selecting Mita performs native hot reload only when the proxy is RUNNING and no non-hot-reloadable fields (such as port, protocol, or listen address) changed, then syncs state and subscriptions.",
+  "升级由 Airgosbx 管理的 Mita 系统包（留空取官方最新正式版）；升级前备份配置与服务状态，升级后按原开机自启、daemon 在线与代理 RUNNING/IDLE 状态恢复并完成版本与监听验收。": "Upgrade the Airgosbx-managed Mita system package (leave version blank for the latest official release). Backs up configuration and service state beforehand, then restores the prior boot-enable, daemon, and proxy RUNNING/IDLE states with version and listener verification.",
+  "默认执行本机只读环境检查（零外网请求），涵盖 VPS 配置、本机全局地址、DNS、时钟同步、脚本依赖与本地源更新状态，以及 OpenSSL/OpenSSH 版本和后量子能力；支持 agsbx check basic（基本部署检查）与 agsbx check full（完整网络与多来源 IP 诊断）。不安装依赖、不修改系统，未安装前也可运行。": "Runs a local read-only environment check by default (no outbound network requests), covering VPS configuration, local global addresses, DNS, clock synchronization, script dependencies and local package cache updates, and OpenSSL/OpenSSH versions and post-quantum readiness. Supports agsbx check basic (basic deployment check) and agsbx check full (full network and multi-source IP diagnostics). Installs nothing, modifies nothing, and works before installation.",
   "update 只更新脚本，不修改运行配置、密码保护模式或订阅内容；二级出站变更需重新配置。": "update updates only the script, without changing the running configuration, password protection mode, or subscription content. Secondary outbound changes require reconfiguration.",
   "卸载操作的影响发生在执行命令的 VPS 上。": "Uninstallation affects the VPS where the command is executed.",
   "管理已有部署；协议表单中的选择不会附加到这条命令。": "Manage an existing deployment. Selections in the protocol form are not appended to this command.",
