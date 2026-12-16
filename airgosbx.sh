@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.5 (261214)'
+AIRGOSBX_VERSION='v1.3.5 (261215)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -2690,7 +2690,7 @@ vrow "xhyjpt"   "专属：Xray Hysteria2 跳跃端口"
 vg "⑩ 通用 / 全局选项"
 vrow "uuid"     "协议 UUID/密码（留空自动生成；SOCKS 与订阅使用独立凭据）"
 vrow "name"     "所有节点名称前缀"
-vrow "reym"     "自定义 Reality 伪装域名（留空＝按地区智能选）"
+vrow "reym"     "自定义 Reality 伪装域名（留空＝从默认域名池随机选）"
 vrow "obfs_pass" "Hysteria2 混淆密码（留空＝自动生成）"
 vrow "ipv"      "系统IP栈：4／6／\"4;6\"／\"6;4\"；未设置＝保持，显式空值＝恢复原状态"
 vrow "ippz"     "list时只显示指定栈：4 或 6（双栈VPS用）"
@@ -4425,7 +4425,7 @@ vlp='' vmp='' vwp='' vmag='' hyp='' xhyp='' tup='' xhp='' vxp='' anp='' ssp='' a
 tls_cert_ready=no tls_cert_file='' tls_key_file='' tls_cert_source='' tls_caddy_reuse_notice_shown=no
 rep_mode='' rep_transaction_active=no rep_backup_dir='' rep_ip_policy_changed=no
 rep_manage_certificate=no rep_old_has_subscription=no rep_manage_websbx=no rep_websbx_touched=no
-rep_mita_cleanup_pending=no mieru_ufw_added_this_call=no upmita_target_version=''
+rep_mita_cleanup_pending=no rep_cert_jobs_ready=yes rep_external_cleanup_failed=no mieru_ufw_added_this_call=no upmita_target_version=''
 rep_preserved_caddy=no rep_preserved_caddy_running=no rep_preserved_naive_domain=''
 ip_policy_recovery_only=no ip_policy_applied_source=''
 secondary_prepared='' secondary_need_singbox=no secondary_bridge_required=no secondary_mita_backend=none naive_secondary_port=''
@@ -7064,7 +7064,7 @@ publish_node_outputs(){
   fi
   atomic_text_file "$HOME/agsbx/jh.txt" "$node_links" || return 1
   if [ -n "$clash_config" ]; then atomic_text_file "$HOME/agsbx/clmi.yaml" "$clash_config" || return 1
-  else rm -f -- "$HOME/agsbx/clmi.yaml" || return 1; fi
+  elif [ "$publish_mode" = publish ]; then rm -f -- "$HOME/agsbx/clmi.yaml" || return 1; fi
   if [ "$publish_mode" = publish ]; then
     # 本次明确不启用订阅，回收旧发布意图、密码与原文快照；rep 快照仍能在后续失败时恢复旧记录。
     rm -f -- "$HOME/agsbx/sub_publish_pending" "$HOME/agsbx/subtoken.log" \
@@ -8478,159 +8478,17 @@ mita_pid_socket_inodes(){
   done
 }
 
-mita_proc_table_has_pid_listener(){
-  local table="$1" port_hex="$2" protocol="$3" pid="$4" addr_filter="${5:-}" inodes
-  [ -r "$table" ] || return 1
-  inodes=$(mita_pid_socket_inodes "$pid")
-  [ -n "$inodes" ] || return 1
-  awk -v suffix=":$port_hex" -v tcp="$protocol" -v exact_addr="$addr_filter" -v inodes_str="$inodes" '
-    BEGIN {
-      n = split(inodes_str, arr, "\n")
-      for (i = 1; i <= n; i++) if (arr[i] != "") owned[arr[i]] = 1
-    }
-    NR > 1 {
-      if (exact_addr != "") {
-        if ($2 != exact_addr suffix) next
-      } else if ($2 !~ (suffix "$")) {
-        next
-      }
-      if (tcp == "TCP" && $4 != "0A") next
-      if ($10 in owned) { found = 1; exit }
-    }
-    END { exit !found }
-  ' "$table" 2>/dev/null
-}
-
-mita_port_is_listening(){
-  local port="$1" protocol="$2"
-  if command -v ss >/dev/null 2>&1; then
-    if [ "$protocol" = TCP ]; then
-      ss -ltn 2>/dev/null | awk -v suffix=":$port" '$4 ~ (suffix "$") {found=1} END {exit !found}'
-    else
-      ss -lun 2>/dev/null | awk -v suffix=":$port" '$4 ~ (suffix "$") {found=1} END {exit !found}'
-    fi
-  elif command -v netstat >/dev/null 2>&1; then
-    if [ "$protocol" = TCP ]; then
-      netstat -ltn 2>/dev/null | awk -v suffix=":$port" '$4 ~ (suffix "$") {found=1} END {exit !found}'
-    else
-      netstat -lun 2>/dev/null | awk -v suffix=":$port" '$4 ~ (suffix "$") {found=1} END {exit !found}'
-    fi
-  else
-    return 1
-  fi
-}
-
-mita_port_is_listening_by_pid(){
-  local port="$1" protocol="$2" pid="$3" ss_flags ss_out port_hex
-  case "$port" in ''|*[!0-9]*) return 1 ;; esac
-  case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
-  if command -v ss >/dev/null 2>&1; then
-    [ "$protocol" = TCP ] && ss_flags='-ltnp' || ss_flags='-lunp'
-    ss_out=$(ss "$ss_flags" 2>/dev/null)
-    if printf '%s\n' "$ss_out" | grep -q 'pid='; then
-      printf '%s\n' "$ss_out" | awk -v suffix=":$port" -v pid="$pid" '
-        $4 ~ (suffix "$") && $0 ~ ("(^|[^A-Za-z0-9_])pid=" pid "([,)]|$)") {found=1}
-        END {exit !found}
-      '
-      return $?
-    fi
-  fi
-  printf -v port_hex '%04X' "$port"
-  if [ "$protocol" = TCP ]; then
-    mita_proc_table_has_pid_listener /proc/net/tcp "$port_hex" TCP "$pid" && return 0
-    mita_proc_table_has_pid_listener /proc/net/tcp6 "$port_hex" TCP "$pid" && return 0
-  else
-    mita_proc_table_has_pid_listener /proc/net/udp "$port_hex" UDP "$pid" && return 0
-    mita_proc_table_has_pid_listener /proc/net/udp6 "$port_hex" UDP "$pid" && return 0
-  fi
-  return 1
-}
-
 mita_binding_ports(){
-  local r_start r_end p
-  if [ -n "$mieru_port_range" ]; then
-    r_start=$((10#${mieru_port_range%%-*}))
-    r_end=$((10#${mieru_port_range##*-}))
+  local p_single="${1-$port_mieru}" p_range="${2-$mieru_port_range}" r_start r_end p
+  if [ -n "$p_range" ]; then
+    r_start=$((10#${p_range%%-*}))
+    r_end=$((10#${p_range##*-}))
     for ((p=r_start; p<=r_end; p++)); do
       printf '%s\n' "$p"
     done
-  elif [ -n "$port_mieru" ]; then
-    printf '%s\n' "$port_mieru"
+  elif [ -n "$p_single" ]; then
+    printf '%s\n' "$p_single"
   fi
-}
-
-mita_binding_is_listening(){
-  local pid="${1:-}" ports p p_hex ports_hex='' ss_flags ss_out inodes
-  local -a proc_tables=()
-  if [ -z "$pid" ]; then
-    pid=$(mita_managed_service_pid) || return 1
-  fi
-  case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
-  ports=$(mita_binding_ports)
-  [ -n "$ports" ] || return 1
-  if command -v ss >/dev/null 2>&1; then
-    [ "$mieru_protocol" = TCP ] && ss_flags='-ltnp' || ss_flags='-lunp'
-    ss_out=$(ss "$ss_flags" 2>/dev/null)
-    if printf '%s\n' "$ss_out" | grep -q 'pid='; then
-      printf '%s\n' "$ss_out" | awk -v ports_str="$ports" -v pid="$pid" '
-        BEGIN {
-          n = split(ports_str, arr, "\n")
-          for (i = 1; i <= n; i++) if (arr[i] != "") want[arr[i]] = 1
-          want_n = 0; for (p in want) want_n++
-        }
-        $0 ~ ("(^|[^A-Za-z0-9_])pid=" pid "([,)]|$)") {
-          if (match($4, /:[0-9]+$/)) {
-            p = substr($4, RSTART + 1)
-            if (p in want) seen[p] = 1
-          }
-        }
-        END {
-          if (want_n == 0) exit 1
-          for (p in want) if (!(p in seen)) exit 1
-          exit 0
-        }
-      '
-      return $?
-    fi
-  fi
-  inodes=$(mita_pid_socket_inodes "$pid")
-  [ -n "$inodes" ] || return 1
-  while IFS= read -r p; do
-    [ -n "$p" ] || continue
-    printf -v p_hex '%04X' "$p"
-    ports_hex="${ports_hex:+${ports_hex}$'\n'}${p_hex}"
-  done <<< "$ports"
-  if [ "$mieru_protocol" = TCP ]; then
-    [ -r /proc/net/tcp ] && proc_tables+=(/proc/net/tcp)
-    [ -r /proc/net/tcp6 ] && proc_tables+=(/proc/net/tcp6)
-  else
-    [ -r /proc/net/udp ] && proc_tables+=(/proc/net/udp)
-    [ -r /proc/net/udp6 ] && proc_tables+=(/proc/net/udp6)
-  fi
-  [ "${#proc_tables[@]}" -gt 0 ] || return 1
-  awk -v ports_hex="$ports_hex" -v inodes_str="$inodes" -v proto="$mieru_protocol" '
-    BEGIN {
-      n = split(ports_hex, parr, "\n")
-      for (i = 1; i <= n; i++) if (parr[i] != "") want[parr[i]] = 1
-      want_n = 0; for (h in want) want_n++
-      m = split(inodes_str, iarr, "\n")
-      for (i = 1; i <= m; i++) if (iarr[i] != "") owned[iarr[i]] = 1
-    }
-    FNR > 1 {
-      if (proto == "TCP" && $4 != "0A") next
-      if (!($10 in owned)) next
-      idx = index($2, ":")
-      if (idx > 0) {
-        h = substr($2, idx + 1)
-        if (h in want) seen[h] = 1
-      }
-    }
-    END {
-      if (want_n == 0) exit 1
-      for (h in want) if (!(h in seen)) exit 1
-      exit 0
-    }
-  ' "${proc_tables[@]}" 2>/dev/null
 }
 
 mita_binding_any_in_use(){
@@ -8670,143 +8528,43 @@ mita_binding_any_in_use(){
   return 1
 }
 
-mita_port_is_listening_family(){
-  local port="$1" protocol="$2" family="$3" pid="${4:-}" port_hex table dual_table ss_flags ss_out
-  case "$port" in ''|*[!0-9]*) return 1 ;; esac
-  case "$family" in 4|6) ;; *) return 1 ;; esac
-  printf -v port_hex '%04X' "$port"
-  if [ -n "$pid" ]; then
-    case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
-    if command -v ss >/dev/null 2>&1; then
-      if [ "$family" = 6 ]; then
-        [ "$protocol" = TCP ] && ss_flags='-6ltnp' || ss_flags='-6lunp'
-        ss_out=$(ss "$ss_flags" 2>/dev/null)
-        if printf '%s\n' "$ss_out" | grep -q 'pid='; then
-          printf '%s\n' "$ss_out" | awk -v suffix=":$port" -v pid="$pid" '
-            $4 ~ (suffix "$") && $0 ~ ("(^|[^A-Za-z0-9_])pid=" pid "([,)]|$)") {found=1}
-            END {exit !found}
-          '
-          return $?
-        fi
-      else
-        [ "$protocol" = TCP ] && ss_flags='-4ltnp' || ss_flags='-4lunp'
-        ss_out=$(ss "$ss_flags" 2>/dev/null)
-        if printf '%s\n' "$ss_out" | grep -q 'pid='; then
-          if printf '%s\n' "$ss_out" | awk -v suffix=":$port" -v pid="$pid" '
-            $4 ~ (suffix "$") && $0 ~ ("(^|[^A-Za-z0-9_])pid=" pid "([,)]|$)") {found=1}
-            END {exit !found}
-          '; then
-            return 0
-          fi
-        fi
-        # IPv4 还可能由设置了 IPV6_V6ONLY=0 的双栈 IPv6 通配 socket 接收（核对同 PID）。
-        [ "$protocol" = TCP ] && ss_flags='-6ltnpe' || ss_flags='-6lunpe'
-        ss_out=$(ss "$ss_flags" 2>/dev/null)
-        if printf '%s\n' "$ss_out" | grep -q 'pid='; then
-          if printf '%s\n' "$ss_out" | awk -v p="$port" -v pid="$pid" '
-            $0 ~ ("(^|[^A-Za-z0-9_])pid=" pid "([,)]|$)") {
-              if ($4 == ("*:" p) && $0 !~ /v6only:1/) found=1
-              if ($4 == ("[::]:" p) && $0 ~ /v6only:0/) found=1
-            }
-            END {exit !found}
-          '; then
-            return 0
-          fi
-          if printf '%s\n' "$ss_out" | awk -v p="$port" -v pid="$pid" '
-            $0 ~ ("(^|[^A-Za-z0-9_])pid=" pid "([,)]|$)") && ($4 == ("[::]:" p) || $4 == ("*:" p)) && $0 ~ /v6only:1/ {found=1}
-            END {exit !found}
-          '; then
-            return 1
-          fi
-          if [ "$(cat /proc/sys/net/ipv6/bindv6only 2>/dev/null)" = 0 ]; then
-            printf '%s\n' "$ss_out" | awk -v p="$port" -v pid="$pid" '
-              $0 ~ ("(^|[^A-Za-z0-9_])pid=" pid "([,)]|$)") && ($4 == ("[::]:" p) || $4 == ("*:" p)) && $0 !~ /v6only:1/ {found=1}
-              END {exit !found}
-            ' && return 0
-          fi
-          return 1
-        fi
-      fi
-    fi
-    if [ "$protocol" = TCP ]; then
-      table="/proc/net/tcp"; [ "$family" = 6 ] && table="/proc/net/tcp6"
-    else
-      table="/proc/net/udp"; [ "$family" = 6 ] && table="/proc/net/udp6"
-    fi
-    mita_proc_table_has_pid_listener "$table" "$port_hex" "$protocol" "$pid" && return 0
-    [ "$family" = 4 ] || return 1
-    [ "$(cat /proc/sys/net/ipv6/bindv6only 2>/dev/null)" = 0 ] || return 1
-    [ "$protocol" = TCP ] && dual_table=/proc/net/tcp6 || dual_table=/proc/net/udp6
-    mita_proc_table_has_pid_listener "$dual_table" "$port_hex" "$protocol" "$pid" "00000000000000000000000000000000"
-    return $?
-  fi
-  if [ "$protocol" = TCP ]; then
-    table="/proc/net/tcp"
-    [ "$family" = 6 ] && table="/proc/net/tcp6"
-    awk -v suffix=":$port_hex" '$2 ~ (suffix "$" ) && $4 == "0A" {found=1} END {exit !found}' "$table" 2>/dev/null && return 0
-  else
-    table="/proc/net/udp"
-    [ "$family" = 6 ] && table="/proc/net/udp6"
-    awk -v suffix=":$port_hex" '$2 ~ (suffix "$" ) {found=1} END {exit !found}' "$table" 2>/dev/null && return 0
-  fi
-  # IPv4 还可能由设置了 IPV6_V6ONLY=0 的双栈 IPv6 通配 socket 接收（Go net 会主动覆写 sysctl bindv6only）。
-  [ "$family" = 4 ] || return 1
-  if command -v ss >/dev/null 2>&1; then
-    [ "$protocol" = TCP ] && ss_flags='-ltnHe' || ss_flags='-lunHe'
-    ss_out=$(ss "$ss_flags" 2>/dev/null)
-    if printf '%s\n' "$ss_out" | awk -v p="$port" '
-      $4 == ("*:" p) && $0 !~ /v6only:1/ {found=1}
-      $4 == ("[::]:" p) && $0 ~ /v6only:0/ {found=1}
-      END {exit !found}
-    '; then
-      return 0
-    fi
-    if printf '%s\n' "$ss_out" | awk -v p="$port" '
-      ($4 == ("[::]:" p) || $4 == ("*:" p)) && $0 ~ /v6only:1/ {found=1}
-      END {exit !found}
-    '; then
-      return 1
-    fi
-  fi
-  [ "$(cat /proc/sys/net/ipv6/bindv6only 2>/dev/null)" = 0 ] || return 1
-  [ "$protocol" = TCP ] && dual_table=/proc/net/tcp6 || dual_table=/proc/net/udp6
-  awk -v port="$port_hex" -v tcp="$protocol" '
-    $2 == "00000000000000000000000000000000:" port && (tcp != "TCP" || $4 == "0A") {found=1}
-    END {exit !found}
-  ' "$dual_table" 2>/dev/null
-}
-
-mita_policy_listener_is_ready(){
-  local pid="${1:-}" need_v4=no need_v6=no ports p p_hex ports_hex='' bindv6only=''
-  local ss4='' ss6='' ss4_flags='' ss6_flags='' inodes=''
+mita_verify_runtime_listeners(){
+  local port range proto pid ports p p_hex ports_hex='' need_v4=no need_v6=no bindv6only=''
+  local proto_flag ss4='' ss6='' inodes='' check_rc=0
   local -a proc_tables=()
-  if [ -z "$pid" ]; then
-    pid=$(mita_managed_service_pid) || return 1
+  port=$(cat "$HOME/agsbx/port_mieru" 2>/dev/null)
+  range=$(cat "$HOME/agsbx/mieru_port_range" 2>/dev/null)
+  proto=$(cat "$HOME/agsbx/mieru_protocol" 2>/dev/null)
+  [ -n "$proto" ] || proto=TCP
+  if ! command -v mita >/dev/null 2>&1 || ! systemctl is-active --quiet mita 2>/dev/null \
+    || ! mita status 2>/dev/null | grep -q 'RUNNING'; then
+    echo "错误：Mieru/Mita 未处于 RUNNING 状态。"
+    return 1
   fi
-  case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
+  pid=$(mita_managed_service_pid) || { echo "错误：未能确认受管 Mita 服务的实际运行 PID。"; return 1; }
+  ports=$(mita_binding_ports "$port" "$range")
+  [ -n "$ports" ] || { echo "错误：受管 Mita 缺少有效监听端口记录。"; return 1; }
   case "$effective_ipv_mode" in
     4) need_v4=yes ;;
     6) need_v6=yes ;;
     '4;6'|'6;4')
       v4v6 basic
-      [ -n "$v4" ] || [ -n "$v6" ] || return 1
+      if [ -z "$v4" ] && [ -z "$v6" ]; then
+        echo "错误：受管 Mita 服务（PID $pid）未监听 ipv=${effective_ipv_mode} 所需的协议族。"
+        return 1
+      fi
       [ -n "$v4" ] && need_v4=yes
       [ -n "$v6" ] && need_v6=yes
       ;;
-    *) return 0 ;;
   esac
-  ports=$(mita_binding_ports)
-  [ -n "$ports" ] || return 1
   bindv6only=$(cat /proc/sys/net/ipv6/bindv6only 2>/dev/null)
+  [ "$proto" = TCP ] && proto_flag=t || proto_flag=u
   if command -v ss >/dev/null 2>&1; then
+    ss4=$(ss "-4l${proto_flag}np" 2>/dev/null || true)
     if [ "$need_v4" = yes ]; then
-      [ "$mieru_protocol" = TCP ] && ss4_flags='-4ltnp' || ss4_flags='-4lunp'
-      [ "$mieru_protocol" = TCP ] && ss6_flags='-6ltnpe' || ss6_flags='-6lunpe'
-      ss4=$(ss "$ss4_flags" 2>/dev/null)
-      ss6=$(ss "$ss6_flags" 2>/dev/null)
+      ss6=$(ss "-6l${proto_flag}npe" 2>/dev/null || ss "-6l${proto_flag}np" 2>/dev/null || true)
     else
-      [ "$mieru_protocol" = TCP ] && ss6_flags='-6ltnp' || ss6_flags='-6lunp'
-      ss6=$(ss "$ss6_flags" 2>/dev/null)
+      ss6=$(ss "-6l${proto_flag}np" 2>/dev/null || true)
     fi
     if printf '%s\n%s\n' "$ss4" "$ss6" | grep -q 'pid='; then
       printf '%s\n___AGSBX_SS6___\n%s\n' "$ss4" "$ss6" | awk \
@@ -8822,6 +8580,7 @@ mita_policy_listener_is_ready(){
           if (match($4, /:[0-9]+$/)) {
             p = substr($4, RSTART + 1)
             if (!(p in want)) next
+            any_ok[p] = 1
             if (sec == 4) {
               v4_ok[p] = 1
             } else {
@@ -8837,95 +8596,83 @@ mita_policy_listener_is_ready(){
         }
         END {
           if (want_n == 0) exit 1
+          for (p in want) if (!(p in any_ok)) exit 1
           for (p in want) {
             if (need_v4 == "yes" && !(p in v4_ok)) {
-              if (!(bindv6only == "0" && (p in v6_wild_open) && !(p in v6only_yes))) exit 1
+              if (!(bindv6only == "0" && (p in v6_wild_open) && !(p in v6only_yes))) exit 2
             }
-            if (need_v6 == "yes" && !(p in v6_ok)) exit 1
+            if (need_v6 == "yes" && !(p in v6_ok)) exit 2
           }
           exit 0
         }
       '
-      return $?
+      check_rc=$?
+      [ "$check_rc" -ne 0 ] || return 0
+      if [ "$check_rc" -eq 2 ]; then
+        echo "错误：受管 Mita 服务（PID $pid）未监听 ipv=${effective_ipv_mode:-默认} 所需的协议族。"
+      else
+        echo "错误：受管 Mita 服务（PID $pid）未监听预期的全部 ${proto} 端口（${range:-$port}）。"
+      fi
+      return 1
     fi
   fi
   inodes=$(mita_pid_socket_inodes "$pid")
-  [ -n "$inodes" ] || return 1
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     printf -v p_hex '%04X' "$p"
     ports_hex="${ports_hex:+${ports_hex}$'\n'}${p_hex}"
   done <<< "$ports"
-  if [ "$mieru_protocol" = TCP ]; then
+  if [ "$proto" = TCP ]; then
     [ -r /proc/net/tcp ] && proc_tables+=(/proc/net/tcp)
     [ -r /proc/net/tcp6 ] && proc_tables+=(/proc/net/tcp6)
   else
     [ -r /proc/net/udp ] && proc_tables+=(/proc/net/udp)
     [ -r /proc/net/udp6 ] && proc_tables+=(/proc/net/udp6)
   fi
-  [ "${#proc_tables[@]}" -gt 0 ] || return 1
-  awk -v ports_hex="$ports_hex" -v inodes_str="$inodes" -v proto="$mieru_protocol" \
+  if [ -n "$inodes" ] && [ "${#proc_tables[@]}" -gt 0 ]; then
+    awk -v ports_hex="$ports_hex" -v inodes_str="$inodes" -v proto="$proto" \
       -v need_v4="$need_v4" -v need_v6="$need_v6" -v bindv6only="$bindv6only" '
-    BEGIN {
-      n = split(ports_hex, parr, "\n")
-      for (i = 1; i <= n; i++) if (parr[i] != "") want[parr[i]] = 1
-      want_n = 0; for (h in want) want_n++
-      m = split(inodes_str, iarr, "\n")
-      for (i = 1; i <= m; i++) if (iarr[i] != "") owned[iarr[i]] = 1
-    }
-    FNR > 1 {
-      if (proto == "TCP" && $4 != "0A") next
-      if (!($10 in owned)) next
-      idx = index($2, ":")
-      if (idx == 0) next
-      h = substr($2, idx + 1)
-      if (!(h in want)) next
-      if (FILENAME ~ /6$/) {
-        v6_ok[h] = 1
-        if (need_v4 == "yes" && bindv6only == "0" && $2 == ("00000000000000000000000000000000:" h)) v4_ok[h] = 1
-      } else {
-        v4_ok[h] = 1
+      BEGIN {
+        n = split(ports_hex, parr, "\n")
+        for (i = 1; i <= n; i++) if (parr[i] != "") want[parr[i]] = 1
+        want_n = 0; for (h in want) want_n++
+        m = split(inodes_str, iarr, "\n")
+        for (i = 1; i <= m; i++) if (iarr[i] != "") owned[iarr[i]] = 1
       }
-    }
-    END {
-      if (want_n == 0) exit 1
-      for (h in want) {
-        if (need_v4 == "yes" && !(h in v4_ok)) exit 1
-        if (need_v6 == "yes" && !(h in v6_ok)) exit 1
+      FNR > 1 {
+        if (proto == "TCP" && $4 != "0A") next
+        if (!($10 in owned)) next
+        idx = index($2, ":")
+        if (idx == 0) next
+        h = substr($2, idx + 1)
+        if (!(h in want)) next
+        any_ok[h] = 1
+        if (FILENAME ~ /6$/) {
+          v6_ok[h] = 1
+          if (need_v4 == "yes" && bindv6only == "0" && $2 == ("00000000000000000000000000000000:" h)) v4_ok[h] = 1
+        } else {
+          v4_ok[h] = 1
+        }
       }
-      exit 0
-    }
-  ' "${proc_tables[@]}" 2>/dev/null
-}
-
-mita_verify_runtime_listeners(){
-  local saved_port="$port_mieru" saved_range="$mieru_port_range" saved_proto="$mieru_protocol" pid rc=0
-  if [ -z "$port_mieru" ] && [ -z "$mieru_port_range" ]; then
-    port_mieru=$(cat "$HOME/agsbx/port_mieru" 2>/dev/null)
-    mieru_port_range=$(cat "$HOME/agsbx/mieru_port_range" 2>/dev/null)
+      END {
+        if (want_n == 0) exit 1
+        for (h in want) if (!(h in any_ok)) exit 1
+        for (h in want) {
+          if (need_v4 == "yes" && !(h in v4_ok)) exit 2
+          if (need_v6 == "yes" && !(h in v6_ok)) exit 2
+        }
+        exit 0
+      }
+    ' "${proc_tables[@]}" 2>/dev/null
+    check_rc=$?
+    [ "$check_rc" -ne 0 ] || return 0
   fi
-  if [ -z "$mieru_protocol" ]; then
-    mieru_protocol=$(cat "$HOME/agsbx/mieru_protocol" 2>/dev/null)
-    [ -n "$mieru_protocol" ] || mieru_protocol=TCP
-  fi
-  if ! command -v mita >/dev/null 2>&1 || ! systemctl is-active --quiet mita 2>/dev/null \
-    || ! mita status 2>/dev/null | grep -q 'RUNNING'; then
-    echo "错误：Mieru/Mita 未处于 RUNNING 状态。"
-    rc=1
-  elif ! pid=$(mita_managed_service_pid); then
-    echo "错误：未能确认受管 Mita 服务的实际运行 PID。"
-    rc=1
-  elif ! mita_binding_is_listening "$pid"; then
-    echo "错误：受管 Mita 服务（PID $pid）未监听预期的全部 ${mieru_protocol} 端口（${mieru_port_range:-$port_mieru}）。"
-    rc=1
-  elif ! mita_policy_listener_is_ready "$pid"; then
+  if [ "$check_rc" -eq 2 ]; then
     echo "错误：受管 Mita 服务（PID $pid）未监听 ipv=${effective_ipv_mode:-默认} 所需的协议族。"
-    rc=1
+  else
+    echo "错误：受管 Mita 服务（PID $pid）未监听预期的全部 ${proto} 端口（${range:-$port}）。"
   fi
-  port_mieru="$saved_port"
-  mieru_port_range="$saved_range"
-  mieru_protocol="$saved_proto"
-  return "$rc"
+  return 1
 }
 
 mita_port_reserved_by_agsbx(){
@@ -9049,9 +8796,10 @@ ufw_rule_is_configured(){
 }
 
 cleanup_mieru_ufw(){
-  local marker="$HOME/agsbx/mieru_ufw_rule" rule status
-  [ -s "$marker" ] || return 0
+  local mode="${1:-clean}" marker="$HOME/agsbx/mieru_ufw_rule" rule status
+  [ -e "$marker" ] || [ -L "$marker" ] || return 0
   [ ! -L "$marker" ] && [ -f "$marker" ] || { echo "错误：Mieru UFW 归属标记文件异常，拒绝清理。"; return 1; }
+  [ -s "$marker" ] || return 0
   rule=$(cat "$marker" 2>/dev/null)
   [ -n "$rule" ] || return 0
   if ! command -v ufw >/dev/null 2>&1; then
@@ -9062,6 +8810,7 @@ cleanup_mieru_ufw(){
   status=$?
   case "$status" in
     0)
+      [ "$mode" != check ] || return 0
       if ! ufw delete allow "$rule" >/dev/null 2>&1; then
         echo "错误：无法删除 Airgosbx 创建的 Mieru UFW 规则。"
         return 1
@@ -9073,7 +8822,7 @@ cleanup_mieru_ufw(){
         return 1
       fi
       ;;
-    1) ;;
+    1) [ "$mode" != check ] || return 0 ;;
     3)
       echo "错误：UFW 规则 $rule 带有非 Airgosbx 注释，拒绝删除并保留标记供人工核对。"
       return 1
@@ -12221,7 +11970,7 @@ setup_port_hopping(){
 }
 
 cleanup_port_hopping(){
-  local family command marker_path
+  local mode="${1:-clean}" family command marker_path
   local explicit_v4=no explicit_v6=no legacy_only=no owned_service=no has_any_marker=no
   hopping_family_has_explicit_marker v4 && explicit_v4=yes
   hopping_family_has_explicit_marker v6 && explicit_v6=yes
@@ -12257,6 +12006,7 @@ cleanup_port_hopping(){
         echo "错误：$command AGSBX_HY2 链包含非受管规则或外部引用，已停止清理并保留归属标记。"
         return 1
       fi
+      [ "$mode" != check ] || continue
       hopping_remove_prerouting_jumps "$command" || return 1
       "$command" -t nat -F AGSBX_HY2 && "$command" -t nat -X AGSBX_HY2 || return 1
       if "$command" -t nat -S AGSBX_HY2 >/dev/null 2>&1; then
@@ -12264,8 +12014,10 @@ cleanup_port_hopping(){
         return 1
       fi
     fi
+    [ "$mode" != check ] || continue
     rm -f -- "$marker_path" || return 1
   done
+  [ "$mode" != check ] || return 0
   remove_hopping_systemd_service || return 1
   remove_managed_cron AIRGOSBX_HOPPING || return 1
   remove_legacy_hopping_persistence || return 1
@@ -14976,8 +14728,9 @@ parse_secondary_url(){
 secondary_saved_ids(){
   local id seen=',' values p numbered_present=no
   if [ ! -e "$HOME/agsbx/secondary_ids" ] && [ ! -L "$HOME/agsbx/secondary_ids" ]; then
-    for p in "$HOME/agsbx"/secondary_b*_*; do
+    for p in "$HOME/agsbx"/secondary_b*; do
       [ -e "$p" ] || [ -L "$p" ] || continue
+      [[ "${p##*/}" =~ ^secondary_b([1-9]|1[0-6])_(secp|meta|backends|bridge_port|bridge_pass)$ ]] || continue
       numbered_present=yes
       break
     done
@@ -15028,7 +14781,7 @@ secondary_validate_backends_file(){
     return 0
   fi
   [ -s "$path" ] || return 1
-  while IFS= read -r line; do
+  while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
     any_line=yes
     case "$line" in
@@ -16032,11 +15785,6 @@ EOF
   wait_agsbx_component "$core" || { echo "错误：$core 启动后未检测到对应进程。"; return 1; }
 }
 
-append_singbox_wireguard_dns(){
-  # 保留独立调用入口，但所有组合共用一个 DNS 块；参数可同时包含普通落地入口。
-  append_singbox_landing_dns "${1:-}"
-}
-
 # 所有 B 共用一个 DNS 块，但服务器、隧道 detour 与入站规则按 B 隔离。
 secondary_wireguard_dns_addresses(){
   local servers="${sec_wg_dns:-}" address
@@ -16938,7 +16686,9 @@ verify_install_required_components no || return 1
 # 首次安装/完整重装时清理旧版残留；rep 不处理用户 shell 配置或旧快捷方式。
 install_script_shortcut current || return 1
 refresh_runtime_cron || return 1
-migrate_certificate_jobs || return 1
+if [ "$tls_cert_ready" = yes ] || [ -s "$HOME/agsbx/Caddyfile" ]; then
+  migrate_certificate_jobs || return 1
+fi
 [ -z "$port_plan_file" ] || rm -f -- "$port_plan_file"
 printf '安装编排完成（耗时 %s 秒；不含前置检查和订阅输出）。\n' "$((SECONDS - ins_started_at))"
 }
@@ -17182,8 +16932,13 @@ if [ "$cip_mode" = publish ]; then
   [ "$sub" != yes ] || setup_tls_certificate || return 1
 elif [ "$cip_mode" = refresh ]; then
   sub=''
-  if subtoken=$(subscription_recovery_token 2>/dev/null) && load_subscription_auth; then
+  local sub_rec_rc=0
+  if subtoken=$(subscription_recovery_token 2>/dev/null); then
+    load_subscription_auth || { echo "错误：订阅密码保护状态缺失或异常，无法同步订阅。"; return 1; }
     sub=yes
+  else
+    sub_rec_rc=$?
+    [ "$sub_rec_rc" -eq 1 ] || { echo "错误：订阅状态不完整或异常，无法同步订阅。"; return 1; }
   fi
 elif [ "$cip_mode" = refresh-local ]; then
   sub=''
@@ -17196,7 +16951,7 @@ fi
 render_cert_hash=$(certificate_fingerprint 2>/dev/null)
 local direct_xh_options='' direct_xh_title='' direct_vl_options='' direct_vl_title='' direct_vl_export_yaml=no
 # 同一进程重复展示时，不能复用上次定义的可选协议订阅函数。
-unset -f clvlpt clvlpt1 clvmpt clvmpt1 clxhypt clxhypt1 clmierupt clmierupt1
+unset -f clvlpt clvlpt1 clvmpt clvmpt1 clvmcdnpt clvmcdnpt1 clhypt clhypt1 clxhypt clxhypt1 cltupt cltupt1 clvmargopt clvmargopt1 clmierupt clmierupt1
 ipbest(){
 # 优先复用 v4v6() 已探测到的地址，两者皆空时才重新发起外网探测
 first_family="$ip_policy_preferred_family"
@@ -18106,14 +17861,7 @@ if [ "$has_special_tunnel" = yes ]; then
     printf '%s\n' "$special_client"
   done
 fi
-if [ "$sub" = yes ] && [ "$cip_mode" = publish ]; then
-get_func() {
-  local f=$1
-  declare -F "$f" >/dev/null 2>&1 || return 1
-  local out
-  out=$("$f") || return 1
-  [ -n "$out" ] && printf "%s\n" "$out"
-}
+if [ "$sub" = yes ] && { [ "$cip_mode" = publish ] || [ "$cip_mode" = refresh ]; }; then
 # 当前 Mihomo 已有 ENC/XHTTP 能力，但本脚本尚未建立其完整 extra/FM 版本映射。
 # 这类节点暂只导出完整 URL，不能生成遗漏 ENC 或掩码参数的 YAML。
 # 订阅仅描述客户端连接 A 的入站；A 上的二级出站不改变节点、DNS 或代理组。
@@ -18124,7 +17872,10 @@ clxy=''
 for clash_renderers in clvlpt:clvlpt1 clvmpt:clvmpt1 clvmcdnpt:clvmcdnpt1 \
   clhypt:clhypt1 clxhypt:clxhypt1 cltupt:cltupt1 \
   clvmargopt:clvmargopt1 clmierupt:clmierupt1; do
-  clash_node=$(get_func "${clash_renderers%%:*}") && clash_name=$(get_func "${clash_renderers#*:}") || continue
+  declare -F "${clash_renderers%%:*}" >/dev/null 2>&1 || continue
+  clash_node=$("${clash_renderers%%:*}") && clash_name=$("${clash_renderers#*:}") \
+    && [ -n "$clash_node" ] && [ -n "$clash_name" ] \
+    || { echo "错误：Mihomo 节点渲染失败（${clash_renderers%%:*}）。"; return 1; }
   clxy="${clxy}${clash_node}"$'\n'
   clash_names="${clash_names}${clash_name}"$'\n'
 done
@@ -18246,6 +17997,7 @@ if [ "$sub" = yes ]; then
     sub=''
   fi
   if [ "$cip_mode" != publish ] && ! load_subscription_auth; then
+    [ "$cip_mode" != refresh ] || { echo "错误：订阅密码保护状态缺失或异常，无法同步订阅。"; return 1; }
     echo "现有订阅的密码保护状态缺失或异常，已隐藏分享链接；请核对保存状态，或用完整参数执行 rep 并明确指定 subauth。"
     sub=''
   fi
@@ -18484,6 +18236,7 @@ rep_validate_preserved_scope(){
       fi
     fi
   fi
+  cleanup_mieru_ufw check && cleanup_port_hopping check || return 1
   for option in naive naiveuser naivepass naivebuild naivesite alns acmemode acmeca certip certym certwild certcrt certkey acmem acmetimeout certdns CF_Token CF_Key CF_Email CF_Account_ID CF_Zone_ID zerossl_eab_kid zerossl_eab_hmac sslcom_eab_kid sslcom_eab_hmac; do
     if [ "$rep_manage_certificate" = yes ]; then
       case "$option" in naive|naiveuser|naivepass|naivebuild|naivesite) ;; *) continue ;; esac
@@ -18567,6 +18320,7 @@ rep_remove_mutable_entries(){
     entry_name=${path##*/}
     agsbx_entry_is_managed "$entry_name" || continue
     rep_entry_is_preserved "$entry_name" && continue
+    [ "$rep_ip_policy_changed" = yes ] && [ "$entry_name" = ip_policy ] && continue
     rm -rf -- "$path" || return 1
   done
 }
@@ -18727,10 +18481,15 @@ rep_restore_merged_crontab(){
 }
 
 rep_restore_snapshot_files(){
-  local unit component path backend saved websbx_restore_failed=no
+  local unit component path backend saved websbx_restore_failed=no snap_entry snap_name
   rep_remove_mutable_entries || return 1
   mkdir -p "$HOME/agsbx" || return 1
-  cp -a -- "$rep_backup_dir/agsbx/." "$HOME/agsbx/" || return 1
+  for snap_entry in "$rep_backup_dir/agsbx"/* "$rep_backup_dir/agsbx"/.[!.]* "$rep_backup_dir/agsbx"/..?*; do
+    [ -e "$snap_entry" ] || [ -L "$snap_entry" ] || continue
+    snap_name=${snap_entry##*/}
+    [ "$rep_ip_policy_changed" = yes ] && [ "$snap_name" = ip_policy ] && continue
+    cp -a -- "$snap_entry" "$HOME/agsbx/" || return 1
+  done
   if [ "$rep_mita_cleanup_pending" = yes ]; then
     if [ -f "$rep_backup_dir/pending_mita/mita_managed" ]; then
       cp -a -- "$rep_backup_dir/pending_mita/mita_managed" "$HOME/agsbx/mita_managed" || return 1
@@ -18822,7 +18581,8 @@ rep_restore_snapshot_files(){
   elif [ "$rep_old_has_subscription" = yes ]; then
     migrate_subscription_persistent_startup restore || rep_subscription_persistence_ready=no
   fi
-  migrate_certificate_jobs || return 1
+  rep_cert_jobs_ready=yes
+  migrate_certificate_jobs || { rep_cert_jobs_ready=no; echo "警告：回滚期间证书续期任务迁移失败，已保留原 ACME 配置，继续恢复旧核心服务。"; }
 }
 
 rep_restore_argo_runtime(){
@@ -18876,6 +18636,7 @@ rep_restore_runtime(){
   local failed=no restored_hops restored_port
   [ "$rep_argo_persistence_ready" = yes ] || failed=yes
   [ "$rep_subscription_persistence_ready" = yes ] || failed=yes
+  [ "$rep_cert_jobs_ready" = yes ] || failed=yes
   if pidof systemd >/dev/null 2>&1; then systemctl daemon-reload >/dev/null 2>&1 || failed=yes; fi
 
   if [ "$rep_old_xray_enabled" = yes ]; then
@@ -18930,12 +18691,15 @@ rep_restore_runtime(){
     ensure_mieru_ufw || failed=yes
   fi
 
-  cleanup_port_hopping || failed=yes
-  unset HOPPING_INITED
-  restored_hops=$(cat "$HOME/agsbx/shyjpt" 2>/dev/null); restored_port=$(cat "$HOME/agsbx/port_hy2" 2>/dev/null)
-  if [ -n "$restored_hops" ] && [ -n "$restored_port" ]; then setup_port_hopping "$restored_hops" "$restored_port" || failed=yes; fi
-  restored_hops=$(cat "$HOME/agsbx/xhyjpt" 2>/dev/null); restored_port=$(cat "$HOME/agsbx/port_xhy2" 2>/dev/null)
-  if [ -n "$restored_hops" ] && [ -n "$restored_port" ]; then setup_port_hopping "$restored_hops" "$restored_port" || failed=yes; fi
+  if cleanup_port_hopping; then
+    unset HOPPING_INITED
+    restored_hops=$(cat "$HOME/agsbx/shyjpt" 2>/dev/null); restored_port=$(cat "$HOME/agsbx/port_hy2" 2>/dev/null)
+    if [ -n "$restored_hops" ] && [ -n "$restored_port" ]; then setup_port_hopping "$restored_hops" "$restored_port" || failed=yes; fi
+    restored_hops=$(cat "$HOME/agsbx/xhyjpt" 2>/dev/null); restored_port=$(cat "$HOME/agsbx/port_xhy2" 2>/dev/null)
+    if [ -n "$restored_hops" ] && [ -n "$restored_port" ]; then setup_port_hopping "$restored_hops" "$restored_port" || failed=yes; fi
+  else
+    failed=yes
+  fi
   if [ -e "$HOME/agsbx/xicmp_enabled" ]; then
     # 仅恢复旧版事务快照；新版配置不创建此标记，也不修改全局 Ping。
     sysctl -w net.ipv4.icmp_echo_ignore_all=1 >/dev/null 2>&1 || failed=yes
@@ -18981,9 +18745,15 @@ rep_rollback_transaction(){
       done
     fi
   fi
-  if ! cleanup_mieru_ufw || ! cleandel rep; then
+  rep_external_cleanup_failed=no
+  cleanup_mieru_ufw || { external_restore_failed=yes; echo "警告：回滚期间 Mieru UFW 规则清理失败，已保留规则与归属标记，继续恢复旧服务。"; }
+  if ! cleandel rep; then
     echo "错误：新部署未能安全停止，未覆盖运行文件；恢复快照保留在：$rep_backup_dir"
     return 1
+  fi
+  if [ "$rep_external_cleanup_failed" = yes ]; then
+    external_restore_failed=yes
+    echo "警告：回滚期间跳跃防火墙规则清理失败，已保留规则与归属标记，继续恢复旧服务。"
   fi
   if ! ip_policy_restore_transaction; then
     echo "错误：系统 IP 状态恢复失败；恢复快照保留在：$rep_backup_dir"
@@ -19036,7 +18806,11 @@ if [ "$cleanup_mode" = del ] || [ "$rep_manage_websbx" = yes ]; then
   stop_subscription_http || return 1
 fi
 restore_xicmp_state || return 1
-cleanup_port_hopping || return 1
+if [ "${rep_transaction_active:-no}" = restoring ]; then
+  cleanup_port_hopping || rep_external_cleanup_failed=yes
+else
+  cleanup_port_hopping || return 1
+fi
 if [ "$cleanup_mode" = del ]; then
   cleanup_system_net_tuning || return 1
   cleanup_system_journald_limit || return 1
@@ -19392,9 +19166,10 @@ mita_sync_after_reload(){
   if ! export_mieru_traffic_pattern; then
     echo "警告：热重载后未能刷新 Mieru Traffic Pattern，已保留原有文件。"
   fi
+  local sub_state_rc=0
+  subscription_recovery_token >/dev/null 2>&1 || sub_state_rc=$?
   refresh_tmp=$(mktemp) || { echo "错误：热重载后无法创建临时文件以同步分享输出。"; return 1; }
-  if [ -s "$HOME/agsbx/subtoken.log" ] && [ -d "$HOME/websbx" ] \
-    && [ ! -e "$HOME/agsbx/sub_publish_pending" ] && [ ! -L "$HOME/agsbx/sub_publish_pending" ]; then
+  if [ "$sub_state_rc" -ne 1 ]; then
     if ! cip refresh > "$refresh_tmp" 2>&1; then
       grep -E '错误|警告' "$refresh_tmp" || tail -n 10 "$refresh_tmp"
       rm -f -- "$refresh_tmp"
@@ -19434,6 +19209,9 @@ mitactl(){
     status_out=$(mita status 2>&1)
     if ! printf '%s' "$status_out" | grep -q 'RUNNING'; then
       echo "Mieru：代理未运行，无法 reload，请改用 start。"; return 1
+    fi
+    if [ -e "$HOME/agsbx/sub_publish_pending" ] || [ -L "$HOME/agsbx/sub_publish_pending" ]; then
+      echo "Mieru：存在未完成的待发布订阅记录；请先执行 agsbx res 完成订阅发布，再执行 reload mita，避免后续恢复重发旧凭据。"; return 1
     fi
     local parsed_new key val
     local new_port='' new_range='' new_proto='' new_listen='' new_mtu='' new_seed='' new_unlock='' new_egress='no'
@@ -19844,6 +19622,13 @@ if [ "$1" = "check" ] || [ "$1" = "env" ]; then
   exit 0
 fi
 prepare_runtime_operation "$1" || exit 1
+if [ "$1" = rep ]; then
+  if [ -z "$HOME" ] || [ "$HOME" = / ] || [ ! -d "$HOME/agsbx" ] || [ -L "$HOME/agsbx" ] \
+    || ! { agsbx_install_marker_valid || agsbx_dir_has_legacy_evidence; }; then
+    echo "错误：无法确认 $HOME/agsbx 属于已安装的 Airgosbx 部署，拒绝执行 rep。"
+    exit 1
+  fi
+fi
 # 首次部署或半完成部署必须先有管理入口；失败后仍可执行 del/list。
 # 在 rep 快照之前补齐缺失入口，避免回滚再次把入口恢复为缺失状态。
 case "$1" in
@@ -19934,8 +19719,6 @@ echo "欢迎继续使用 Airgosbx 小钢炮脚本 💣"
 showmode
 exit
 elif [ "$1" = "rep" ]; then
-[ -n "$HOME" ] && [ "$HOME" != / ] && [ -d "$HOME/agsbx" ] \
-  || { echo "错误：rep 目录边界检查失败。"; exit 1; }
 # 在已持有排他锁后读取旧订阅保护状态，避免并发操作完成后沿用过时开关；发布时启用且密码留空仍重新随机生成。
 if [ "$sub" = yes ] && [ "$subauth_requested" = no ] && [ -z "$subpass" ]; then
   for subscription_state_path in "$HOME/agsbx/sub_auth_mode" "$HOME/agsbx/sub_password" "$HOME/agsbx/sub_httpd.conf" \
@@ -20219,12 +20002,19 @@ if [ "$argo_temp_domain_changed" = yes ]; then
         grep -E '错误|警告' "$res_refresh_tmp" || tail -n 10 "$res_refresh_tmp"
         res_failed=1
       fi
-    else
+    elif [ "${subscription_persistent_present:-no}" = yes ]; then
       if ! cip refresh > "$res_refresh_tmp" 2>&1; then
         grep -E '错误|警告' "$res_refresh_tmp" || tail -n 10 "$res_refresh_tmp"
         res_sub_ok=no; res_failed=1
       else
         echo "临时 Argo 域名已变更，已同步更新分享内容与订阅。"
+      fi
+    else
+      if ! cip refresh-local > "$res_refresh_tmp" 2>&1; then
+        grep -E '错误|警告' "$res_refresh_tmp" || tail -n 10 "$res_refresh_tmp"
+        res_failed=1
+      else
+        echo "临时 Argo 域名已变更，已同步更新本地聚合分享文件。"
       fi
     fi
     rm -f -- "$res_refresh_tmp"
