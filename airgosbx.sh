@@ -2,7 +2,7 @@
 # 配套维护：airgosbx.sh 与 airgosbx-gui.html 是同一套工具，必须成套维护、提交和发布。
 # 修改任一文件时，须同步核对并修改另一文件的对应内容。
 # 参数、默认值、协议归属、开关与互斥、校验、命令生成与还原及功能说明必须保持一致。
-AIRGOSBX_VERSION='v1.3.5 (261215)'
+AIRGOSBX_VERSION='v1.3.5 (261218)'
 # 仅在内置 XHTTP 默认参数改变时更新此标记，普通脚本版本更新不使旧命令失效。
 XHTTP_DEFAULTS_VERSION='V26.09.08.1'
 agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"
@@ -9295,7 +9295,7 @@ mita_report_preserved_external_items(){
 }
 
 uninstall_mita_managed(){
-  local res_file="$HOME/agsbx/mita_created_resources" created_user=unknown created_group=unknown
+  local res_file="$HOME/agsbx/mita_created_resources" created_user=unknown created_group=unknown remove_out='' remove_failed=no
   cleanup_mieru_ufw || return 1
   if [ ! -f "$HOME/agsbx/mita_managed" ] && [ ! -f "$HOME/agsbx/mita_cleanup_pending" ]; then
     return 0
@@ -9305,12 +9305,21 @@ uninstall_mita_managed(){
   reset_mita_config || return 1
   systemctl disable mita >/dev/null 2>&1 || true
   if [ "$mita_pkg_type" = deb ] && dpkg-query -W mita >/dev/null 2>&1; then
-    dpkg -P mita >/dev/null 2>&1 || { echo "错误：Mita deb 包卸载失败，已保留归属标记。"; return 1; }
+    remove_out=$(dpkg -P mita 2>&1) || remove_failed=yes
   elif [ "$mita_pkg_type" = rpm ] && rpm -q mita >/dev/null 2>&1; then
-    rpm -e mita >/dev/null 2>&1 || { echo "错误：Mita rpm 包卸载失败，已保留归属标记。"; return 1; }
+    remove_out=$(rpm -e mita 2>&1) || remove_failed=yes
   fi
-  # 标准包文件交由 dpkg/rpm 卸载；此处只清理受管运行态套接字与空目录，绝不 rm -rf 外部设置或邮件目录。
-  [ ! -S /var/run/mita.sock ] || rm -f -- /var/run/mita.sock 2>/dev/null || true
+  if [ "$remove_failed" = yes ]; then
+    echo "错误：Mita ${mita_pkg_type} 包卸载失败，已保留归属标记。"
+    [ -n "$remove_out" ] && printf '%s\n' "$remove_out" | tail -n 5
+    return 1
+  fi
+  # 标准包文件交由 dpkg/rpm 卸载；此处只清理受管运行态文件与空目录，绝不 rm -rf 外部设置或邮件目录。
+  if ! pgrep -u mita >/dev/null 2>&1; then
+    [ ! -L /var/run/mita ] && [ -d /var/run/mita ] && [ ! -L /var/run/mita/mita.sock ] && [ -S /var/run/mita/mita.sock ] && rm -f -- /var/run/mita/mita.sock 2>/dev/null || true
+    [ ! -L /var/run/mita.sock ] && [ -S /var/run/mita.sock ] && rm -f -- /var/run/mita.sock 2>/dev/null || true
+    [ ! -L /var/lib/mita ] && [ -d /var/lib/mita ] && [ ! -L /var/lib/mita/metrics.pb ] && [ -f /var/lib/mita/metrics.pb ] && rm -f -- /var/lib/mita/metrics.pb 2>/dev/null || true
+  fi
   rmdir /etc/mita 2>/dev/null || true
   rmdir /var/lib/mita 2>/dev/null || true
   rmdir /var/run/mita 2>/dev/null || true
