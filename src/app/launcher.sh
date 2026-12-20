@@ -375,12 +375,12 @@ _l_main() {
           rc=0
           _l_recover_pending_switch || rc=$?
           flock -u 8 2>/dev/null || true
-          exec 8>&- 2>/dev/null || true
+          exec 8>&- || true
           if [ "$rc" -ne 0 ]; then
             return "$rc"
           fi
         else
-          exec 8>&- 2>/dev/null || true
+          exec 8>&- || true
           _l_err "another agsbx update is currently running; retry later"
           return 7
         fi

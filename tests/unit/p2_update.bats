@@ -317,26 +317,14 @@ EOF
   [ "$status" -eq 0 ]
 
   # 2A. Another command holds shared lock on $fake_lock -> `agsbx update` MUST exit 7 immediately
-  local holder_pid
-  (
-    exec 9>>"$fake_lock"
-    flock -s 9
-    printf 'LOCKED\n' > "${TEST_TMPDIR}/lock_ready"
-    exec sleep 15
-  ) >/dev/null 2>&1 3>&- &
-  holder_pid=$!
-  local wait_i=0
-  while [ ! -f "${TEST_TMPDIR}/lock_ready" ] && [ "$wait_i" -lt 30 ]; do
-    wait_i=$(( wait_i + 1 ))
-    sleep 0.1 2>/dev/null || sleep 1
-  done
-
-  run env PATH="${MOCK_BIN}:${PATH}" \
-    AGSBX_ROOT="$fake_root" AGSBX_LAUNCHER_PATH="$fake_launcher" AGSBX_LOCK_FILE="$fake_lock" \
-    AGSBX_BUNDLE_URL="https://github.com/hugobaum/sbxrago/releases/download/v2.0.0/airgosbx-${rel_b}.tar.gz" \
-    "$fake_launcher" update
-  kill "$holder_pid" 2>/dev/null || true
-  wait "$holder_pid" 2>/dev/null || true
+  # Only the test shell holds the lock. Leaving the block releases it before 2B.
+  {
+    flock -sn 9
+    run env PATH="${MOCK_BIN}:${PATH}" \
+      AGSBX_ROOT="$fake_root" AGSBX_LAUNCHER_PATH="$fake_launcher" AGSBX_LOCK_FILE="$fake_lock" \
+      AGSBX_BUNDLE_URL="https://github.com/hugobaum/sbxrago/releases/download/v2.0.0/airgosbx-${rel_b}.tar.gz" \
+      "$fake_launcher" update 9>&-
+  } 9>>"$fake_lock"
   [ "$status" -eq 7 ]
   grep -q "^release_id=${rel_a}$" "${fake_root}/app/current.kv"
 
@@ -497,6 +485,7 @@ EOF
     AGSBX_BUNDLE_URL="https://evil.example.com/airgosbx-v2.0.0-261219.1-bbbb222.tar.gz" \
     "$fake_launcher" update
   [ "$status" -eq 3 ]
+  [[ "$output" == *'AGSBX_BUNDLE_URL rejected by HTTPS host allowlist'* ]]
 
   # Observational single-process batch `sha256sum -c manifest.sha256` timing (D-8; Linux /proc/uptime portable)
   local t0 t1 elapsed_ms

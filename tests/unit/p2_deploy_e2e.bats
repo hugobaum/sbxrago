@@ -30,6 +30,8 @@ load_all_modules() {
   AGSBX_HEALTH_RETRY_INTERVAL=1
   mkdir -p "$AGSBX_SYSTEMD_UNIT_DIR" "${TEST_TMPDIR}/bin_launcher"
   agsbx_paths_init "${TEST_TMPDIR}/root"
+  # Direct engine tests preinstall bin/xray in a managed root with no pending tx (R3-08).
+  mkdir -p "${AGSBX_DIR_TX}"
 }
 
 setup() {
@@ -43,6 +45,19 @@ setup() {
 
 teardown() {
   rm -rf -- "$TEST_TMPDIR"
+}
+
+# Report only the transaction reason and exit code, never raw links or credentials.
+assert_deploy_success() {
+  [ "$status" -eq 0 ] && return 0
+  local reason='unknown' reason_re='transaction [^[:space:]]+ (before cutover )?\(([a-z0-9_]+)[):]'
+  if [[ "$output" =~ $reason_re ]]; then
+    reason="${BASH_REMATCH[2]}"
+  elif [[ "$output" == *'refusing to take over unmanaged non-empty directory'* ]]; then
+    reason='unmanaged_root'
+  fi
+  printf 'Deployment failed (exit=%s, reason=%s)\n' "$status" "$reason" >&2
+  return 1
 }
 
 get_test_bundle() {
@@ -148,6 +163,7 @@ cfg_path="${cfg_path}"
 live_pid="${live_pid}"
 cmd="\${1:-}"
 shift || true
+[ "\${1:-}" != '--' ] || shift
 printf '%s %s\n' "\$cmd" "\$*" >> "\${state_dir}/systemctl.log"
 
 case "\$cmd" in
@@ -336,7 +352,7 @@ EOF
     name='Tokyo Edge 01' \
     uuid="$test_uuid" \
     bash "${REPO_ROOT}/dev2/install.sh"
-  [ "$status" -eq 0 ]
+  assert_deploy_success
   [[ "$output" != *'ENV_LEAK_DETECTED'* ]]
   [[ "$output" != *'vless://'* ]]
   [[ "$output" == *'node links hidden'* ]]
@@ -416,7 +432,7 @@ EOF
   agsbx_opt_set 'showlinks' 'n'
   agsbx_spec_normalize 'install'
   run agsbx_engine_deploy_run 'install'
-  [ "$status" -eq 0 ]
+  assert_deploy_success
   [ -f "${AGSBX_FILE_INSTALL_JSON}" ]
 
   local tx1 pub1
@@ -433,7 +449,7 @@ EOF
   agsbx_opt_set 'showlinks' 'n'
   agsbx_spec_normalize 'rep'
   run agsbx_engine_deploy_run 'rep'
-  [ "$status" -eq 0 ]
+  assert_deploy_success
 
   local tx2 pub2
   agsbx_install_json_read T2_INST2
@@ -453,6 +469,7 @@ EOF
   agsbx_spec_normalize 'rep'
   run agsbx_engine_deploy_run 'rep'
   [ "$status" -eq 3 ]
+  [[ "$output" == *'host_tcp_occupied:vlpt:24443'* ]]
   rm -f -- "${MOCK_STATE}/foreign_tcp_port"
   agsbx_install_json_read T2_INST_AFTER_F
   [ "$(agsbx_kv_get T2_INST_AFTER_F 'last_tx_id')" = "$tx2" ]
@@ -468,6 +485,7 @@ EOF
   agsbx_spec_normalize 'rep'
   run agsbx_engine_deploy_run 'rep'
   [ "$status" -eq 4 ]
+  [[ "$output" == *'stage5_health_verification_failed'* ]]
   rm -f -- "${MOCK_STATE}/hide_xray_listener"
 
   # Verify 100% rollback to tx2 state (port 14443, Node Beta, www.microsoft.com, active service, clean run/tx)
@@ -497,7 +515,7 @@ EOF
   agsbx_opt_set 'showlinks' 'n'
   agsbx_spec_normalize 'install'
   run agsbx_engine_deploy_run 'install'
-  [ "$status" -eq 0 ]
+  assert_deploy_success
 
   run agsbx_engine_service_ctl 'stop' 'xray'
   [ "$status" -eq 0 ]
@@ -538,7 +556,7 @@ EOF
   agsbx_opt_set 'showlinks' 'n'
   agsbx_spec_normalize 'install'
   run agsbx_engine_deploy_run 'install'
-  [ "$status" -eq 0 ]
+  assert_deploy_success
 
   # Simulate installed dev2 app/, fixed dev2 launcher, managed Caddy unit, foreign singbox unit,
   # independent state/sys-tuning/state.kv, external+managed crontab, and unknown user files/symlink
@@ -630,7 +648,7 @@ EOF
   agsbx_opt_set 'showlinks' 'n'
   agsbx_spec_normalize 'install'
   run agsbx_engine_deploy_run 'install'
-  [ "$status" -eq 0 ]
+  assert_deploy_success
 
   # 5A. Capture tokens acquires brief shared lock and IMMEDIATELY releases it (zero idle lock)
   _agsbx_tui_capture_tokens

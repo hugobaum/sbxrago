@@ -118,7 +118,7 @@ agsbx_lock_acquire() {
 
   if [ "$mode" = 'shared' ]; then
     if ! flock -sn 8; then
-      exec 8>&- 2>/dev/null || true
+      exec 8>&- || true
       _AGSBX_LOCK_MODE='none'
       _AGSBX_LOCK_OWNED='no'
       export AGSBX_LOCK_HELD='none'
@@ -129,7 +129,7 @@ agsbx_lock_acquire() {
     # Note: Linux flock(2) LOCK_SH -> LOCK_EX conversion drops LOCK_SH before trying LOCK_EX,
     # so on EWOULDBLOCK we must reset state to 'none' rather than pretending shared is still held.
     if ! flock -n 8; then
-      exec 8>&- 2>/dev/null || true
+      exec 8>&- || true
       _AGSBX_LOCK_MODE='none'
       _AGSBX_LOCK_OWNED='no'
       export AGSBX_LOCK_HELD='none'
@@ -148,7 +148,7 @@ agsbx_lock_acquire() {
 agsbx_lock_release() {
   if [ "$_AGSBX_LOCK_MODE" != 'none' ]; then
     flock -u 8 2>/dev/null || true
-    exec 8>&- 2>/dev/null || true
+    exec 8>&- || true
   fi
   _AGSBX_LOCK_MODE='none'
   _AGSBX_LOCK_OWNED='no'
