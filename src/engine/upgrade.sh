@@ -1147,6 +1147,12 @@ agsbx_engine_upgrade_core() {
   }
   rm -rf -- "$sc_dir"
 
+  agsbx_tx_finalize || {
+    rc=$?
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  }
+
   agsbx_log_ok "${cmd} succeeded: ${core} ${installed_ver} -> ${cand_ver}"
   agsbx_summary_print_redacted "$cmd" || true
   [ "$we_lock" = 'yes' ] && agsbx_lock_release

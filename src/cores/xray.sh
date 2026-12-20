@@ -87,7 +87,7 @@ agsbx_core_xray_require_xicmp_cap() {
     agsbx_log_err "cannot verify CAP_NET_RAW for XICMP: ${status_file} unreadable"
     return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
   fi
-  while IFS=' ' read -r key cap rest; do
+  while IFS=$' \t' read -r key cap rest; do
     if [ "$key" = 'CapEff:' ]; then
       cap=$(printf '%s' "$cap" | LC_ALL=C tr -d ' \t\r\n')
       if [[ "$cap" =~ $re_hex ]]; then

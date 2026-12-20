@@ -72,8 +72,7 @@ load_all_modules() {
 # Fault injection via files in $MOCK_STATE:
 #   <fam>.no_addrtype_help : fail `-m addrtype --help`
 #   <fam>.fail_addrtype_add : fail `-I PREROUTING ... --dst-type LOCAL ...`
-#   <fam>.fail_rule_add     : fail `-A AGSBX_HY2 ...`
-#   <fam>.fail_restore      : fail any `-F` / `-A` / `-X` when rollback runs
+#   <fam>.fail_dport       : reject only the specified DNAT range on append
 install_mock_iptables_pair() {
   local fam cmd
   for fam in v4 v6; do
@@ -120,14 +119,12 @@ case "\$op" in
     ;;
   -F)
     ch="\$1"
-    [ ! -f "\${st}/\${fam}.fail_restore" ] || exit 1
     [ "\$ch" = 'AGSBX_HY2' ] && [ -f "\$ch_f" ] || exit 1
     printf -- '-N AGSBX_HY2\n' > "\$ch_f"
     exit 0
     ;;
   -X)
     ch="\$1"
-    [ ! -f "\${st}/\${fam}.fail_restore" ] || exit 1
     [ "\$ch" = 'AGSBX_HY2' ] && [ -f "\$ch_f" ] || exit 1
     rm -f -- "\$ch_f"
     exit 0
@@ -159,8 +156,12 @@ case "\$op" in
   -A)
     rule="-A \$*"
     if [ "\$1" = 'AGSBX_HY2' ]; then
-      [ ! -f "\${st}/\${fam}.fail_rule_add" ] || exit 1
-      [ ! -f "\${st}/\${fam}.fail_restore" ] || exit 1
+      if [ -f "\${st}/\${fam}.fail_dport" ]; then
+        blocked=\$(cat "\${st}/\${fam}.fail_dport")
+        case "\$rule" in
+          *" --dport \$blocked "*) exit 1 ;;
+        esac
+      fi
       [ -f "\$ch_f" ] || exit 1
       printf '%s\n' "\$rule" >> "\$ch_f"
       exit 0
@@ -503,9 +504,8 @@ case "\$act" in
     exit 0
     ;;
   show)
-    if [ "\$1" = '-p' ]; then shift 2; fi
-    [ "\$1" = '--' ] && shift || true
-    unit="\${1:-}"
+    # systemctl show --no-pager -p ... -p ... -- UNIT
+    unit="\${!#}"
     if [ ! -f "\${udir}/\${unit}" ]; then
       printf 'LoadState=not-found\nActiveState=inactive\nSubState=dead\nUnitFileState=not-found\nMainPID=0\n'
       exit 0
@@ -670,10 +670,11 @@ EOF_XR
   grep -Fxq -- '-A PREROUTING -p tcp --dport 8080 -j ACCEPT' "${MOCK_STATE}/v4.prerouting"
 
   # 1C. R3-20: Update hops when v6 fails AFTER v4 was already flushed -> MUST restore exact v4 pre-flush rules!
-  touch "${MOCK_STATE}/v6.fail_rule_add"
+  printf '31000:31020\n' > "${MOCK_STATE}/v6.fail_dport"
   run agsbx_fw_apply_hops 'shypt:31000-31020:22443' 'yes' ''
-  [ "$status" -ne 0 ]
-  rm -f -- "${MOCK_STATE}/v6.fail_rule_add"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'failed applying ip6tables DNAT rule 31000:31020'* ]]
+  rm -f -- "${MOCK_STATE}/v6.fail_dport"
   grep -Fxq -- '-A AGSBX_HY2 -p udp --dport 20000:20010 -j DNAT --to-destination :22443' "${MOCK_STATE}/v4.chain_AGSBX_HY2"
   grep -Fxq -- '-A AGSBX_HY2 -p udp --dport 20000:20010 -j DNAT --to-destination :22443' "${MOCK_STATE}/v6.chain_AGSBX_HY2"
   ! grep -q '31000:31020' "${MOCK_STATE}/v4.chain_AGSBX_HY2"
@@ -923,24 +924,28 @@ EOF_XR
 
   # 4D. R3-02 rollback isolation: failing rep with broken firewall rollback still restarts independent sing-box (exit 5)
   printf '22443:%s\n' "$$" > "${MOCK_STATE}/sb_udp_ports"
-  touch "${MOCK_STATE}/v4.fail_restore"
+  # Allow the new range through cutover, then reject only the old range on rollback.
+  printf '30000:30010\n' > "${MOCK_STATE}/v4.fail_dport"
   agsbx_opt_reset
   agsbx_opt_set shypt '22443'
   agsbx_opt_set shyjpt '32000-32010'
   agsbx_opt_set vlpt '16443'
   agsbx_opt_set showlinks 'n'
-  # Do NOT populate xr_tcp_ports so Stage 5 Xray health fails -> triggers rollback while v4.fail_restore blocks fw rollback!
+  # Leave xr_tcp_ports empty to trigger rollback at Stage 5.
   agsbx_spec_normalize 'rep'
   run agsbx_engine_deploy_run 'rep'
   [ "$status" -eq 5 ]
+  [[ "$output" == *'stage5_health_verification_failed'* ]]
+  [[ "$output" == *'step fw_hops (custom_hook) failed compensation'* ]]
   # Independent sing-box service was STILL restored & restarted despite firewall rollback error!
   [ "$(cat "${MOCK_STATE}/act.agsbx-singbox.service")" = 'active' ]
   # Resolve leftover tx cleanly after clearing fault
-  rm -f -- "${MOCK_STATE}/v4.fail_restore"
+  rm -f -- "${MOCK_STATE}/v4.fail_dport"
   agsbx_lock_acquire exclusive
   run agsbx_tx_recover_all ''
   agsbx_lock_release
   [ "$status" -eq 0 ]
+  grep -Fxq -- '-A AGSBX_HY2 -p udp --dport 30000:30010 -j DNAT --to-destination :22443' "${MOCK_STATE}/v4.chain_AGSBX_HY2"
 
   # 4E. Dual-scope uninstall (D-9): clear-deploy cleans hops + gai.conf + proxies while KEEPING state/sys-tuning/ & app/
   run agsbx_engine_uninstall_run 'clear-deploy'

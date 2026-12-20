@@ -420,6 +420,7 @@ EOF
   run agsbx_engine_cert_run rotate
   [ "$status" -eq 0 ]
 
+  agsbx_tx_scan_leftovers
   agsbx_cert_load_active "${AGSBX_DIR_CERTS}" CHK_G2
   local gen2 g2_cert g2_key
   gen2=$(agsbx_kv_get CHK_G2 'generation')
@@ -438,6 +439,7 @@ EOF
   run agsbx_engine_cert_run rotate
   rm -f -- "${MOCK_STATE}/force_stale_cert"
   [ "$status" -eq 4 ]
+  [[ "$output" == *'presented TLS SHA-256 mismatch'* ]]
 
   # Active cert & live config rolled back cleanly to Gen-2; only 2 generations remain (gen1 + gen2)
   agsbx_cert_load_active "${AGSBX_DIR_CERTS}" CHK_RB_AUTO
@@ -448,6 +450,7 @@ EOF
   # 2F. Explicit `agsbx cert rollback` switches Gen-2 back to Gen-1 and verifies presented SHA-256 == Gen-1!
   run agsbx_engine_cert_run rollback
   [ "$status" -eq 0 ]
+  agsbx_tx_scan_leftovers
   agsbx_cert_load_active "${AGSBX_DIR_CERTS}" CHK_RB_MAN
   [ "$(agsbx_kv_get CHK_RB_MAN 'generation')" = "$gen1" ]
   [ "$(agsbx_cert_probe_presented_sha256 '127.0.0.1' "$tls_port" 'rot.example.test' 5)" = "$sha_g1" ]
@@ -788,6 +791,7 @@ EOF
   # 4D. `ups 1.14.2` succeeds, updates binary & version.kv, and NEVER prints plaintext UUID or URIs (#24)!
   run agsbx_engine_upgrade_core ups 1.14.2
   [ "$status" -eq 0 ]
+  agsbx_tx_scan_leftovers
   [ "$(agsbx_core_singbox_binary_version "${AGSBX_DIR_BIN}/sing-box")" = '1.14.2' ]
   [[ "$output" == *'version=1.14.2'* ]]
   [[ "$output" != *'33333333-4444-4555-8666-777777777777'* ]]
@@ -796,12 +800,14 @@ EOF
   # 4E. Pre-cutover config validation failure (`downs 1.13.9` fails `sing-box check`) -> zero cutover, stays 1.14.2!
   run agsbx_engine_upgrade_core downs 1.13.9
   [ "$status" -eq 3 ]
+  [[ "$output" == *'candidate singbox 1.13.9 rejected existing config'* ]]
   [ "$(agsbx_core_singbox_binary_version "${AGSBX_DIR_BIN}/sing-box")" = '1.14.2' ]
 
   # 4F. Stage 5 health check failure (`ups 1.14.5` with missing UDP listener) -> automatic rollback (exit 4) back to 1.14.2!
   : > "${MOCK_STATE}/singbox_udp_listeners"
   run agsbx_engine_upgrade_core ups 1.14.5
   [ "$status" -eq 4 ]
+  [[ "$output" == *'upcore_health_failed'* ]]
   [ "$(agsbx_core_singbox_binary_version "${AGSBX_DIR_BIN}/sing-box")" = '1.14.2' ]
 
   # 4G. `upm` remains fail-closed exit 6 until P4/S4.3

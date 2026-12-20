@@ -953,7 +953,7 @@ _agsbx_cert_apply_generation_tx() {
     return "$rc"
   }
   agsbx_cert_prune_old_generations "${AGSBX_DIR_CERTS}" "$new_gen" "$prev_gen" || true
-  return 0
+  agsbx_tx_finalize
 }
 
 # --- 5. Public CLI Engine Entrypoint: `agsbx cert <status|reload|rotate|rollback>` ---

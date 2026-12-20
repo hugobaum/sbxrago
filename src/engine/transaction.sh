@@ -45,7 +45,7 @@ agsbx_tx_valid_step_id() {
 
 agsbx_tx_valid_op() {
   case "${1:-}" in
-    install|rep|upgrade|cert_rotate|clear_deploy|uninstall|custom)
+    install|rep|upgrade|upx|downx|ups|downs|cert_rotate|cert_rollback|clear_deploy|uninstall|custom)
       return 0
       ;;
     *)
