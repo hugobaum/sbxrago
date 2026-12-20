@@ -127,7 +127,7 @@ _l_verify_release_dir() {
   while IFS=$'\t' read -r rel_path f_type f_mode; do
     [ -n "$rel_path" ] || continue
     case "$rel_path" in
-      /*|*..*|*//*|*/.|*/..) return 1 ;;
+      /*|.|..|./*|../*|*/.|*/..|*/./*|*/../*|*//*) return 1 ;;
     esac
     [[ "$rel_path" =~ $re_rel ]] || return 1
     [ -n "$f_mode" ] || return 1

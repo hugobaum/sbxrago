@@ -194,7 +194,7 @@ _b_verify_unpacked_bundle() {
   while IFS=$'\t' read -r rel_path f_type f_mode; do
     [ -n "$rel_path" ] || continue
     case "$rel_path" in
-      /*|*..*|*//*|*/.|*/..) _b_err "unsafe path in manifest.meta: ${rel_path}"; return 1 ;;
+      /*|.|..|./*|../*|*/.|*/..|*/./*|*/../*|*//*) _b_err "unsafe path in manifest.meta: ${rel_path}"; return 1 ;;
     esac
     [[ "$rel_path" =~ $re_rel ]] || { _b_err "bad char in manifest.meta: ${rel_path}"; return 1; }
     [[ "$f_mode" =~ $re_perm ]] || { _b_err "invalid mode in manifest.meta for ${rel_path}: ${f_mode}"; return 1; }
@@ -386,7 +386,7 @@ _b_main() {
       exit
     }
   ')
-  [ -n "$ver_line" ] || ver_line='v2.0.0 (261219)'
+  [ -n "$ver_line" ] || ver_line='v2.0.0 (261219.1)'
 
   # Acquire exclusive operation lock outside removable root before writing host files
   if [ -L "$_B_LOCK_FILE" ] || [ -d "$_B_LOCK_FILE" ]; then

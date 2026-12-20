@@ -47,7 +47,7 @@ _m_resolve_app_layout() {
 
 _m_load_modules() {
   local list_file="${AGSBX_MODULES_LIST:?}"
-  local line rel abs seen_list=''
+  local line abs seen_list=''
   local re_mod='^src/[a-z0-9_]+/[a-z0-9_]+\.sh$'
 
   [ -f "$list_file" ] && [ ! -L "$list_file" ] && [ -r "$list_file" ] || {
