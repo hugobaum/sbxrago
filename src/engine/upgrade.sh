@@ -1,12 +1,10 @@
-# Airgosbx dev2 — L5 App Bundle Dual-Version Upgrade & Auto-Rollback Engine (P2/S2.5)
-# Implements `agsbx update [v2.x.y]` strictly decoupled from proxy deployments (§7.2):
-# - Touches ONLY $AGSBX_ROOT/app/ (and verified dev2 launcher when changed).
-# - NEVER modifies meta/install.json, proxy configs, secrets, certs, or running proxy services.
-# - Refuses updating while any unfinished deployment transaction exists under run/tx/.
-# - Uses app/pending-switch.kv + atomic app/current.kv swap + lock-free `main.sh __selfcheck 8>&-`
-#   and automatically rolls back to the verified previous compatible release on failure (exit 4).
-# - Retains strictly 2 releases (current + previous); core upgrades (upx/ups/upm/downx/downs/upacme)
-#   arrive in P3/S3.2.
+# Airgosbx dev2 — L5 App Bundle Dual-Version Update, Core Upgrades/Downgrades & upacme (P2/S2.5 + P3/S3.2)
+# Implements:
+# - `agsbx update [v2.x.y]`: strictly decoupled $AGSBX_ROOT/app/ dual-version switch & auto-rollback (§7.2).
+# - `agsbx upx/downx/ups/downs [ver]`: R3-12 direction guard (before download), pre-cutover config validation
+#   with candidate binary, transactional binary/version/service switch & rollback, redacted summary (#24).
+# - `agsbx upacme`: decoupled official acme.sh client pinning & update (zero proxy/cert mutation).
+# (`upm` Mita package upgrade is scheduled for P4/S4.3 and fails closed with exit 6 here.)
 
 [ -n "${_AGSBX_MOD_ENGINE_UPGRADE_LOADED:-}" ] && return 0
 _AGSBX_MOD_ENGINE_UPGRADE_LOADED=1
@@ -805,5 +803,400 @@ agsbx_engine_update_app() {
   agsbx_summary_print_redacted 'update' || true
 
   [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+  return 0
+}
+
+# --- 4. Core Binary Upgrade / Downgrade Engine (`upx`, `downx`, `ups`, `downs`; P3/S3.2) ---
+
+# Transactional core binary upgrade/downgrade with R3-12 direction precheck, offline config
+# validation against candidate binary BEFORE cutover, health verification, automatic rollback (exit 4),
+# and strictly redacted operational output (#24).
+agsbx_engine_upgrade_core() {
+  local cmd="${1:-}"
+  local req_ver="${2:-}"
+  local core='' bin_name='' cfg_name='' op_dir='' ver_key=''
+  local we_lock='no' lock_rc=0 tx_rc=0 rc=0 sc_rc=0 dir_rc=0
+  local live_bin live_cfg installed_ver='' cand_ver='' cand_bin=''
+  local sc_dir='' protos='' cores='' core_validate='' core_health=''
+  local prev_active='not-found' snap_ok=1 cut_ok=1
+  local retries max_retries retry_interval health_ok='no' health_rc=0
+  local re_pos='^[1-9][0-9]*$'
+
+  case "$cmd" in
+    upx)
+      core='xray'; bin_name='xray'; cfg_name='xray.json'; ver_key='xray_version'
+      op_dir='upgrade'; [ -n "$req_ver" ] || req_ver='latest'
+      ;;
+    downx)
+      core='xray'; bin_name='xray'; cfg_name='xray.json'; ver_key='xray_version'
+      op_dir='downgrade'
+      if [ -z "$req_ver" ] || [ "$req_ver" = 'latest' ]; then
+        agsbx_log_err "downx requires an explicit SemVer target version"
+        return "${AGSBX_EXIT_INPUT_ERR:-2}"
+      fi
+      ;;
+    ups)
+      core='singbox'; bin_name='sing-box'; cfg_name='sing-box.json'; ver_key='singbox_version'
+      op_dir='upgrade'; [ -n "$req_ver" ] || req_ver='latest'
+      ;;
+    downs)
+      core='singbox'; bin_name='sing-box'; cfg_name='sing-box.json'; ver_key='singbox_version'
+      op_dir='downgrade'
+      if [ -z "$req_ver" ] || [ "$req_ver" = 'latest' ]; then
+        agsbx_log_err "downs requires an explicit SemVer target version"
+        return "${AGSBX_EXIT_INPUT_ERR:-2}"
+      fi
+      ;;
+    upm)
+      agsbx_log_err "Mita/Mieru package upgrade (upm) is scheduled for P4/S4.3 (no host changes made)"
+      return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+      ;;
+    *)
+      agsbx_log_err "unknown core upgrade command: ${cmd}"
+      return "${AGSBX_EXIT_INPUT_ERR:-2}"
+      ;;
+  esac
+
+  if [ "$req_ver" != 'latest' ] && ! agsbx_semver_valid "$req_ver"; then
+    agsbx_log_err "invalid SemVer version '${req_ver}' for ${cmd}"
+    return "${AGSBX_EXIT_INPUT_ERR:-2}"
+  fi
+
+  # D-3 platform & tool checks before acquiring lock
+  agsbx_sys_require_linux || return $?
+  agsbx_sys_require_root || return $?
+  agsbx_sys_require_tools '@core' || return $?
+
+  core_validate=$(agsbx_core_get_hook "$core" 'validate') || {
+    agsbx_log_err "missing validate hook for core '${core}'"
+    return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+  }
+  core_health=$(agsbx_core_get_hook "$core" 'health') || {
+    agsbx_log_err "missing health hook for core '${core}'"
+    return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+  }
+
+  # Exclusive operation lock (returns 7 immediately on contention)
+  if ! agsbx_lock_is_held exclusive; then
+    agsbx_lock_acquire exclusive || lock_rc=$?
+    [ "$lock_rc" -eq 0 ] || return "$lock_rc"
+    we_lock='yes'
+  fi
+
+  # Pre-cutover gate 1: Zero unresolved deployment transactions
+  agsbx_tx_scan_leftovers >/dev/null || tx_rc=$?
+  if [ "$tx_rc" -ne 0 ]; then
+    agsbx_log_err "unfinished transaction(s) under ${AGSBX_DIR_TX}; run 'agsbx tx recover' before ${cmd}"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  # Pre-cutover gate 2: Committed deployment & installed target core binary + config must exist
+  if ! agsbx_install_json_read UPCORE_INST >/dev/null 2>&1 \
+    || ! agsbx_kv_load "${AGSBX_FILE_STATE_DEPLOY}" UPCORE_DEP 'deployment' 1 \
+    || ! agsbx_kv_load "${AGSBX_FILE_STATE_PORTS}" UPCORE_PORTS 'ports' 1; then
+    agsbx_log_err "no committed proxy deployment found; cannot run ${cmd}"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  protos=$(agsbx_kv_get UPCORE_DEP 'protocols' 2>/dev/null) || protos=''
+  cores=$(agsbx_kv_get UPCORE_DEP 'cores' 2>/dev/null) || cores=''
+  case " ${cores} " in
+    *" ${core} "*) ;;
+    *)
+      agsbx_log_err "core '${core}' is not active in current deployment (cores=[${cores}])"
+      [ "$we_lock" = 'yes' ] && agsbx_lock_release
+      return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+      ;;
+  esac
+
+  live_bin="${AGSBX_DIR_BIN:?}/${bin_name}"
+  live_cfg="${AGSBX_DIR_CONFIG:?}/${cfg_name}"
+  if [ ! -x "$live_bin" ] || [ -L "$live_bin" ] || [ -d "$live_bin" ]; then
+    agsbx_log_err "managed binary missing or unsafe: ${live_bin}"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+  if [ ! -f "$live_cfg" ] || [ -L "$live_cfg" ]; then
+    agsbx_log_err "managed config missing or unsafe: ${live_cfg}"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  if [ "$core" = 'xray' ]; then
+    installed_ver=$(agsbx_core_xray_binary_version "$live_bin" 2>/dev/null) || installed_ver=''
+  else
+    installed_ver=$(agsbx_core_singbox_binary_version "$live_bin" 2>/dev/null) || installed_ver=''
+  fi
+  if [ -z "$installed_ver" ] || ! agsbx_semver_valid "$installed_ver"; then
+    agsbx_log_err "unable to determine installed ${core} SemVer from ${live_bin}"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  # R3-12 pre-network direction guard when explicit version is requested
+  if [ "$req_ver" != 'latest' ]; then
+    dir_rc=0
+    agsbx_sc_check_direction "$op_dir" "$installed_ver" "$req_ver" || dir_rc=$?
+    if [ "$dir_rc" -eq 3 ]; then
+      if [ "$op_dir" = 'upgrade' ]; then
+        agsbx_log_ok "${core} is already at target version ${installed_ver} (no changes made)"
+        agsbx_summary_print_redacted "$cmd" || true
+        [ "$we_lock" = 'yes' ] && agsbx_lock_release
+        return 0
+      fi
+      agsbx_log_err "${cmd} cannot downgrade to the currently installed version (${installed_ver}) (R3-12)"
+      [ "$we_lock" = 'yes' ] && agsbx_lock_release
+      return "${AGSBX_EXIT_INPUT_ERR:-2}"
+    elif [ "$dir_rc" -ne 0 ]; then
+      agsbx_log_err "invalid ${op_dir} direction for ${core}: installed=${installed_ver}, target=${req_ver} (R3-12)"
+      [ "$we_lock" = 'yes' ] && agsbx_lock_release
+      return "${AGSBX_EXIT_INPUT_ERR:-2}"
+    fi
+  fi
+
+  # Stage verified upstream candidate in isolated 0700 directory (R3-12 latest direction checked BEFORE download!)
+  sc_dir=$(mktemp -d "${TMPDIR:-/tmp}/.agsbx-upcore.XXXXXX") || {
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return 1
+  }
+  chmod 0700 -- "$sc_dir" || { rm -rf -- "$sc_dir"; [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 1; }
+
+  sc_rc=0
+  agsbx_sc_stage_candidate "$core" "$req_ver" "$sc_dir" "$op_dir" "$installed_ver" || sc_rc=$?
+  if [ "$sc_rc" -ne 0 ]; then
+    rm -rf -- "$sc_dir"
+    if [ "$op_dir" = 'upgrade' ] && [ "${AGSBX_SC_ALREADY_CURRENT:-no}" = 'yes' ]; then
+      agsbx_log_ok "${core} is already at the latest version (${installed_ver}); no changes made"
+      agsbx_summary_print_redacted "$cmd" || true
+      [ "$we_lock" = 'yes' ] && agsbx_lock_release
+      return 0
+    fi
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$sc_rc"
+  fi
+
+  cand_bin=$(agsbx_kv_get SC_CAND 'candidate_path' 2>/dev/null) || cand_bin=''
+  if [ ! -x "$cand_bin" ] || [ -L "$cand_bin" ]; then
+    agsbx_log_err "staged candidate binary missing or non-executable: ${cand_bin:-<empty>}"
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  # Verify actual binary-reported version satisfies R3-12 direction (guards against mislabeled archives)
+  if [ "$core" = 'xray' ]; then
+    cand_ver=$(agsbx_core_xray_binary_version "$cand_bin" 2>/dev/null) || cand_ver=''
+  else
+    cand_ver=$(agsbx_core_singbox_binary_version "$cand_bin" 2>/dev/null) || cand_ver=''
+  fi
+  if [ -z "$cand_ver" ] || ! agsbx_semver_valid "$cand_ver"; then
+    agsbx_log_err "staged ${core} candidate binary failed version execution check"
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+  dir_rc=0
+  agsbx_sc_check_direction "$op_dir" "$installed_ver" "$cand_ver" || dir_rc=$?
+  if [ "$dir_rc" -ne 0 ]; then
+    agsbx_log_err "candidate ${core} binary reported version ${cand_ver} violates ${op_dir} direction from ${installed_ver} (R3-12)"
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_INPUT_ERR:-2}"
+  fi
+
+  # Hydrate SPEC + PLAN from persisted state and validate live config with NEW candidate binary BEFORE stopping service!
+  _agsbx_cert_hydrate_spec_and_plan UPCORE_DEP UPCORE_PORTS || {
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  }
+  rc=0
+  if [ "$core" = 'xray' ]; then
+    "$core_validate" "$live_cfg" "$cand_bin" || rc=$?
+  else
+    "$core_validate" "$live_cfg" "$cand_bin" "${AGSBX_DIR_SECRETS}" || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    agsbx_log_err "candidate ${core} ${cand_ver} rejected existing config ${live_cfg} (rc=${rc}); live service untouched"
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  fi
+
+  # Execute Stage 0-6 transactional binary + version + service switch
+  agsbx_tx_begin "$cmd" || {
+    rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  }
+
+  agsbx_tx_advance_stage 'STAGE_1_PREFLIGHT' && agsbx_tx_advance_stage 'STAGE_2_PREPARE' || {
+    rc=$?
+    agsbx_tx_abort 'upcore_stage2_failed' "$rc" || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  }
+
+  # Stage updated meta/version.kv preserving existing keys
+  agsbx_kv_clear UPCORE_VER || true
+  if [ -f "${AGSBX_FILE_VERSION_KV}" ] && [ ! -L "${AGSBX_FILE_VERSION_KV}" ]; then
+    agsbx_kv_load "${AGSBX_FILE_VERSION_KV}" UPCORE_VER 'versions' 1 2>/dev/null || true
+  fi
+  agsbx_kv_set UPCORE_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261220.1)}" || true
+  agsbx_kv_set UPCORE_VER 'contract_version' "${AGSBX_CONTRACT_VERSION:-2.0.0}" || true
+  agsbx_kv_set UPCORE_VER "$ver_key" "$cand_ver" || true
+  agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/version.kv" UPCORE_VER 'versions' 1 0600 || {
+    agsbx_tx_abort 'upcore_stage_ver_failed' 1 || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${rc:-1}"
+  }
+
+  # Stage 3: Snapshot live binary, version.kv, and service state
+  agsbx_tx_advance_stage 'STAGE_3_SNAPSHOT' || {
+    rc=$?
+    agsbx_tx_abort 'upcore_stage3_failed' "$rc" || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  }
+
+  agsbx_tx_snapshot_file "${core}_bin" "$live_bin" || snap_ok=0
+  agsbx_tx_snapshot_file 'meta_ver' "${AGSBX_FILE_VERSION_KV}" || snap_ok=0
+  agsbx_tx_snapshot_service "svc_${core}" "$core" || snap_ok=0
+  if [ "$snap_ok" -ne 1 ]; then
+    agsbx_tx_abort 'upcore_snapshot_incomplete' 1 || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${rc:-1}"
+  fi
+
+  if agsbx_kv_load "${AGSBX_TX_SNAPSHOT_DIR}/svc/svc_${core}.kv" UPCORE_SNAP_SVC 'svc_snapshot' 1 2>/dev/null; then
+    prev_active=$(agsbx_kv_get UPCORE_SNAP_SVC 'active_state' 2>/dev/null) || prev_active='not-found'
+  fi
+
+  # Stage 4: Atomic binary + version cutover & conditional service restart
+  agsbx_tx_advance_stage 'STAGE_4_CUTOVER' || {
+    rc=$?
+    agsbx_tx_abort 'upcore_stage4_failed' "$rc" || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  }
+
+  agsbx_tx_apply_file "${core}_bin" "$cand_bin" "$live_bin" 0700 || cut_ok=0
+  [ "$cut_ok" -ne 1 ] || agsbx_tx_apply_file 'meta_ver' "${AGSBX_TX_STAGING_DIR}/version.kv" "${AGSBX_FILE_VERSION_KV}" 0600 || cut_ok=0
+  if [ "$cut_ok" -eq 1 ] && [ "$prev_active" = 'active' ]; then
+    agsbx_tx_apply_service_action "svc_${core}" "$core" 'restart' || cut_ok=0
+  fi
+  if [ "$cut_ok" -ne 1 ]; then
+    rc=4
+    agsbx_tx_abort 'upcore_cutover_failed' 4 || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  fi
+
+  # Stage 5: Post-cutover health verification (only if service was active prior to upgrade)
+  agsbx_tx_advance_stage 'STAGE_5_VERIFY' || {
+    rc=$?
+    agsbx_tx_abort 'upcore_stage5_failed' "$rc" || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  }
+
+  if [ "$prev_active" = 'active' ]; then
+    max_retries="${AGSBX_HEALTH_RETRY_MAX:-5}"
+    retry_interval="${AGSBX_HEALTH_RETRY_INTERVAL:-1}"
+    [[ "$max_retries" =~ $re_pos ]] || max_retries=5
+    [[ "$retry_interval" =~ $re_pos ]] || retry_interval=1
+    retries=0
+    while [ "$retries" -lt "$max_retries" ]; do
+      retries=$(( retries + 1 ))
+      health_rc=0
+      "$core_health" PLAN "$protos" || health_rc=$?
+      if [ "$health_rc" -eq 0 ]; then
+        health_ok='yes'
+        break
+      fi
+      if [ "$retries" -lt "$max_retries" ]; then
+        sleep "$retry_interval" 2>/dev/null || true
+      fi
+    done
+    if [ "$health_ok" != 'yes' ]; then
+      agsbx_log_err "${core} health check failed after ${cmd} (${installed_ver} -> ${cand_ver}); rolling back"
+      rc=4
+      agsbx_tx_abort 'upcore_health_failed' 4 || rc=$?
+      rm -rf -- "$sc_dir"
+      [ "$we_lock" = 'yes' ] && agsbx_lock_release
+      return "$rc"
+    fi
+  fi
+
+  # Stage 6: Sole Commit Point & redacted summary (#24 — NEVER print plaintext links)
+  agsbx_tx_commit || {
+    rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  }
+  rm -rf -- "$sc_dir"
+
+  agsbx_log_ok "${cmd} succeeded: ${core} ${installed_ver} -> ${cand_ver}"
+  agsbx_summary_print_redacted "$cmd" || true
+  [ "$we_lock" = 'yes' ] && agsbx_lock_release
+  return 0
+}
+
+# --- 5. Decoupled Official acme.sh Client Updater (`agsbx upacme`; P3/S3.2) ---
+
+agsbx_engine_upacme() {
+  local we_lock='no' lock_rc=0 tx_rc=0 rc=0 ref ver sha_short
+
+  if [ "$#" -gt 0 ]; then
+    agsbx_log_err "usage: agsbx upacme (takes no arguments)"
+    return "${AGSBX_EXIT_INPUT_ERR:-2}"
+  fi
+
+  agsbx_sys_require_linux || return $?
+  agsbx_sys_require_root || return $?
+  agsbx_sys_require_tools '@core' '@download' || return $?
+
+  if ! agsbx_lock_is_held exclusive; then
+    agsbx_lock_acquire exclusive || lock_rc=$?
+    [ "$lock_rc" -eq 0 ] || return "$lock_rc"
+    we_lock='yes'
+  fi
+
+  agsbx_tx_scan_leftovers >/dev/null || tx_rc=$?
+  if [ "$tx_rc" -ne 0 ]; then
+    agsbx_log_err "unfinished transaction(s) under ${AGSBX_DIR_TX}; run 'agsbx tx recover' before upacme"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  agsbx_acme_install_or_update_client 'upgrade' 'no' '' "${AGSBX_DIR_CERT_ACME}" UPACME_OUT || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  fi
+
+  ref=$(agsbx_kv_get UPACME_OUT 'ref' 2>/dev/null) || ref='unknown'
+  ver=$(agsbx_kv_get UPACME_OUT 'version' 2>/dev/null) || ver='unknown'
+  sha_short=$(agsbx_kv_get UPACME_OUT 'acme_sha256' 2>/dev/null) || sha_short=''
+  sha_short="${sha_short:0:12}"
+
+  if [ "${AGSBX_ACME_ALREADY_CURRENT:-no}" = 'yes' ]; then
+    agsbx_log_ok "pinned official acme.sh is already up to date (${ref}, sha256=${sha_short}...)"
+  else
+    agsbx_log_ok "updated pinned official acme.sh to ${ref} (version=${ver}, sha256=${sha_short}...)"
+  fi
+  agsbx_summary_print_redacted 'upacme' || true
+  [ "$we_lock" = 'yes' ] && agsbx_lock_release
   return 0
 }

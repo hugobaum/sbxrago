@@ -306,12 +306,12 @@ EOF
   [ ! -e "${AGSBX_DIR_CONFIG}/xray.json" ]
   [ ! -e "${AGSBX_DIR_TX}/20261219T232000Z-s23-0001" ]
 
-  # 3. Unimplemented Xray protocol in P2/S2.3 (xhpt) fails closed with exit 6
+  # 3. Rendering Xray when SPEC contains no Xray protocols (e.g. shypt only) fails closed without writing file
   agsbx_opt_reset
-  agsbx_opt_set xhpt '8443'
+  agsbx_opt_set shypt '8443'
   agsbx_spec_normalize install
   run agsbx_core_xray_render "${TEST_TMPDIR}/should_not_exist.json" "$sec_dir" '' '' "$mock_ok"
-  [ "$status" -eq 6 ]
+  [ "$status" -eq 3 ]
   [ ! -e "${TEST_TMPDIR}/should_not_exist.json" ]
 
   agsbx_lock_release

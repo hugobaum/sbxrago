@@ -169,7 +169,7 @@ _agsbx_tui_capture_tokens() {
 
 # Preload committed deployment settings into structured option draft when entering rep workbench
 _agsbx_tui_preload_committed_draft() {
-  local own_lock=0 p_vlpt='' d_name='' d_ipv_act='' d_ipv_val='' d_show='' re_sni=''
+  local own_lock=0 p_vlpt='' d_name='' d_ipv_act='' d_ipv_val='' d_show='' d_hop_s='' d_hop_x='' re_sni=''
 
   agsbx_opt_reset || return 1
   if ! agsbx_lock_is_held any; then
@@ -191,11 +191,15 @@ _agsbx_tui_preload_committed_draft() {
       d_ipv_act=$(agsbx_kv_get TUI_PRE_DEP 'ipv.action' 2>/dev/null) || d_ipv_act='keep'
       d_ipv_val=$(agsbx_kv_get TUI_PRE_DEP 'ipv.value' 2>/dev/null) || d_ipv_val=''
       d_show=$(agsbx_kv_get TUI_PRE_DEP 'showlinks' 2>/dev/null) || d_show=''
+      d_hop_s=$(agsbx_kv_get TUI_PRE_DEP 'hop_shypt' 2>/dev/null) || d_hop_s=''
+      d_hop_x=$(agsbx_kv_get TUI_PRE_DEP 'hop_xhypt' 2>/dev/null) || d_hop_x=''
       [ -n "$d_name" ] && agsbx_opt_set 'name' "$d_name"
       if [ "$d_ipv_act" = 'apply' ] && [ -n "$d_ipv_val" ]; then
         agsbx_opt_set 'ipv' "$d_ipv_val"
       fi
       [ -n "$d_show" ] && agsbx_opt_set 'showlinks' "$d_show"
+      [ -n "$d_hop_s" ] && agsbx_opt_set 'shyjpt' "$d_hop_s"
+      [ -n "$d_hop_x" ] && agsbx_opt_set 'xhyjpt' "$d_hop_x"
     fi
   fi
 
@@ -418,6 +422,7 @@ _agsbx_tui_deploy_workbench() {
         printf '  3) REALITY 目標域名 reym（留空沿用／預設）\n'
         printf '  4) IP 優先策略 ipv（4 / 6 / 4;6 / 6;4 / keep）\n'
         printf '  5) 部署後顯示明文連結 showlinks（auto / y / n）\n'
+        printf '  6) 系統網路與日誌調優 systune（off / net / journald / all；預設 off）\n'
         printf '  B/0) 返回工作台\n'
         key=$(_agsbx_tui_read_nav_key)
         case "$key" in
@@ -448,6 +453,11 @@ _agsbx_tui_deploy_workbench() {
           CHAR:5)
             if _agsbx_tui_prompt_line '輸入 showlinks（auto / y / n）' tmp_in; then
               if [ -z "$tmp_in" ]; then agsbx_opt_unset 'showlinks'; else agsbx_opt_set 'showlinks' "$tmp_in"; fi
+            fi
+            ;;
+          CHAR:6)
+            if _agsbx_tui_prompt_line '輸入 systune（off / net / journald / all）' tmp_in; then
+              if [ -z "$tmp_in" ]; then agsbx_opt_unset 'systune'; else agsbx_opt_set 'systune' "$tmp_in"; fi
             fi
             ;;
         esac
@@ -651,6 +661,83 @@ _agsbx_tui_menu_doctor() {
   return 0
 }
 
+# Submenu: 5. System Tuning (standalone; works with app/ only, zero idle lock, #31 / D-2 / D-9)
+_agsbx_tui_menu_tuning() {
+  local key confirm='' rc=0
+  while :; do
+    _agsbx_tui_print_header '5. System Tuning（獨立主機調優）'
+    agsbx_sys_tuning_cli 'status' 'all' || true
+    printf '\n'
+    printf '  1) 套用網路 sysctl 調優（19 鍵自適應記憶體＋BBR）\n'
+    printf '  2) 套用 systemd-journald 日誌上限（100M / 14day，自動避開外部設定）\n'
+    printf '  3) 套用全部調優（net + journald）\n'
+    printf '  4) 還原全部未遭外改之調優（保留管理員事後修改）\n'
+    printf '  5) 僅還原網路 sysctl 調優\n'
+    printf '  6) 僅還原 journald 日誌上限\n'
+    printf '\n  B/0) 返回首頁   Q) 離開\n'
+
+    key=$(_agsbx_tui_read_nav_key)
+    case "$key" in
+      BACK) return 0 ;;
+      QUIT|EOF) return 2 ;;
+      CHAR:1)
+        confirm=''
+        if _agsbx_tui_prompt_line '輸入 YES 確認套用網路調優（其他鍵取消）' confirm && [ "$confirm" = 'YES' ]; then
+          rc=0
+          agsbx_sys_tuning_cli 'apply' 'net' || rc=$?
+          [ "$rc" -eq 0 ] || agsbx_log_err "套用網路調優失敗（exit=${rc}）。"
+          _agsbx_tui_pause
+        fi
+        ;;
+      CHAR:2)
+        confirm=''
+        if _agsbx_tui_prompt_line '輸入 YES 確認套用 journald 上限（其他鍵取消）' confirm && [ "$confirm" = 'YES' ]; then
+          rc=0
+          agsbx_sys_tuning_cli 'apply' 'journald' || rc=$?
+          [ "$rc" -eq 0 ] || agsbx_log_err "套用 journald 調優失敗（exit=${rc}）。"
+          _agsbx_tui_pause
+        fi
+        ;;
+      CHAR:3)
+        confirm=''
+        if _agsbx_tui_prompt_line '輸入 YES 確認套用全部系統調優（其他鍵取消）' confirm && [ "$confirm" = 'YES' ]; then
+          rc=0
+          agsbx_sys_tuning_cli 'apply' 'all' || rc=$?
+          [ "$rc" -eq 0 ] || agsbx_log_err "套用系統調優失敗（exit=${rc}）。"
+          _agsbx_tui_pause
+        fi
+        ;;
+      CHAR:4)
+        confirm=''
+        if _agsbx_tui_prompt_line '輸入 RESTORE 確認還原全部未改調優（其他鍵取消）' confirm && [ "$confirm" = 'RESTORE' ]; then
+          rc=0
+          agsbx_sys_tuning_cli 'restore' 'all' || rc=$?
+          [ "$rc" -eq 0 ] || agsbx_log_err "還原系統調優失敗（exit=${rc}）。"
+          _agsbx_tui_pause
+        fi
+        ;;
+      CHAR:5)
+        confirm=''
+        if _agsbx_tui_prompt_line '輸入 RESTORE 確認僅還原網路調優（其他鍵取消）' confirm && [ "$confirm" = 'RESTORE' ]; then
+          rc=0
+          agsbx_sys_tuning_cli 'restore' 'net' || rc=$?
+          [ "$rc" -eq 0 ] || agsbx_log_err "還原網路調優失敗（exit=${rc}）。"
+          _agsbx_tui_pause
+        fi
+        ;;
+      CHAR:6)
+        confirm=''
+        if _agsbx_tui_prompt_line '輸入 RESTORE 確認僅還原 journald 調優（其他鍵取消）' confirm && [ "$confirm" = 'RESTORE' ]; then
+          rc=0
+          agsbx_sys_tuning_cli 'restore' 'journald' || rc=$?
+          [ "$rc" -eq 0 ] || agsbx_log_err "還原 journald 調優失敗（exit=${rc}）。"
+          _agsbx_tui_pause
+        fi
+        ;;
+    esac
+  done
+}
+
 # Submenu: 6. Uninstall (clear-deploy vs full del with preview and explicit confirm; default cancel)
 # Returns 3 when full uninstall removed app/ so caller exits TUI cleanly.
 _agsbx_tui_menu_uninstall() {
@@ -779,9 +866,9 @@ agsbx_tui_main() {
         _agsbx_tui_menu_doctor || true
         ;;
       5)
-        _agsbx_tui_print_header '5. System Tuning'
-        agsbx_cli_dispatch 'tune' 'status' 'all' || true
-        _agsbx_tui_pause
+        rc=0
+        _agsbx_tui_menu_tuning || rc=$?
+        [ "$rc" -eq 2 ] && break
         ;;
       6)
         rc=0

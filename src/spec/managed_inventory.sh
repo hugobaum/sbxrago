@@ -133,7 +133,7 @@ agsbx_inv_classify_path() {
   local re_cert_file='^certs/releases/[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}/(cert\.pem|private\.key|meta\.kv)$'
   local re_app_rel='^app/releases/v2\.[0-9]+\.[0-9]+-[0-9]{6}(\.[1-9][0-9]*)?-[0-9a-f]{7,12}(/.*)?$'
   local re_tx='^run/tx/[0-9]{8}T[0-9]{6}Z-[a-z0-9-]{4,32}(/.*)?$'
-  local re_pid='^run/pids/(xray|singbox|caddy|cloudflared|sub_httpd)\.pid$'
+  local re_pid='^run/pids/(xray|singbox|caddy|cloudflared|sub_httpd)\.(pid|svc)$'
   local re_prof='^secrets/xray-profiles/(vlpt|xhpt|xhypt|vxpt|vwpt|vmpt|xvcdnpt|xvargopt)\.kv$'
   local re_log='^logs/[a-z0-9_.-]+\.log$'
   local re_sub_plain='^sub/plain/[A-Za-z0-9_-]{16,128}(/(jh\.txt|clmi\.yaml))?$'

@@ -156,6 +156,19 @@ _m_main() {
     return $?
   fi
 
+  if [ "${1:-}" = '__restore_hops' ]; then
+    local hop_lock=0 hop_rc=0
+    agsbx_sys_require_linux || return $?
+    agsbx_sys_require_root || return $?
+    if ! agsbx_lock_is_held exclusive; then
+      agsbx_lock_acquire exclusive || return $?
+      hop_lock=1
+    fi
+    agsbx_fw_restore_hops_from_state || hop_rc=$?
+    [ "$hop_lock" -eq 1 ] && agsbx_lock_release
+    return "$hop_rc"
+  fi
+
   # Capture user environment into tri-state store and clear secrets from env immediately (#12)
   agsbx_opt_snapshot_env || return 1
 

@@ -141,7 +141,7 @@ agsbx_proc_spawn_detached() {
   (
     trap '' HUP
     exec "$@"
-  ) </dev/null >>"$log_file" 2>&1 8>&- 9>&- &
+  ) </dev/null >>"$log_file" 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
   child_pid=$!
 
   agsbx_proc_valid_pid "$child_pid" || return 1

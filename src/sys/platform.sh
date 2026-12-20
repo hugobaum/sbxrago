@@ -191,6 +191,9 @@ agsbx_sys_pkg_hint_for_tool() {
     sha256sum|mktemp|stat|chmod|mv|cp|mkdir|rmdir|rm)
       printf 'coreutils\n'
       ;;
+    rc-service|rc-update)
+      printf 'openrc\n'
+      ;;
     curl|wget|tar|gzip|unzip|openssl|bash|awk)
       printf '%s\n' "$tool"
       ;;
@@ -225,6 +228,10 @@ agsbx_sys_tool_profile_specs() {
       ;;
     systemd)
       printf '%s\n' 'systemctl'
+      return 0
+      ;;
+    openrc)
+      printf '%s\n' 'rc-service rc-update'
       return 0
       ;;
     cron)

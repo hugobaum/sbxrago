@@ -554,13 +554,17 @@ EOF
   run agsbx_svc_install_unit mita 'Mita' '/usr/bin/mita'
   [ "$status" -eq 2 ]
 
-  # 6. openrc & noinit backends return exit 6 cleanly in P2/S2.1 (reserved for P3/S3.4)
-  AGSBX_SERVICE_BACKEND='openrc'
+  # 6. Invalid backend returns exit 2; noinit without managed unit fails closed without touching systemctl
+  AGSBX_SERVICE_BACKEND='invalid_init'
   run agsbx_svc_start xray
-  [ "$status" -eq 6 ]
+  [ "$status" -eq 2 ]
   AGSBX_SERVICE_BACKEND='noinit'
+  local pre_sc_lines post_sc_lines
+  pre_sc_lines=$(wc -l < "$call_log" | tr -d ' ')
   run agsbx_svc_start xray
-  [ "$status" -eq 6 ]
+  [ "$status" -eq 3 ]
+  post_sc_lines=$(wc -l < "$call_log" | tr -d ' ')
+  [ "$pre_sc_lines" -eq "$post_sc_lines" ]
 
   PATH="$saved_path"
 }

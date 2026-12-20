@@ -56,6 +56,12 @@ agsbx_engine_uninstall_preview() {
 
   [ -n "$managed_units" ] && printf '受管服務單元：%s\n' "$managed_units"
   [ -n "$foreign_units" ] && printf '外部服務單元（將保留）：%s\n' "$foreign_units"
+  if [ -f "${AGSBX_FILE_STATE_FIREWALL:-}" ] && [ ! -L "${AGSBX_FILE_STATE_FIREWALL:-}" ]; then
+    printf '受管防火牆／跳埠狀態：存在 (%s，將於清理時回收)\n' "${AGSBX_FILE_STATE_FIREWALL}"
+  fi
+  if [ -d "${AGSBX_DIR_IP_POLICY:-}" ] && [ ! -L "${AGSBX_DIR_IP_POLICY:-}" ]; then
+    printf '部署專用 IP 策略狀態：存在 (%s，將於清理時還原)\n' "${AGSBX_DIR_IP_POLICY}"
+  fi
   if [ -f "${AGSBX_FILE_SYS_TUNING_STATE:-}" ] && [ ! -L "${AGSBX_FILE_SYS_TUNING_STATE:-}" ]; then
     printf '獨立系統調優記錄：存在 (%s)\n' "${AGSBX_FILE_SYS_TUNING_STATE}"
   fi
@@ -286,6 +292,36 @@ agsbx_engine_uninstall_run() {
   # Step 1: Teardown all managed proxy services (incl. Caddy) and managed cron lines
   if ! _agsbx_uninst_teardown_services_and_cron; then
     agsbx_log_err "service/cron teardown encountered ${_AGSBX_UNINST_FAIL_COUNT} error(s); preserving meta/install.json, app/ and launcher for idempotent retry"
+    [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+  fi
+
+  # Step 1.5: Clean managed firewall hop/UFW rules (R3-21) & restore deployment IP policy (R3-14)
+  local fw_rc=0 ip_rc=0
+  if declare -F agsbx_fw_hop_cleanup >/dev/null 2>&1; then
+    agsbx_fw_hop_cleanup 'clean' || fw_rc=$?
+    if [ "$fw_rc" -ne 0 ]; then
+      agsbx_log_err "uninstall: failed cleaning managed port hopping firewall rules (rc=${fw_rc})"
+      _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + 1 ))
+    fi
+  fi
+  if declare -F agsbx_fw_ufw_cleanup_all >/dev/null 2>&1; then
+    fw_rc=0
+    agsbx_fw_ufw_cleanup_all 'clean' || fw_rc=$?
+    if [ "$fw_rc" -ne 0 ]; then
+      agsbx_log_err "uninstall: failed cleaning managed UFW rules (rc=${fw_rc})"
+      _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + 1 ))
+    fi
+  fi
+  if declare -F agsbx_ip_policy_restore_all >/dev/null 2>&1; then
+    agsbx_ip_policy_restore_all || ip_rc=$?
+    if [ "$ip_rc" -ne 0 ]; then
+      agsbx_log_err "uninstall: failed restoring deployment IP policy (rc=${ip_rc})"
+      _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + 1 ))
+    fi
+  fi
+  if [ "$_AGSBX_UNINST_FAIL_COUNT" -gt 0 ]; then
+    agsbx_log_err "firewall/IP policy cleanup encountered ${_AGSBX_UNINST_FAIL_COUNT} error(s); preserving meta/install.json, app/ and launcher for idempotent retry"
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
     return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
   fi

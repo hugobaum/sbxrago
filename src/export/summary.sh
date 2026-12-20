@@ -36,13 +36,13 @@ agsbx_summary_print_redacted() {
   local op_label="${1:-status}"
   local takeover_st='unknown' inst_rc=0 os_name arch init_be
   local last_tx='none' updated_at='none' protos='none' cores='' server_addr='unset' node_name='unset'
-  local core active_st main_pid xray_ver='' tuning_st='absent' app_st='absent'
+  local core active_st main_pid xray_ver='' sb_ver='' tuning_st='absent' app_st='absent'
   local port_line='' p pval insp_rc=0
 
   takeover_st=$(agsbx_tx_classify_takeover_state 2>/dev/null) || true
   os_name=$(agsbx_sys_detect_os 2>/dev/null) || os_name='unknown'
   arch=$(agsbx_sys_detect_arch 2>/dev/null) || arch='unknown'
-  init_be=$(agsbx_sys_detect_init 2>/dev/null) || init_be='noinit'
+  init_be=$(agsbx_svc_backend 2>/dev/null) || init_be='noinit'
 
   if [ -f "${AGSBX_FILE_APP_CURRENT:-}" ] && [ ! -L "${AGSBX_FILE_APP_CURRENT:-}" ]; then
     app_st='installed'
@@ -80,6 +80,42 @@ agsbx_summary_print_redacted() {
       [ -n "$port_line" ] && printf 'Ports: %s\n' "$port_line"
     fi
 
+    if [ -f "${AGSBX_FILE_CERT_ACTIVE:-}" ] && [ ! -L "${AGSBX_FILE_CERT_ACTIVE:-}" ]; then
+      if agsbx_kv_load "${AGSBX_FILE_CERT_ACTIVE}" SUM_CERT 'cert_active' 1 2>/dev/null; then
+        local c_gen c_src c_sni c_sha
+        c_gen=$(agsbx_kv_get SUM_CERT 'generation' 2>/dev/null) || c_gen='unknown'
+        c_src=$(agsbx_kv_get SUM_CERT 'source' 2>/dev/null) || c_src='unknown'
+        c_sni=$(agsbx_kv_get SUM_CERT 'sni' 2>/dev/null) || c_sni='unknown'
+        c_sha=$(agsbx_kv_get SUM_CERT 'sha256' 2>/dev/null) || c_sha=''
+        printf 'Cert: gen=%s source=%s sni=%s sha256=%s\n' "$c_gen" "$c_src" "$c_sni" "${c_sha:0:12}"
+      fi
+    fi
+
+    if [ -f "${AGSBX_FILE_STATE_FIREWALL:-}" ] && [ ! -L "${AGSBX_FILE_STATE_FIREWALL:-}" ]; then
+      if agsbx_kv_load "${AGSBX_FILE_STATE_FIREWALL}" SUM_FW 'firewall' 1 2>/dev/null; then
+        local fw_hm fw_sr fw_xr fw_us
+        fw_hm=$(agsbx_kv_get SUM_FW 'hop.managed' 2>/dev/null) || fw_hm='no'
+        fw_sr=$(agsbx_kv_get SUM_FW 'hop.shypt.range' 2>/dev/null) || fw_sr=''
+        fw_xr=$(agsbx_kv_get SUM_FW 'hop.xhypt.range' 2>/dev/null) || fw_xr=''
+        fw_us=$(agsbx_kv_get SUM_FW 'ufw.slots' 2>/dev/null) || fw_us=''
+        printf 'Firewall: hop_managed=%s%s%s%s\n' \
+          "$fw_hm" \
+          "${fw_sr:+ shypt=${fw_sr}}" \
+          "${fw_xr:+ xhypt=${fw_xr}}" \
+          "${fw_us:+ ufw=[${fw_us}]}"
+      fi
+    fi
+
+    if declare -F agsbx_ip_policy_read_active_mode >/dev/null 2>&1; then
+      local ip_m='' ip_rc=0
+      ip_m=$(agsbx_ip_policy_read_active_mode 2>/dev/null) || ip_rc=$?
+      if [ "$ip_rc" -eq 0 ] && [ -n "$ip_m" ]; then
+        printf 'IP-Policy: mode=%s (dedicated restore: agsbx restore-ip)\n' "$ip_m"
+      elif [ "$ip_rc" -eq 2 ]; then
+        agsbx_log_warn "IP policy state incomplete/corrupt under ${AGSBX_DIR_IP_POLICY}; run 'agsbx restore-ip'"
+      fi
+    fi
+
     if [ -n "$cores" ]; then
       for core in $cores; do
         insp_rc=0
@@ -94,6 +130,9 @@ agsbx_summary_print_redacted() {
         if [ "$core" = 'xray' ] && [ -x "${AGSBX_DIR_BIN:-}/xray" ] && [ ! -L "${AGSBX_DIR_BIN:-}/xray" ]; then
           xray_ver=$(agsbx_core_xray_binary_version "${AGSBX_DIR_BIN}/xray" 2>/dev/null) || xray_ver='unknown'
           printf 'Service [%s]: state=%s pid=%s version=%s\n' "$core" "$active_st" "$main_pid" "$xray_ver"
+        elif [ "$core" = 'singbox' ] && [ -x "${AGSBX_DIR_BIN:-}/sing-box" ] && [ ! -L "${AGSBX_DIR_BIN:-}/sing-box" ]; then
+          sb_ver=$(agsbx_core_singbox_binary_version "${AGSBX_DIR_BIN}/sing-box" 2>/dev/null) || sb_ver='unknown'
+          printf 'Service [%s]: state=%s pid=%s version=%s\n' "$core" "$active_st" "$main_pid" "$sb_ver"
         else
           printf 'Service [%s]: state=%s pid=%s\n' "$core" "$active_st" "$main_pid"
         fi

@@ -600,25 +600,19 @@ EOF
   grep -q '/usr/local/bin/user-backup.sh' "${MOCK_STATE}/crontab.txt"
   ! grep -q 'AIRGOSBX_CRON_V2' "${MOCK_STATE}/crontab.txt"
 
-  # 4B. full uninstall (`del`) while state/sys-tuning/state.kv exists without P3 restore hook -> fail closed exit 6
-  run agsbx_engine_uninstall_run 'full'
-  [ "$status" -eq 6 ]
-  [ -f "${AGSBX_FILE_APP_CURRENT}" ]
-  [ -f "${AGSBX_LAUNCHER_PATH}" ]
-
-  # 4C. After tuning state is cleared/restored, full uninstall removes app/ and dev2 launcher LAST,
-  # while STILL preserving unknown user files & symlink (never rm -rf /root/agsbx!)
-  rm -f -- "${AGSBX_FILE_SYS_TUNING_STATE}"
+  # 4B. full uninstall (`del`) restores untouched sys-tuning (S3.3), then removes state/sys-tuning/,
+  # app/ and dev2 launcher LAST, while STILL preserving unknown user files & symlink (never rm -rf /root/agsbx!)
   run agsbx_engine_uninstall_run 'full'
   [ "$status" -eq 0 ]
 
+  [ ! -e "${AGSBX_FILE_SYS_TUNING_STATE}" ]
   [ ! -e "${AGSBX_DIR_APP}" ]
   [ ! -e "${AGSBX_LAUNCHER_PATH}" ]
   [ -f "${AGSBX_ROOT}/user-custom.txt" ]
   [ -f "${AGSBX_DIR_SECONDARY}/b1-note.kv" ]
   [ -L "${AGSBX_DIR_CONFIG}/user-link" ]
 
-  # 4D. Full uninstall must NEVER delete a foreign (non-dev2) command at $AGSBX_LAUNCHER_PATH
+  # 4C. Full uninstall must NEVER delete a foreign (non-dev2) command at $AGSBX_LAUNCHER_PATH
   printf '#!/usr/bin/env bash\necho foreign-tool\n' > "${AGSBX_LAUNCHER_PATH}"
   chmod 0755 "${AGSBX_LAUNCHER_PATH}"
   run agsbx_engine_uninstall_run 'full'

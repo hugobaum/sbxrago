@@ -121,6 +121,44 @@ agsbx_kv_get() {
   return 0
 }
 
+# Idempotently remove a single key from namespace without eval
+agsbx_kv_unset() {
+  local ns="${1:-}"
+  local key="${2:-}"
+  local enc val_var set_var list_var cur_keys item new_keys='' nl
+  _agsbx_kv_valid_ns "$ns" || return 1
+  enc=$(agsbx_kv_encode_key "$key") || return 1
+  val_var="_AGSBX_KV_V_${ns}__${enc}"
+  set_var="_AGSBX_KV_S_${ns}__${enc}"
+  list_var="_AGSBX_KV_KEYS_${ns}"
+  if [ "${!set_var:-}" != '1' ]; then
+    return 0
+  fi
+  unset -v "$val_var" "$set_var"
+  cur_keys="${!list_var:-}"
+  nl='
+'
+  if [ -n "$cur_keys" ]; then
+    while IFS= read -r item; do
+      [ -n "$item" ] || continue
+      [ "$item" != "$enc" ] || continue
+      if [ -n "$new_keys" ]; then
+        new_keys="${new_keys}${nl}${item}"
+      else
+        new_keys="$item"
+      fi
+    done <<EOF_KV_UNSET
+$cur_keys
+EOF_KV_UNSET
+  fi
+  if [ -n "$new_keys" ]; then
+    printf -v "$list_var" '%s' "$new_keys"
+  else
+    unset -v "$list_var"
+  fi
+  return 0
+}
+
 agsbx_kv_set_b64() {
   local ns="${1:-}"
   local key="${2:-}"

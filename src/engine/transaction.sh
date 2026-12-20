@@ -506,6 +506,7 @@ agsbx_tx_begin() {
   agsbx_fs_ensure_dir "${tx_dir}/snapshot/files" 0700 "${AGSBX_ROOT}" || return 1
   agsbx_fs_ensure_dir "${tx_dir}/snapshot/svc" 0700 "${AGSBX_ROOT}" || return 1
   agsbx_fs_ensure_dir "${tx_dir}/snapshot/cron" 0700 "${AGSBX_ROOT}" || return 1
+  agsbx_fs_ensure_dir "${tx_dir}/snapshot/custom" 0700 "${AGSBX_ROOT}" || return 1
 
   : > "${tx_dir}/journal.log" && chmod 0600 -- "${tx_dir}/journal.log" || {
     _agsbx_tx_cleanup_dir "$tx_dir"
@@ -660,6 +661,33 @@ agsbx_tx_snapshot_cron() {
   agsbx_cron_snapshot "$snap_file"
 }
 
+# Stage 3: Snapshot allowlisted custom host-policy subsystem (`firewall_hop` or `ip_policy`; R3-20, #06)
+agsbx_tx_snapshot_custom() {
+  local step_id="${1:-}"
+  local kind="${2:-}"
+  local snap_dir
+
+  [ "$AGSBX_TX_STAGE" = 'STAGE_3_SNAPSHOT' ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  agsbx_tx_valid_step_id "$step_id" || return "${AGSBX_EXIT_INPUT_ERR:-2}"
+  snap_dir="${AGSBX_TX_SNAPSHOT_DIR}/custom/${step_id}"
+  if [ -e "$snap_dir" ]; then
+    agsbx_log_err "duplicate custom snapshot step_id: ${step_id}"
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+  case "$kind" in
+    firewall_hop)
+      agsbx_fw_snapshot_hop "$snap_dir"
+      ;;
+    ip_policy)
+      agsbx_ip_policy_snapshot_tx "$snap_dir"
+      ;;
+    *)
+      agsbx_log_err "unsupported custom snapshot kind: ${kind}"
+      return "${AGSBX_EXIT_INPUT_ERR:-2}"
+      ;;
+  esac
+}
+
 # --- 5. Stage 4: Intent-Before-Act Cutover Operations ---
 
 # Atomically install staged file to destination with pre-existing snapshot & INTENT/DONE WAL
@@ -744,7 +772,7 @@ agsbx_tx_apply_service_unit() {
   snap_path=$(agsbx_kv_get TX_UNIT_CHK 'path') || return 3
   [ "$snap_path" = "$unit_path" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
 
-  rendered=$(agsbx_svc_render_systemd_unit "$comp" "$description" "$exec_start" "$extra_unit" "$extra_svc") || return $?
+  rendered=$(agsbx_svc_render_unit "$comp" "$description" "$exec_start" "$extra_unit" "$extra_svc") || return $?
   tmp_render=$(mktemp "${AGSBX_TX_STAGING_DIR}/.unit-${step_id}.XXXXXX") || return 1
   chmod 0600 -- "$tmp_render" || { rm -f -- "$tmp_render"; return 1; }
   printf '%s\n' "$rendered" > "$tmp_render" || { rm -f -- "$tmp_render"; return 1; }
@@ -836,6 +864,44 @@ agsbx_tx_apply_cron_remove() {
     return 0
   fi
   agsbx_tx_wal_append 'FAIL' "$step_id" 'cron_merge' "$target" "action=remove rc=${rc}" || true
+  return "$rc"
+}
+
+# Stage 4: Apply allowlisted custom host-policy hook with pre-existing snapshot & INTENT/DONE WAL
+agsbx_tx_apply_custom() {
+  local step_id="${1:-}"
+  local kind="${2:-}"
+  shift 2 || return "${AGSBX_EXIT_INPUT_ERR:-2}"
+  local snap_dir rc=0
+
+  [ "$AGSBX_TX_STAGE" = 'STAGE_4_CUTOVER' ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  agsbx_tx_valid_step_id "$step_id" || return "${AGSBX_EXIT_INPUT_ERR:-2}"
+  snap_dir="${AGSBX_TX_SNAPSHOT_DIR}/custom/${step_id}"
+  [ -d "$snap_dir" ] && [ ! -L "$snap_dir" ] || {
+    agsbx_log_err "refusing un-snapshotted custom cutover for step_id=${step_id}"
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  }
+
+  case "$kind" in
+    firewall_hop)
+      agsbx_tx_wal_append 'INTENT' "$step_id" 'custom_hook' 'firewall_hop' 'action=apply' || return 1
+      agsbx_fw_apply_hops "${1:-}" "${2:-no}" "$snap_dir" || rc=$?
+      ;;
+    ip_policy)
+      agsbx_tx_wal_append 'INTENT' "$step_id" 'custom_hook' 'ip_policy' "mode=${1:-}" || return 1
+      agsbx_ip_policy_apply "${1:-}" || rc=$?
+      ;;
+    *)
+      agsbx_log_err "unsupported custom cutover kind: ${kind}"
+      return "${AGSBX_EXIT_INPUT_ERR:-2}"
+      ;;
+  esac
+
+  if [ "$rc" -eq 0 ]; then
+    agsbx_tx_wal_append 'DONE' "$step_id" 'custom_hook' "$kind" 'ok' || return 1
+    return 0
+  fi
+  agsbx_tx_wal_append 'FAIL' "$step_id" 'custom_hook' "$kind" "rc=${rc}" || true
   return "$rc"
 }
 
@@ -972,7 +1038,7 @@ _agsbx_tx_compensate_svc_step() {
         if [ "$cur_rc" -eq 0 ] && [ "$cur_st" = 'active' ]; then
           agsbx_svc_stop "$comp" || return 1
         fi
-        if [ "$prev_enabled" = 'disabled' ]; then
+        if [ "$prev_enabled" = 'disabled' ] || [ "$prev_enabled" = 'not-found' ]; then
           agsbx_svc_disable "$comp" || return 1
         fi
         return 0
@@ -1122,6 +1188,20 @@ EOF_RB_R1
         ;;
       cron_merge)
         agsbx_cron_restore_merged "${tx_dir}/snapshot/cron/${sid}.managed" || step_rc=$?
+        ;;
+      custom_hook)
+        case "$target" in
+          firewall_hop)
+            agsbx_fw_restore_hop_snapshot "${tx_dir}/snapshot/custom/${sid}" || step_rc=$?
+            ;;
+          ip_policy)
+            agsbx_ip_policy_restore_tx_snapshot "${tx_dir}/snapshot/custom/${sid}" || step_rc=$?
+            ;;
+          *)
+            agsbx_log_err "rollback: unsupported custom_hook target '${target}' for step ${sid}"
+            step_rc=1
+            ;;
+        esac
         ;;
       *)
         agsbx_log_err "rollback: unsupported WAL op_type '${otype}' for step ${sid}"

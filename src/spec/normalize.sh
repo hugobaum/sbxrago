@@ -69,11 +69,31 @@ _agsbx_spec_warp_covers_core() {
 
 _agsbx_spec_is_forbidden_xdrive_dir() {
   local p="${1:-}"
+  local home_clean="${AGSBX_HOME:-${HOME:-/root}}"
+  local root_clean="${AGSBX_ROOT:-/root/agsbx}"
+  local web_clean="${AGSBX_WEBSBX_DIR:-/root/websbx}"
+
   while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do
     p="${p%/}"
   done
+  while [ "${#home_clean}" -gt 1 ] && [ "${home_clean%/}" != "$home_clean" ]; do
+    home_clean="${home_clean%/}"
+  done
+  while [ "${#root_clean}" -gt 1 ] && [ "${root_clean%/}" != "$root_clean" ]; do
+    root_clean="${root_clean%/}"
+  done
+  while [ "${#web_clean}" -gt 1 ] && [ "${web_clean%/}" != "$web_clean" ]; do
+    web_clean="${web_clean%/}"
+  done
+
   case "$p" in
-    /|/bin|/boot|/dev|/etc|/lib|/lib64|/proc|/root|/run|/sbin|/sys|/tmp|/usr|/var)
+    /|/root|/var|/srv|/opt|/home|\
+    /tmp|/tmp/*|/var/tmp|/var/tmp/*|\
+    /bin|/bin/*|/boot|/boot/*|/efi|/efi/*|/dev|/dev/*|/etc|/etc/*|\
+    /lib|/lib/*|/lib64|/lib64/*|/proc|/proc/*|/run|/run/*|/sbin|/sbin/*|/sys|/sys/*|/usr|/usr/*|\
+    /root/agsbx|/root/agsbx/*|/root/websbx|/root/websbx/*|\
+    "${root_clean}"|"${root_clean}"/*|"${web_clean}"|"${web_clean}"/*|\
+    "${home_clean}"/.agsbx-*|"${home_clean}"/.agsbx-*/*)
       return 0
       ;;
     *)
@@ -427,6 +447,8 @@ agsbx_spec_normalize() {
       else
         agsbx_kv_set SPEC 'xdns.resolver' "$val" || return 2
       fi
+    else
+      agsbx_kv_set SPEC 'xdns.resolver' '8.8.8.8:53' || return 2
     fi
   fi
 
@@ -460,6 +482,9 @@ agsbx_spec_normalize() {
     fi
 
     if [ "$xdrv_svc" = 'Google Drive' ]; then
+      if [ "$(agsbx_opt_state 'xdriveclientfolder')" = 'value' ]; then
+        agsbx_spec_add_error 2 'xdriveclientfolder' "xdriveclientfolder applies only to local xdrive backend"
+      fi
       if [ "$(agsbx_opt_state 'xdriveauthfile')" != 'value' ]; then
         agsbx_spec_add_error 2 'xdriveauthfile' "xdriveauthfile is required for Google Drive xdrive"
       else
@@ -470,12 +495,17 @@ agsbx_spec_normalize() {
           agsbx_kv_set SPEC 'xdrive.authfile' "$xdrv_auth" || return 2
         fi
       fi
-    elif [ "$(agsbx_opt_state 'xdriveclientfolder')" = 'value' ]; then
-      xdrv_cdir=$(agsbx_opt_get 'xdriveclientfolder') || return 2
-      if ! agsbx_fs_is_safe_abs_path "$xdrv_cdir" || [ "${#xdrv_cdir}" -gt 2048 ] || _agsbx_spec_is_forbidden_xdrive_dir "$xdrv_cdir"; then
-        agsbx_spec_add_error 2 'xdriveclientfolder' "xdriveclientfolder must be a dedicated safe absolute path"
-      else
-        agsbx_kv_set SPEC 'xdrive.client_folder' "$xdrv_cdir" || return 2
+    else
+      if [ "$(agsbx_opt_state 'xdriveauthfile')" = 'value' ]; then
+        agsbx_spec_add_error 2 'xdriveauthfile' "local xdrive backend does not accept xdriveauthfile"
+      fi
+      if [ "$(agsbx_opt_state 'xdriveclientfolder')" = 'value' ]; then
+        xdrv_cdir=$(agsbx_opt_get 'xdriveclientfolder') || return 2
+        if ! agsbx_fs_is_safe_abs_path "$xdrv_cdir" || [ "${#xdrv_cdir}" -gt 2048 ] || _agsbx_spec_is_forbidden_xdrive_dir "$xdrv_cdir"; then
+          agsbx_spec_add_error 2 'xdriveclientfolder' "xdriveclientfolder must be a dedicated safe absolute path"
+        else
+          agsbx_kv_set SPEC 'xdrive.client_folder' "$xdrv_cdir" || return 2
+        fi
       fi
     fi
   fi
@@ -738,6 +768,16 @@ agsbx_spec_normalize() {
       agsbx_kv_set SPEC 'common.reym' "$(agsbx_normalize_domain "$val")" || return 2
     fi
   fi
+  if [ "$(agsbx_opt_state 'obfs_pass')" = 'value' ]; then
+    val=$(agsbx_opt_get 'obfs_pass') || return 2
+    rc_ctrl=0
+    agsbx_str_has_ctrl "$val" || rc_ctrl=$?
+    if [ "$rc_ctrl" -ne 1 ] || [ "${#val}" -lt 1 ] || [ "${#val}" -gt 256 ]; then
+      agsbx_spec_add_error 2 'obfs_pass' "obfs_pass must be 1..256 chars without control chars"
+    else
+      agsbx_kv_set SPEC 'shypt.obfs_pass_set' 'yes' || return 2
+    fi
+  fi
 
   ipv_st=$(agsbx_opt_state 'ipv') || return 2
   case "$ipv_st" in
@@ -787,26 +827,127 @@ agsbx_spec_normalize() {
       agsbx_kv_set SPEC 'cert.acme_timeout' "$val" || return 2
     fi
   fi
+
+  local cert_wild_val='no' cert_dns_val='' cert_ym_val='' cert_ip_raw='' cert_ip_clean=''
+  local crt_val='' key_val='' acmem_val=''
+  if [ "$(agsbx_opt_state 'certdns')" = 'value' ]; then
+    cert_dns_val=$(agsbx_opt_get 'certdns') || return 2
+    case "$cert_dns_val" in
+      cf) agsbx_kv_set SPEC 'cert.dns' 'cf' || return 2 ;;
+      *)  agsbx_spec_add_error 2 'certdns' "unsupported certdns provider: ${cert_dns_val} (supported: cf)" ;;
+    esac
+  fi
   if [ "$(agsbx_opt_state 'certwild')" != 'unset' ]; then
     val=$(agsbx_opt_get 'certwild') || return 2
     if ! bool_val=$(agsbx_parse_strict_bool "$val"); then
       agsbx_spec_add_error 2 'certwild' "certwild requires strict boolean y or n"
     else
+      cert_wild_val="$bool_val"
       agsbx_kv_set SPEC 'cert.wild' "$bool_val" || return 2
     fi
   fi
-  if [ "$cert_mode" = 'external' ]; then
-    local crt_val='' key_val=''
-    [ "$(agsbx_opt_state 'certcrt')" = 'value' ] && { crt_val=$(agsbx_opt_get 'certcrt') || return 2; }
-    [ "$(agsbx_opt_state 'certkey')" = 'value' ] && { key_val=$(agsbx_opt_get 'certkey') || return 2; }
-    if ! agsbx_fs_is_safe_abs_path "$crt_val" || [ "$crt_val" = '/' ]; then
-      agsbx_spec_add_error 2 'certcrt' "external cert requires safe absolute certcrt path"
+  if [ "$(agsbx_opt_state 'certym')" = 'value' ]; then
+    cert_ym_val=$(agsbx_opt_get 'certym') || return 2
+    cert_ym_val=$(printf '%s' "$cert_ym_val" | LC_ALL=C tr -d ' \t\r\n')
+    case "$cert_ym_val" in
+      \*.*)
+        if [ "$cert_mode" != 'dns' ] && [ "$cert_dns_val" != 'cf' ]; then
+          agsbx_spec_add_error 2 'certym' "wildcard certym requires DNS-01 mode (cert=dns or certdns=cf)"
+        else
+          cert_wild_val='yes'
+          agsbx_kv_set SPEC 'cert.wild' 'yes' || return 2
+          cert_ym_val="${cert_ym_val#\*.}"
+        fi
+        ;;
+    esac
+    if ! agsbx_valid_domain "$cert_ym_val"; then
+      agsbx_spec_add_error 2 'certym' "invalid certym domain: ${cert_ym_val}"
+    else
+      cert_ym_val=$(agsbx_normalize_domain "$cert_ym_val")
+      agsbx_kv_set SPEC 'cert.ym' "$cert_ym_val" || return 2
     fi
-    if ! agsbx_fs_is_safe_abs_path "$key_val" || [ "$key_val" = '/' ]; then
-      agsbx_spec_add_error 2 'certkey' "external cert requires safe absolute certkey path"
+  fi
+  if [ "$(agsbx_opt_state 'certip')" = 'value' ]; then
+    local ip_tok ip_cnt=0 ip_norm=''
+    cert_ip_raw=$(agsbx_opt_get 'certip') || return 2
+    cert_ip_raw=$(printf '%s' "$cert_ip_raw" | LC_ALL=C tr ',' ' ')
+    for ip_tok in $cert_ip_raw; do
+      ip_tok="${ip_tok#[}"
+      ip_tok="${ip_tok%]}"
+      if ! agsbx_valid_ip "$ip_tok"; then
+        agsbx_spec_add_error 2 'certip' "invalid IP in certip: ${ip_tok}"
+      else
+        ip_norm="${ip_norm}${ip_norm:+ }${ip_tok}"
+        ip_cnt=$(( ip_cnt + 1 ))
+      fi
+    done
+    if [ "$ip_cnt" -lt 1 ] || [ "$ip_cnt" -gt 2 ]; then
+      agsbx_spec_add_error 2 'certip' "certip must contain 1 or 2 valid IP addresses"
+    else
+      cert_ip_clean="$ip_norm"
+      agsbx_kv_set SPEC 'cert.ip' "$cert_ip_clean" || return 2
+    fi
+  fi
+  if [ "$cert_wild_val" = 'yes' ]; then
+    case "$cert_mode" in
+      http|alpn|ip|external)
+        agsbx_spec_add_error 2 'certwild' "certwild=y is only valid with DNS-01 (cert=dns or certdns=cf)"
+        ;;
+    esac
+  fi
+  if { [ "$cert_mode" = 'ip' ] || [ "$cert_mode" = 'alpn' ]; } \
+    && { [ "$acmeca_val" = 'zerossl' ] || [ "$acmeca_val" = 'sslcom' ]; }; then
+    agsbx_spec_add_error 2 'acmeca' "cert=${cert_mode} only supports letsencrypt CA (got: ${acmeca_val})"
+  fi
+  if [ "$(agsbx_opt_state 'acmem')" = 'value' ]; then
+    local re_email='^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$'
+    acmem_val=$(agsbx_opt_get 'acmem') || return 2
+    if ! [[ "$acmem_val" =~ $re_email ]]; then
+      agsbx_spec_add_error 2 'acmem' "invalid acmem email address"
+    else
+      agsbx_kv_set SPEC 'cert.email' "$acmem_val" || return 2
     fi
   fi
 
+  [ "$(agsbx_opt_state 'certcrt')" = 'value' ] && { crt_val=$(agsbx_opt_get 'certcrt') || return 2; }
+  [ "$(agsbx_opt_state 'certkey')" = 'value' ] && { key_val=$(agsbx_opt_get 'certkey') || return 2; }
+  if [ "$cert_mode" = 'external' ] || [ -n "$crt_val" ] || [ -n "$key_val" ]; then
+    if ! agsbx_fs_is_safe_abs_path "$crt_val" || [ "$crt_val" = '/' ]; then
+      agsbx_spec_add_error 2 'certcrt' "external cert requires safe absolute certcrt path"
+    else
+      agsbx_kv_set SPEC 'cert.crt' "$crt_val" || return 2
+    fi
+    if ! agsbx_fs_is_safe_abs_path "$key_val" || [ "$key_val" = '/' ]; then
+      agsbx_spec_add_error 2 'certkey' "external cert requires safe absolute certkey path"
+    else
+      agsbx_kv_set SPEC 'cert.key' "$key_val" || return 2
+    fi
+  fi
+
+  # Explicit non-interactive ACME mode requires its primary identifier
+  case "$cert_mode" in
+    http|alpn|dns)
+      if [ -z "$cert_ym_val" ]; then
+        agsbx_spec_add_error 2 'certym' "cert=${cert_mode} requires certym domain"
+      fi
+      ;;
+    ip)
+      if [ -z "$cert_ip_clean" ]; then
+        agsbx_spec_add_error 2 'certip' "cert=ip requires certip address"
+      fi
+      ;;
+  esac
+
+  local cf_k_st cf_e_st
+  cf_k_st=$(agsbx_opt_state 'CF_Key') || return 2
+  cf_e_st=$(agsbx_opt_state 'CF_Email') || return 2
+  if { [ "$cf_k_st" = 'value' ] && [ "$cf_e_st" != 'value' ]; } \
+    || { [ "$cf_k_st" != 'value' ] && [ "$cf_e_st" = 'value' ]; }; then
+    agsbx_spec_add_error 2 'CF_Key' "CF_Key and CF_Email must be provided together"
+  fi
+
+  local re_eab_kid='^[A-Za-z0-9_-]{1,512}$'
+  local re_eab_hmac='^[A-Za-z0-9_-]+={0,2}$'
   for p in zerossl sslcom; do
     kid_val=''
     hmac_val=''
@@ -814,6 +955,10 @@ agsbx_spec_normalize() {
     [ "$(agsbx_opt_state "${p}_eab_hmac")" = 'value' ] && { hmac_val=$(agsbx_opt_get "${p}_eab_hmac") || return 2; }
     if { [ -n "$kid_val" ] && [ -z "$hmac_val" ]; } || { [ -z "$kid_val" ] && [ -n "$hmac_val" ]; }; then
       agsbx_spec_add_error 2 "${p}_eab_kid" "${p} EAB Key ID and HMAC must be provided as a pair"
+    elif [ -n "$kid_val" ]; then
+      if ! [[ "$kid_val" =~ $re_eab_kid ]] || [ "${#hmac_val}" -gt 1024 ] || ! [[ "$hmac_val" =~ $re_eab_hmac ]]; then
+        agsbx_spec_add_error 2 "${p}_eab_kid" "invalid ${p} EAB Key ID or HMAC syntax"
+      fi
     fi
   done
 
@@ -900,6 +1045,11 @@ agsbx_spec_normalize() {
     esac
   fi
   agsbx_kv_set SPEC 'policy.systune' "$systune_val" || return 2
+
+  # 9.5 Xray Extra, FinalMask, Mode & QUIC schema normalization
+  if declare -F agsbx_xhttp_validate_all >/dev/null 2>&1; then
+    agsbx_xhttp_validate_all || return 2
+  fi
 
   # 10. Derive complete required core set (only if no protocol errors)
   if [ "$AGSBX_SPEC_EXIT_CODE" -eq 0 ] && [ "$selected_cnt" -gt 0 ]; then

@@ -337,6 +337,10 @@ agsbx_port_plan_compute() {
 
   # Pass 4: Bind UDP hop ranges to final allocated HY2 ports & reject UDP NAT hijack (#17)
   local hop_p hop_range target_port hs he other_p other_port other_nets op_start op_end
+  local host_udp_ok='' host_udp_list='' u_entry u_port u_owner
+  host_udp_ok=$(agsbx_kv_get HOST 'host.udp_query_ok' 2>/dev/null) || host_udp_ok='no'
+  host_udp_list=$(agsbx_kv_get HOST 'host.udp_in_use' 2>/dev/null) || host_udp_list=''
+
   for hop_p in shypt xhypt; do
     if agsbx_kv_has SPEC "hop.${hop_p}.range"; then
       hop_range=$(agsbx_kv_get SPEC "hop.${hop_p}.range") || return 2
@@ -350,6 +354,31 @@ agsbx_port_plan_compute() {
         *-*) hs="${hop_range%%-*}"; he="${hop_range#*-}" ;;
         *)   hs="$hop_range"; he="$hop_range" ;;
       esac
+      if [ "$host_udp_ok" != 'yes' ]; then
+        _agsbx_plan_add_conflict "host_udp_query_failed:hop_${hop_p}:${hop_range}"
+        had_conflict=1
+      else
+        for u_entry in $host_udp_list; do
+          u_port="${u_entry%%:*}"
+          u_owner="${u_entry#*:}"
+          agsbx_valid_port "$u_port" || continue
+          if [ "$u_port" -ge "$hs" ] && [ "$u_port" -le "$he" ]; then
+            case "$u_owner" in
+              managed:caddy)
+                if [ "$caddy_preserved" = 'yes' ]; then
+                  _agsbx_plan_add_conflict "hop_hijacks_host_udp:${hop_p}:${hop_range}:port_${u_port}"
+                  had_conflict=1
+                fi
+                ;;
+              managed:*) ;;
+              *)
+                _agsbx_plan_add_conflict "hop_hijacks_host_udp:${hop_p}:${hop_range}:port_${u_port}"
+                had_conflict=1
+                ;;
+            esac
+          fi
+        done
+      fi
       for other_p in $selected; do
         [ "$other_p" != "$hop_p" ] || continue
         other_nets=$(_agsbx_plan_proto_nets "$other_p" "$selected" 2>/dev/null) || continue
