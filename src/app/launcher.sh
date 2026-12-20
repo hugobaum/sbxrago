@@ -293,8 +293,8 @@ _l_main() {
   fi
 
   rel_dir="${_L_RELEASES_DIR}/${rel_id}"
-  _l_verify_release_dir "$rel_dir" "$requires_root"
-  rc=$?
+  rc=0
+  _l_verify_release_dir "$rel_dir" "$requires_root" || rc=$?
   if [ "$rc" -eq 6 ]; then
     return 6
   elif [ "$rc" -ne 0 ]; then

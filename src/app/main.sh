@@ -159,8 +159,8 @@ _m_main() {
   # Capture user environment into tri-state store and clear secrets from env immediately (#12)
   agsbx_opt_snapshot_env || return 1
 
-  agsbx_cli_dispatch "$@"
-  rc=$?
+  rc=0
+  agsbx_cli_dispatch "$@" || rc=$?
   return "$rc"
 }
 

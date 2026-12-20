@@ -8,8 +8,10 @@ _AGSBX_TIMEOUT_STYLE=''
 # Lazy-probe available timeout CLI syntax once (no hardcoded timeout -k in callers)
 agsbx_proc_timeout_probe() {
   if [ -n "$_AGSBX_TIMEOUT_STYLE" ]; then
-    [ "$_AGSBX_TIMEOUT_STYLE" != 'none' ]
-    return $?
+    if [ "$_AGSBX_TIMEOUT_STYLE" != 'none' ]; then
+      return 0
+    fi
+    return 1
   fi
   if ! command -v timeout >/dev/null 2>&1; then
     _AGSBX_TIMEOUT_STYLE='none'

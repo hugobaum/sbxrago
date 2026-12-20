@@ -267,8 +267,8 @@ _agsbx_tui_deploy_workbench() {
         ;;
       4)
         _agsbx_tui_print_header 'Deploy & Config > 4. 預覽、校驗與執行'
-        agsbx_spec_normalize "$op"
-        rc=$?
+        rc=0
+        agsbx_spec_normalize "$op" || rc=$?
         _agsbx_tui_render_overview_from_spec
         printf '已設參數（密文已脫敏）：\n'
         local sk sv
@@ -347,12 +347,12 @@ agsbx_tui_main() {
         _agsbx_tui_pause
         ;;
       2)
+        rc=0
         if _agsbx_cli_is_deployed; then
-          _agsbx_tui_deploy_workbench 'rep'
+          _agsbx_tui_deploy_workbench 'rep' || rc=$?
         else
-          _agsbx_tui_deploy_workbench 'install'
+          _agsbx_tui_deploy_workbench 'install' || rc=$?
         fi
-        rc=$?
         [ "$rc" -eq 2 ] && break
         ;;
       3)

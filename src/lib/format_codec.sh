@@ -48,8 +48,8 @@ agsbx_json_quote() {
 agsbx_caddy_quote() {
   local raw="${1:-}"
   local rc_ctrl
-  agsbx_str_has_ctrl "$raw"
-  rc_ctrl=$?
+  rc_ctrl=0
+  agsbx_str_has_ctrl "$raw" || rc_ctrl=$?
   [ "$rc_ctrl" -eq 1 ] || return 1
   case "$raw" in
     *'{$'*) return 1 ;;
@@ -77,8 +77,8 @@ agsbx_caddy_quote() {
 agsbx_yaml_quote() {
   local raw="${1:-}"
   local rc_ctrl
-  agsbx_str_has_ctrl "$raw"
-  rc_ctrl=$?
+  rc_ctrl=0
+  agsbx_str_has_ctrl "$raw" || rc_ctrl=$?
   [ "$rc_ctrl" -eq 1 ] || return 1
   printf '%sx' "$raw" | LC_ALL=C awk '
     {

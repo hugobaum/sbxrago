@@ -383,8 +383,8 @@ _agsbx_json_check_file_guards() {
   size=$(LC_ALL=C wc -c < "$file" 2>/dev/null | LC_ALL=C tr -d ' \t\r\n') || return 2
   [[ "$size" =~ $re_pos ]] || return 2
   [ "$size" -le "$max_bytes" ] || return 2
-  agsbx_file_has_nul "$file"
-  rc_nul=$?
+  rc_nul=0
+  agsbx_file_has_nul "$file" || rc_nul=$?
   [ "$rc_nul" -eq 1 ] || return 2
   return 0
 }
@@ -403,8 +403,8 @@ agsbx_json_flatten() {
       rm -f -- "$tmp"
       return 2
     fi
-    _agsbx_json_flatten_checked_file "$tmp" "$AGSBX_JSON_MAX_DEPTH"
-    rc=$?
+    rc=0
+    _agsbx_json_flatten_checked_file "$tmp" "$AGSBX_JSON_MAX_DEPTH" || rc=$?
     rm -f -- "$tmp"
     return "$rc"
   fi
@@ -498,9 +498,8 @@ EOF_JSON_FLAT
 agsbx_json_type() {
   local file="${1:-}"
   local ptr="${2:-}"
-  local res rc
-  res=$(agsbx_json_query "$file" "$ptr")
-  rc=$?
+  local res='' rc=0
+  res=$(agsbx_json_query "$file" "$ptr") || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
   printf '%s\n' "${res%%	*}"
   return 0
@@ -510,9 +509,8 @@ agsbx_json_type() {
 agsbx_json_get_str() {
   local file="${1:-}"
   local ptr="${2:-}"
-  local res rc jtype jval
-  res=$(agsbx_json_query "$file" "$ptr")
-  rc=$?
+  local res='' rc=0 jtype jval
+  res=$(agsbx_json_query "$file" "$ptr") || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
   jtype="${res%%	*}"
   jval="${res#*	}"
@@ -524,9 +522,8 @@ agsbx_json_get_str() {
 agsbx_json_get_scalar() {
   local file="${1:-}"
   local ptr="${2:-}"
-  local res rc jtype jval
-  res=$(agsbx_json_query "$file" "$ptr")
-  rc=$?
+  local res='' rc=0 jtype jval
+  res=$(agsbx_json_query "$file" "$ptr") || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
   jtype="${res%%	*}"
   jval="${res#*	}"

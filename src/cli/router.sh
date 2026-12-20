@@ -70,9 +70,8 @@ _agsbx_cli_lazy_load_tui() {
 _agsbx_cli_handle_deploy_op() {
   local op="${1:-install}"
   shift || true
-  local rc
-  agsbx_spec_normalize "$op" "$@"
-  rc=$?
+  local rc=0
+  agsbx_spec_normalize "$op" "$@" || rc=$?
   _agsbx_cli_print_spec_issues
   if [ "$rc" -ne 0 ]; then
     return "$rc"

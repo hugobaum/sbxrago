@@ -175,8 +175,7 @@ agsbx_spec_normalize() {
     case "$p" in
       xdns|xicmp|xdrive)
         if [ "$st" != 'unset' ]; then
-          bool_val=$(agsbx_parse_strict_bool "$val")
-          if [ $? -ne 0 ]; then
+          if ! bool_val=$(agsbx_parse_strict_bool "$val"); then
             agsbx_spec_add_error 2 "$env_key" "${env_key} requires strict boolean y or n"
           elif [ "$bool_val" = 'yes' ]; then
             selected="${selected}${selected:+ }${p}"
@@ -324,7 +323,8 @@ agsbx_spec_normalize() {
     fi
     if [ "$(agsbx_opt_state 'naiveuser')" = 'value' ]; then
       val=$(agsbx_opt_get 'naiveuser') || return 2
-      agsbx_str_has_ctrl "$val"; rc_ctrl=$?
+      rc_ctrl=0
+      agsbx_str_has_ctrl "$val" || rc_ctrl=$?
       case "$val" in *:*|*\\*|*'{$'*) rc_ctrl=0 ;; esac
       if [ "$rc_ctrl" -ne 1 ]; then
         agsbx_spec_add_error 2 'naiveuser' "naiveuser contains forbidden characters"
@@ -332,7 +332,8 @@ agsbx_spec_normalize() {
     fi
     if [ "$(agsbx_opt_state 'naivepass')" = 'value' ]; then
       val=$(agsbx_opt_get 'naivepass') || return 2
-      agsbx_str_has_ctrl "$val"; rc_ctrl=$?
+      rc_ctrl=0
+      agsbx_str_has_ctrl "$val" || rc_ctrl=$?
       case "$val" in *\\*|*'{$'*) rc_ctrl=0 ;; esac
       if [ "$rc_ctrl" -ne 1 ]; then
         agsbx_spec_add_error 2 'naivepass' "naivepass contains forbidden characters"
@@ -386,8 +387,7 @@ agsbx_spec_normalize() {
     for p in mieruunlock mieruhint; do
       if [ "$(agsbx_opt_state "$p")" != 'unset' ]; then
         val=$(agsbx_opt_get "$p") || return 2
-        bool_val=$(agsbx_parse_strict_bool "$val")
-        if [ $? -ne 0 ]; then
+        if ! bool_val=$(agsbx_parse_strict_bool "$val"); then
           agsbx_spec_add_error 2 "$p" "${p} requires strict boolean y or n"
         else
           agsbx_kv_set SPEC "mieru.${p#mieru}" "$bool_val" || return 2
@@ -397,7 +397,8 @@ agsbx_spec_normalize() {
     for p in mieruuser mierupass; do
       if [ "$(agsbx_opt_state "$p")" = 'value' ]; then
         val=$(agsbx_opt_get "$p") || return 2
-        agsbx_str_has_ctrl "$val"; rc_ctrl=$?
+        rc_ctrl=0
+        agsbx_str_has_ctrl "$val" || rc_ctrl=$?
         local byte_len
         byte_len=$(printf '%s' "$val" | LC_ALL=C wc -c | LC_ALL=C tr -d ' \t\r\n') || byte_len=0
         if [ "$rc_ctrl" -ne 1 ] || ! [[ "$byte_len" =~ $re_int ]] || [ "$byte_len" -lt 1 ] || [ "$byte_len" -gt 64 ]; then
@@ -535,7 +536,8 @@ agsbx_spec_normalize() {
     if ! agsbx_valid_domain "$agn_val"; then
       agsbx_spec_add_error 2 'agn' "invalid fixed Argo domain"
     fi
-    agsbx_str_has_ctrl "$agk_val"; rc_ctrl=$?
+    rc_ctrl=0
+    agsbx_str_has_ctrl "$agk_val" || rc_ctrl=$?
     if [ "$rc_ctrl" -ne 1 ]; then
       agsbx_spec_add_error 2 'agk' "Argo token must not contain control characters"
     fi
@@ -633,7 +635,8 @@ agsbx_spec_normalize() {
         *) agsbx_spec_add_error 2 "secuot${idx}" "secuot${idx} must be off or on" ;;
       esac
       if [ -n "$securl_val" ]; then
-        agsbx_str_has_ctrl "$securl_val"; rc_ctrl=$?
+        rc_ctrl=0
+        agsbx_str_has_ctrl "$securl_val" || rc_ctrl=$?
         if [ "$rc_ctrl" -ne 1 ] || [ "${#securl_val}" -gt 4096 ]; then
           agsbx_spec_add_error 2 "securl${idx}" "securl${idx} exceeds 4096 chars or contains control chars"
         fi
@@ -776,8 +779,7 @@ agsbx_spec_normalize() {
   fi
   if [ "$(agsbx_opt_state 'certwild')" != 'unset' ]; then
     val=$(agsbx_opt_get 'certwild') || return 2
-    bool_val=$(agsbx_parse_strict_bool "$val")
-    if [ $? -ne 0 ]; then
+    if ! bool_val=$(agsbx_parse_strict_bool "$val"); then
       agsbx_spec_add_error 2 'certwild' "certwild requires strict boolean y or n"
     else
       agsbx_kv_set SPEC 'cert.wild' "$bool_val" || return 2
@@ -808,8 +810,7 @@ agsbx_spec_normalize() {
   # 8. Subscription & deferred aead-v2 contract (mutex exit 2 > deferred exit 6)
   if [ "$(agsbx_opt_state 'sub')" != 'unset' ]; then
     val=$(agsbx_opt_get 'sub') || return 2
-    sub_en=$(agsbx_parse_strict_bool "$val")
-    if [ $? -ne 0 ]; then
+    if ! sub_en=$(agsbx_parse_strict_bool "$val"); then
       agsbx_spec_add_error 2 'sub' "sub requires strict boolean y or n"
       sub_en='no'
     fi
@@ -819,8 +820,7 @@ agsbx_spec_normalize() {
   st=$(agsbx_opt_state 'subauth') || return 2
   if [ "$st" != 'unset' ]; then
     val=$(agsbx_opt_get 'subauth') || return 2
-    subauth_state=$(agsbx_parse_strict_bool "$val")
-    if [ $? -ne 0 ]; then
+    if ! subauth_state=$(agsbx_parse_strict_bool "$val"); then
       agsbx_spec_add_error 2 'subauth' "subauth requires strict boolean y or n"
       subauth_state='invalid'
     fi

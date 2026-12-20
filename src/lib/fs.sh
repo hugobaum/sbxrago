@@ -16,8 +16,8 @@ agsbx_fs_is_safe_abs_path() {
     /*) ;;
     *) return 1 ;;
   esac
-  agsbx_str_has_ctrl "$p"
-  rc_ctrl=$?
+  rc_ctrl=0
+  agsbx_str_has_ctrl "$p" || rc_ctrl=$?
   [ "$rc_ctrl" -eq 1 ] || return 1
   case "$p" in
     *//*|*/./*|*/../*|*/.|*/..)

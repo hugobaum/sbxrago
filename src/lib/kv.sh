@@ -88,8 +88,8 @@ agsbx_kv_set() {
   local enc val_var set_var list_var cur_keys rc_ctrl
   _agsbx_kv_valid_ns "$ns" || return 1
   enc=$(agsbx_kv_encode_key "$key") || return 1
-  agsbx_str_has_ctrl "$val"
-  rc_ctrl=$?
+  rc_ctrl=0
+  agsbx_str_has_ctrl "$val" || rc_ctrl=$?
   [ "$rc_ctrl" -eq 1 ] || return 1
   val_var="_AGSBX_KV_V_${ns}__${enc}"
   set_var="_AGSBX_KV_S_${ns}__${enc}"
@@ -161,12 +161,12 @@ agsbx_kv_load() {
   [ "$ns" != "$stage_ns" ] || return 1
   [ -n "$file" ] && [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 1
 
-  agsbx_file_has_nul "$file"
-  rc_nul=$?
+  rc_nul=0
+  agsbx_file_has_nul "$file" || rc_nul=$?
   [ "$rc_nul" -eq 1 ] || return 1
 
-  agsbx_file_has_cr "$file"
-  rc_cr=$?
+  rc_cr=0
+  agsbx_file_has_cr "$file" || rc_cr=$?
   [ "$rc_cr" -eq 1 ] || return 1
 
   agsbx_kv_clear "$stage_ns" || return 1

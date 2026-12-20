@@ -335,12 +335,10 @@ EOF
   agsbx_opt_reset
   agsbx_opt_set vlpt '8443'
   agsbx_spec_normalize install
-  [ "$?" -eq 0 ]
   [[ "$AGSBX_SPEC_WARNINGS" == *'vlpt'* ]]
   agsbx_kv_write "${TEST_TMPDIR}/spec1.kv" SPEC 'spec_test' 1 0600
 
   agsbx_spec_normalize install
-  [ "$?" -eq 0 ]
   agsbx_kv_write "${TEST_TMPDIR}/spec2.kv" SPEC 'spec_test' 1 0600
   cmp -s "${TEST_TMPDIR}/spec1.kv" "${TEST_TMPDIR}/spec2.kv"
 }
@@ -408,11 +406,9 @@ EOF
   agsbx_kv_set HOST 'host.udp_query_ok' 'yes'
   agsbx_kv_set HOST 'host.candidate_ports' '24443 25555'
   agsbx_port_plan_compute 'none'
-  [ "$?" -eq 0 ]
   agsbx_kv_write "${TEST_TMPDIR}/plan1.kv" PLAN 'plan_test' 1 0600
 
   agsbx_port_plan_compute 'none'
-  [ "$?" -eq 0 ]
   agsbx_kv_write "${TEST_TMPDIR}/plan2.kv" PLAN 'plan_test' 1 0600
   cmp -s "${TEST_TMPDIR}/plan1.kv" "${TEST_TMPDIR}/plan2.kv"
 }
@@ -662,8 +658,6 @@ EOF
   local saved_path="$PATH"
   PATH="${api_bin}:${PATH}"
   _b_resolve_release_source
-  local rc_v2=$?
-  [ "$rc_v2" -eq 0 ]
   [ "$_B_RESOLVED_REL_ID" = 'v2.0.0-261219-abcdef0' ]
   [ "$_B_RESOLVED_SHA_URL" = "${_B_RESOLVED_BUNDLE_URL}.sha256" ]
 

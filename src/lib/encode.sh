@@ -26,7 +26,10 @@ agsbx_str_has_ctrl() {
   local re_num='^[0-9]+$'
   count=$(printf '%s' "$val" | LC_ALL=C tr -d -c '\000-\037\177' | LC_ALL=C wc -c | LC_ALL=C tr -d ' \t\r\n') || return 2
   [[ "$count" =~ $re_num ]] || return 2
-  [ "$count" -gt 0 ]
+  if [ "$count" -gt 0 ]; then
+    return 0
+  fi
+  return 1
 }
 
 # Tri-state NUL byte check on file: 0=YES (has NUL), 1=NO (clean), 2=ERR

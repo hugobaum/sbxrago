@@ -110,8 +110,8 @@ _agsbx_plan_port_probe() {
   local net rc
   agsbx_valid_port "$port" || return 1
   for net in $nets; do
-    _agsbx_plan_host_port_blocked "$net" "$port" "$target_core" "$caddy_preserved"
-    rc=$?
+    rc=0
+    _agsbx_plan_host_port_blocked "$net" "$port" "$target_core" "$caddy_preserved" || rc=$?
     if [ "$rc" -eq 2 ]; then
       return 2
     elif [ "$rc" -eq 0 ] || agsbx_kv_has PLAN "reserved.${net}.${port}"; then
@@ -133,8 +133,8 @@ _agsbx_plan_reserve_port() {
 
   agsbx_valid_port "$port" || return 2
   for net in $nets; do
-    _agsbx_plan_host_port_blocked "$net" "$port" "$target_core" "$caddy_preserved"
-    rc=$?
+    rc=0
+    _agsbx_plan_host_port_blocked "$net" "$port" "$target_core" "$caddy_preserved" || rc=$?
     if [ "$rc" -eq 2 ]; then
       _agsbx_plan_add_conflict "host_${net}_query_failed:${owner_id}:${port}"
       return 3
@@ -169,8 +169,8 @@ _agsbx_plan_pick_auto_port() {
   # 1. Probe preferred port read-only first (preserves any earlier AGSBX_PLAN_CONFLICTS)
   if [ -n "$preferred" ] && agsbx_valid_port "$preferred" && [ "$preferred" -ge "$min_port" ]; then
     if [ "$cdn_https_only" != 'yes' ] || agsbx_port_is_cdn_https "$preferred"; then
-      _agsbx_plan_port_probe "$nets" "$preferred" "$target_core" "$caddy_preserved"
-      rc=$?
+      rc=0
+      _agsbx_plan_port_probe "$nets" "$preferred" "$target_core" "$caddy_preserved" || rc=$?
       if [ "$rc" -eq 2 ]; then
         _agsbx_plan_add_conflict "host_query_failed:${owner_id}:${preferred}"
         return 3
@@ -195,8 +195,8 @@ _agsbx_plan_pick_auto_port() {
     if [ "$cdn_https_only" != 'yes' ] && agsbx_port_is_blacklisted "$cand"; then
       continue
     fi
-    _agsbx_plan_port_probe "$nets" "$cand" "$target_core" "$caddy_preserved"
-    rc=$?
+    rc=0
+    _agsbx_plan_port_probe "$nets" "$cand" "$target_core" "$caddy_preserved" || rc=$?
     if [ "$rc" -eq 2 ]; then
       _agsbx_plan_add_conflict "host_query_failed:${owner_id}"
       return 3
@@ -315,11 +315,10 @@ agsbx_port_plan_compute() {
     core=$(agsbx_proto_resolve_core "$p" "$selected") || return 2
     min_port=$(agsbx_proto_field "$p" min_port) || min_port='1'
     prev_p=$(agsbx_kv_get PREV "prev.port.${p}" 2>/dev/null) || prev_p=''
-    chosen=$(_agsbx_plan_pick_auto_port "$nets" "$p" "$core" "$caddy_preserved" "$min_port" 'no' "$prev_p")
-    if [ $? -ne 0 ]; then
-      had_conflict=1
-    else
+    if chosen=$(_agsbx_plan_pick_auto_port "$nets" "$p" "$core" "$caddy_preserved" "$min_port" 'no' "$prev_p"); then
       agsbx_kv_set PLAN "port.${p}" "$chosen" || return 2
+    else
+      had_conflict=1
     fi
   done
 
@@ -329,11 +328,10 @@ agsbx_port_plan_compute() {
     sub_core=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_core='singbox'
     [ -n "$cdnym" ] && cdn_only='yes'
     prev_sub=$(agsbx_kv_get PREV 'prev.port.sub_proxy' 2>/dev/null) || prev_sub=''
-    chosen=$(_agsbx_plan_pick_auto_port 'tcp' 'sub_proxy' "$sub_core" "$caddy_preserved" '1' "$cdn_only" "$prev_sub")
-    if [ $? -ne 0 ]; then
-      had_conflict=1
-    else
+    if chosen=$(_agsbx_plan_pick_auto_port 'tcp' 'sub_proxy' "$sub_core" "$caddy_preserved" '1' "$cdn_only" "$prev_sub"); then
       agsbx_kv_set PLAN 'port.sub_proxy' "$chosen" || return 2
+    else
+      had_conflict=1
     fi
   fi
 
