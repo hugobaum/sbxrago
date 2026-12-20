@@ -182,6 +182,97 @@ _l_is_tty() {
   [ -t 0 ] && [ -t 1 ]
 }
 
+_l_warn() {
+  printf '[WARN] agsbx launcher: %s\n' "$*" >&2
+}
+
+_l_write_current_kv_atomic() {
+  local rel_id="${1:-}"
+  local ver_str="${2:-}"
+  local prev_rel="${3:-}"
+  local now_utc tmp_kv
+
+  now_utc=$(LC_ALL=C date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null) || now_utc='1970-01-01T00:00:00Z'
+  tmp_kv=$(mktemp "${_L_APP_DIR}/.current.kv.XXXXXX") || return 1
+  if ! chmod 0600 -- "$tmp_kv"; then
+    rm -f -- "$tmp_kv"
+    return 1
+  fi
+  {
+    printf '# AIRGOSBX_KV_V1 schema=app_current version=1\n'
+    printf 'contract_version=2.0.0\n'
+    printf 'launcher_compat=%s\n' "$_L_LAUNCHER_COMPAT"
+    if [ -n "$prev_rel" ] && [ "$prev_rel" != "$rel_id" ]; then
+      printf 'previous_release_id=%s\n' "$prev_rel"
+    fi
+    printf 'release_id=%s\n' "$rel_id"
+    printf 'updated_at=%s\n' "$now_utc"
+    printf 'version=%s\n' "$ver_str"
+  } > "$tmp_kv" || {
+    rm -f -- "$tmp_kv"
+    return 1
+  }
+  if ! mv -f -- "$tmp_kv" "$_L_CURRENT_KV"; then
+    rm -f -- "$tmp_kv"
+    return 1
+  fi
+  return 0
+}
+
+# Recover an interrupted app update (pending-switch.kv left behind by SIGKILL/crash; §7.2).
+# Must ONLY be called when exclusive FD 8 lock is held!
+_l_recover_pending_switch() {
+  local from_id='' to_id='' from_dir='' sc_out='' from_ver=''
+
+  if [ -L "$_L_PENDING_KV" ] || [ ! -f "$_L_PENDING_KV" ]; then
+    _l_err "unsafe pending-switch marker: ${_L_PENDING_KV}"
+    return 3
+  fi
+
+  from_id=$(_l_kv1_get "$_L_PENDING_KV" 'app_pending_switch' 'from_release_id') || {
+    _l_err "corrupted pending-switch.kv (missing from_release_id); reinstall via dev2/install.sh"
+    return 3
+  }
+  to_id=$(_l_kv1_get "$_L_PENDING_KV" 'app_pending_switch' 'to_release_id') || to_id='unknown'
+
+  if ! _l_valid_release_id "$from_id"; then
+    _l_err "invalid from_release_id in pending-switch.kv: ${from_id}"
+    return 3
+  fi
+
+  from_dir="${_L_RELEASES_DIR}/${from_id}"
+  if ! _l_verify_release_dir "$from_dir" 'yes'; then
+    _l_err "cannot auto-rollback interrupted update: previous release ${from_id} failed integrity check"
+    return 3
+  fi
+
+  sc_out=$(bash "${from_dir}/main.sh" __selfcheck 8>&- 9>&- 2>/dev/null) || {
+    _l_err "cannot auto-rollback interrupted update: previous release ${from_id} failed __selfcheck"
+    return 3
+  }
+  from_ver=$(printf '%s\n' "$sc_out" | LC_ALL=C awk '
+    /^SELFCHECK_OK / {
+      sub(/^.*version=/, "")
+      sub(/ contract=.*$/, "")
+      print
+      exit
+    }
+  ')
+  [ -n "$from_ver" ] || from_ver='v2.0.0 (261219)'
+
+  if ! _l_write_current_kv_atomic "$from_id" "$from_ver" ''; then
+    _l_err "failed restoring app/current.kv to ${from_id} during interrupted update recovery"
+    return 5
+  fi
+  rm -f -- "$_L_PENDING_KV" || {
+    _l_err "restored app/current.kv to ${from_id} but failed removing ${_L_PENDING_KV}"
+    return 5
+  }
+
+  _l_warn "detected interrupted app update (${from_id} -> ${to_id}); automatically rolled back to verified ${from_id}"
+  return 0
+}
+
 _l_main() {
   local cmd="${1:-}"
   local lock_mode='exclusive'
@@ -261,9 +352,45 @@ _l_main() {
     fi
   fi
 
-  # Verify app directory and read app/current.kv once
-  if ! _l_check_safe_node "$_L_APP_DIR" dir "$requires_root" \
-    || ! _l_check_safe_node "$_L_CURRENT_KV" file "$requires_root"; then
+  # Verify app directory first
+  if ! _l_check_safe_node "$_L_APP_DIR" dir "$requires_root"; then
+    _l_err "Airgosbx app directory missing or unsafe (${_L_APP_DIR}); reinstall via dev2/install.sh"
+    return 3
+  fi
+
+  # Handle interrupted app update (pending-switch.kv left behind by crash/SIGKILL; §7.2)
+  if [ -e "$_L_PENDING_KV" ] || [ -L "$_L_PENDING_KV" ]; then
+    if [ "$lock_mode" = 'exclusive' ]; then
+      rc=0
+      _l_recover_pending_switch || rc=$?
+      if [ "$rc" -ne 0 ]; then
+        return "$rc"
+      fi
+    elif [ "$requires_root" = 'yes' ] && [ "$cmd" = 'doctor' ]; then
+      if command -v flock >/dev/null 2>&1 \
+        && [ ! -L "$_L_LOCK_FILE" ] && [ ! -d "$_L_LOCK_FILE" ] \
+        && ( umask 077; : >> "$_L_LOCK_FILE" ) 2>/dev/null \
+        && exec 8>>"$_L_LOCK_FILE"; then
+        if flock -n 8; then
+          rc=0
+          _l_recover_pending_switch || rc=$?
+          flock -u 8 2>/dev/null || true
+          exec 8>&- 2>/dev/null || true
+          if [ "$rc" -ne 0 ]; then
+            return "$rc"
+          fi
+        else
+          exec 8>&- 2>/dev/null || true
+          _l_err "another agsbx update is currently running; retry later"
+          return 7
+        fi
+      fi
+    elif [ "$lock_mode" = 'shared' ]; then
+      _l_warn "detected unfinished app update (${_L_PENDING_KV}); run 'agsbx update' or 'agsbx doctor' to auto-rollback"
+    fi
+  fi
+
+  if ! _l_check_safe_node "$_L_CURRENT_KV" file "$requires_root"; then
     _l_err "Airgosbx app metadata missing or unsafe (${_L_CURRENT_KV}); reinstall via dev2/install.sh"
     return 3
   fi
@@ -282,14 +409,6 @@ _l_main() {
   if [ "$compat" != "$_L_LAUNCHER_COMPAT" ]; then
     _l_err "launcher compatibility mismatch (launcher=${_L_LAUNCHER_COMPAT}, release=${compat})"
     return 3
-  fi
-
-  # Surface interrupted update pending-switch state clearly before running mutations
-  if [ -e "$_L_PENDING_KV" ] && [ "$lock_mode" != 'none' ]; then
-    _l_err "detected unfinished app update (${_L_PENDING_KV}); verify or restore previous release (${prev_id:-none}) before mutating"
-    if [ "$cmd" != 'doctor' ] && [ "$cmd" != 'status' ] && [ "$cmd" != 'update' ]; then
-      return 3
-    fi
   fi
 
   rel_dir="${_L_RELEASES_DIR}/${rel_id}"

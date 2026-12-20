@@ -712,6 +712,16 @@ agsbx_spec_normalize() {
   done
 
   # 7. Common, IP policy (tri-state preserved), certs, and EAB
+  if [ "$(agsbx_opt_state 'name')" = 'value' ]; then
+    val=$(agsbx_opt_get 'name') || return 2
+    rc_ctrl=0
+    agsbx_str_has_ctrl "$val" || rc_ctrl=$?
+    if [ "$rc_ctrl" -ne 1 ] || [ "${#val}" -gt 128 ]; then
+      agsbx_spec_add_error 2 'name' "node name must be <=128 chars without control chars"
+    else
+      agsbx_kv_set SPEC 'common.name' "$val" || return 2
+    fi
+  fi
   if [ "$(agsbx_opt_state 'uuid')" = 'value' ]; then
     val=$(agsbx_opt_get 'uuid') || return 2
     if ! agsbx_valid_uuid "$val"; then

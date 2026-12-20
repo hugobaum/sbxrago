@@ -1,15 +1,18 @@
 # Airgosbx dev2 — L6 Lightweight Pure-Bash Interactive Menu (lazy-loaded on bare TTY only)
-# Design principles (locked D-7):
+# Design principles (locked D-7, P2/S2.4 vertical vlpt path):
 # - Clean printf/echo layout & ASCII logo; zero heavy Bash UI frameworks or closed right borders.
 # - Primary Back key is B/0 (immune to high-RTT SSH splitting arrow sequences into false Esc).
 # - Restores saved `stty -g`, echo, and cursor on EXIT/INT/TERM/HUP.
-# - Holds NO operation lock while waiting for user input; shares normalize/core_derive with CLI.
+# - Holds NO operation lock while waiting for user input; acquires brief shared lock for reads,
+#   and re-verifies release_id + last_tx_id under exclusive lock on confirmation (Boundary #6).
 
 [ -n "${_AGSBX_MOD_CLI_TUI_LOADED:-}" ] && return 0
 _AGSBX_MOD_CLI_TUI_LOADED=1
 
 _AGSBX_TUI_SAVED_STTY=''
 _AGSBX_TUI_ACTIVE=0
+_AGSBX_TUI_BASE_REL=''
+_AGSBX_TUI_BASE_TX=''
 
 _agsbx_tui_color() {
   local code="${1:-0}"
@@ -131,7 +134,93 @@ _agsbx_tui_pause() {
   printf '\n'
 }
 
+# Brief shared-lock snapshot of live release_id and last_tx_id (immediately releases lock; Boundary #6)
+_agsbx_tui_capture_tokens() {
+  local own_lock=0 inst_rc=0 rel_val='source_tree' tx_val='none'
+
+  if ! agsbx_lock_is_held any; then
+    if agsbx_lock_acquire shared 2>/dev/null; then
+      own_lock=1
+    fi
+  fi
+
+  if [ -f "${AGSBX_FILE_APP_CURRENT:-}" ] && [ ! -L "${AGSBX_FILE_APP_CURRENT:-}" ]; then
+    if agsbx_kv_load "${AGSBX_FILE_APP_CURRENT}" TUI_APP_CUR 'app_current' 1 2>/dev/null; then
+      rel_val=$(agsbx_kv_get TUI_APP_CUR 'release_id' 2>/dev/null) || rel_val='unknown'
+    else
+      rel_val='corrupt'
+    fi
+  fi
+
+  agsbx_install_json_read TUI_INST_CUR >/dev/null 2>&1 || inst_rc=$?
+  if [ "$inst_rc" -eq 0 ]; then
+    tx_val=$(agsbx_kv_get TUI_INST_CUR 'last_tx_id' 2>/dev/null) || tx_val='unknown'
+  elif [ "$inst_rc" -eq 1 ]; then
+    tx_val='none'
+  else
+    tx_val='corrupt'
+  fi
+
+  [ "$own_lock" -eq 1 ] && agsbx_lock_release
+  _AGSBX_TUI_BASE_REL="$rel_val"
+  _AGSBX_TUI_BASE_TX="$tx_val"
+  return 0
+}
+
+# Preload committed deployment settings into structured option draft when entering rep workbench
+_agsbx_tui_preload_committed_draft() {
+  local own_lock=0 p_vlpt='' d_name='' d_ipv_act='' d_ipv_val='' d_show='' re_sni=''
+
+  agsbx_opt_reset || return 1
+  if ! agsbx_lock_is_held any; then
+    if agsbx_lock_acquire shared 2>/dev/null; then
+      own_lock=1
+    fi
+  fi
+
+  if [ -f "${AGSBX_FILE_STATE_PORTS:-}" ] && [ ! -L "${AGSBX_FILE_STATE_PORTS:-}" ]; then
+    if agsbx_kv_load "${AGSBX_FILE_STATE_PORTS}" TUI_PRE_PORTS 'ports' 1 2>/dev/null; then
+      p_vlpt=$(agsbx_kv_get TUI_PRE_PORTS 'port.vlpt' 2>/dev/null) || p_vlpt=''
+      [ -n "$p_vlpt" ] && agsbx_opt_set 'vlpt' "$p_vlpt"
+    fi
+  fi
+
+  if [ -f "${AGSBX_FILE_STATE_DEPLOY:-}" ] && [ ! -L "${AGSBX_FILE_STATE_DEPLOY:-}" ]; then
+    if agsbx_kv_load "${AGSBX_FILE_STATE_DEPLOY}" TUI_PRE_DEP 'deployment' 1 2>/dev/null; then
+      d_name=$(agsbx_kv_get TUI_PRE_DEP 'node_name' 2>/dev/null) || d_name=''
+      d_ipv_act=$(agsbx_kv_get TUI_PRE_DEP 'ipv.action' 2>/dev/null) || d_ipv_act='keep'
+      d_ipv_val=$(agsbx_kv_get TUI_PRE_DEP 'ipv.value' 2>/dev/null) || d_ipv_val=''
+      d_show=$(agsbx_kv_get TUI_PRE_DEP 'showlinks' 2>/dev/null) || d_show=''
+      [ -n "$d_name" ] && agsbx_opt_set 'name' "$d_name"
+      if [ "$d_ipv_act" = 'apply' ] && [ -n "$d_ipv_val" ]; then
+        agsbx_opt_set 'ipv' "$d_ipv_val"
+      fi
+      [ -n "$d_show" ] && agsbx_opt_set 'showlinks' "$d_show"
+    fi
+  fi
+
+  # Read only non-secret SNI from reality-xray.kv (never place private_key in draft options)
+  if [ -f "${AGSBX_DIR_SECRETS:-}/reality-xray.kv" ] && [ ! -L "${AGSBX_DIR_SECRETS:-}/reality-xray.kv" ]; then
+    if agsbx_kv_load "${AGSBX_DIR_SECRETS}/reality-xray.kv" TUI_PRE_RE 'reality_keypair' 1 2>/dev/null; then
+      re_sni=$(agsbx_kv_get TUI_PRE_RE 'sni' 2>/dev/null) || re_sni=''
+      [ -n "$re_sni" ] && agsbx_opt_set 'reym' "$re_sni"
+    fi
+  fi
+
+  [ "$own_lock" -eq 1 ] && agsbx_lock_release
+  return 0
+}
+
 _agsbx_tui_state_badge() {
+  local st='not_deployed'
+  if declare -F agsbx_tx_classify_takeover_state >/dev/null 2>&1; then
+    st=$(agsbx_tx_classify_takeover_state 2>/dev/null) || true
+    case "$st" in
+      pending_tx|pending_sub|corrupted_unknown) printf '待修復'; return 0 ;;
+      ready_committed) printf '已部署'; return 0 ;;
+      *) printf '僅裝管理工具'; return 0 ;;
+    esac
+  fi
   if [ -d "${AGSBX_DIR_TX:-}" ] && [ -n "$(ls -A -- "${AGSBX_DIR_TX}" 2>/dev/null)" ]; then
     printf '待修復'
   elif [ -f "${AGSBX_FILE_INSTALL_JSON:-}" ] && [ ! -L "${AGSBX_FILE_INSTALL_JSON:-}" ]; then
@@ -179,7 +268,7 @@ _agsbx_tui_render_overview_from_spec() {
   c_0=$(_agsbx_tui_color '0')
   printf '%s連接概覽%s  入站: %s  ->  核心: %s  ->  出站: %s\n' \
     "$c_c" "$c_0" "$in_sum" "${cores:-自動推導}" "$out_sum"
-  printf '------------------------------------------------------------\n'
+  printf -- '------------------------------------------------------------\n'
 }
 
 _agsbx_tui_print_deploy_overview() {
@@ -188,13 +277,68 @@ _agsbx_tui_print_deploy_overview() {
   _agsbx_tui_render_overview_from_spec
 }
 
+# Execute confirmed deploy with concurrency token re-verification under exclusive lock (Boundary #6).
+# Hands structured argv options (never concatenated shell command strings) to fixed launcher when installed.
+agsbx_tui_exec_confirmed() {
+  local op="${1:-install}"
+  local prev_rel="$_AGSBX_TUI_BASE_REL"
+  local prev_tx="$_AGSBX_TUI_BASE_TX"
+  local rc=0 sk sv
+  local env_args=()
+
+  # Fast drift check before spawning or locking
+  _agsbx_tui_capture_tokens
+  if [ "$_AGSBX_TUI_BASE_REL" != "$prev_rel" ] || [ "$_AGSBX_TUI_BASE_TX" != "$prev_tx" ]; then
+    agsbx_log_warn "偵測到其他終端已更新程式或變更部署（release=${prev_rel}->${_AGSBX_TUI_BASE_REL}, tx=${prev_tx}->${_AGSBX_TUI_BASE_TX}）"
+    agsbx_log_warn "舊預覽確認已作廢且未改動主機，請重新檢視預覽後再確認。"
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  # Installed bundle mode: hand structured env array directly to fixed launcher (zero shell eval/concat)
+  if [ "${AGSBX_RUN_MODE:-}" = 'bundle' ] \
+    && [ -x "${AGSBX_LAUNCHER_PATH:-}" ] && [ ! -L "${AGSBX_LAUNCHER_PATH:-}" ] \
+    && [ -f "${AGSBX_FILE_APP_CURRENT:-}" ] && [ ! -L "${AGSBX_FILE_APP_CURRENT:-}" ]; then
+    env_args=(
+      "AGSBX_ROOT=${AGSBX_ROOT}"
+      "AGSBX_LOCK_FILE=${AGSBX_LOCK_FILE}"
+      "AGSBX_EXPECTED_RELEASE_ID=${prev_rel}"
+      "AGSBX_EXPECTED_LAST_TX_ID=${prev_tx}"
+    )
+    [ -n "${AGSBX_SERVER_HOST:-}" ] && env_args+=( "AGSBX_SERVER_HOST=${AGSBX_SERVER_HOST}" )
+    while IFS= read -r sk; do
+      [ -n "$sk" ] || continue
+      sv=$(agsbx_opt_get "$sk" 2>/dev/null) || sv=''
+      env_args+=( "${sk}=${sv}" )
+    done <<EOF_TUI_LAUNCH_KEYS
+$(agsbx_opt_list_set_keys)
+EOF_TUI_LAUNCH_KEYS
+    env "${env_args[@]}" "${AGSBX_LAUNCHER_PATH}" "$op" || rc=$?
+    _agsbx_tui_capture_tokens
+    return "$rc"
+  fi
+
+  # Source-tree / direct execution mode: normalize fresh SPEC, then deploy.sh acquires exclusive lock & checks tokens
+  agsbx_spec_normalize "$op" || return $?
+  AGSBX_EXPECTED_RELEASE_ID="$prev_rel" \
+  AGSBX_EXPECTED_LAST_TX_ID="$prev_tx" \
+    agsbx_engine_deploy_run "$op" || rc=$?
+  _agsbx_tui_capture_tokens
+  return "$rc"
+}
+
 # Interactive Deploy & Config 4-block Hub (mirrors GUI: Inbound -> Outbound -> Common/Cert/Sub -> Review)
 _agsbx_tui_deploy_workbench() {
   local op="${1:-install}"
   local cursor=1 key choice='' port_in ov_line ov_k ov_v rc
-  local c_c c_0
+  local tmp_in='' confirm='' c_c c_0
+  local sk sv
   c_c=$(_agsbx_tui_color '1;36')
   c_0=$(_agsbx_tui_color '0')
+
+  _agsbx_tui_capture_tokens
+  if [ "$op" = 'rep' ]; then
+    _agsbx_tui_preload_committed_draft || true
+  fi
 
   while :; do
     choice=''
@@ -223,13 +367,13 @@ _agsbx_tui_deploy_workbench() {
     case "$choice" in
       1)
         _agsbx_tui_print_header 'Deploy & Config > 1. 入站與協議'
-        printf '目前快速編輯（P1 骨架；完整 19 協議與分組於 P2-P5 接齊）：\n'
-        printf '  a) 設定 vlpt 埠（留空=自動隨機，輸入 off 停用）\n'
-        printf '  k) 進階 key=value 覆寫（直接走契約白名單校驗）\n'
+        printf 'P2 垂直路徑（Xray vlpt 已接通；其餘 18 協議將於 P3-P5 逐批啟用）：\n'
+        printf '  1) 設定 vlpt 埠（留空=自動隨機，輸入 off 停用）\n'
+        printf '  k) 進階 key=value 覆寫（走同一契約白名單校驗）\n'
         printf '  B/0) 返回工作台\n'
         key=$(_agsbx_tui_read_nav_key)
         case "$key" in
-          CHAR:a|CHAR:A)
+          CHAR:1)
             if _agsbx_tui_prompt_line '輸入 vlpt 埠（留空隨機 / off 停用）' port_in; then
               if [ "$port_in" = 'off' ]; then
                 agsbx_opt_unset 'vlpt'
@@ -260,10 +404,53 @@ _agsbx_tui_deploy_workbench() {
             ;;
         esac
         ;;
-      2|3)
-        _agsbx_tui_print_header "Deploy & Config > 區段 ${choice}"
-        printf '完整互動表單將於 P3-P5 接齊；目前可於「1. 入站與協議 -> k」透過 key=value 設定所有契約變數。\n'
+      2)
+        _agsbx_tui_print_header 'Deploy & Config > 2. 出站配置'
+        printf '目前出站模式：直連（Direct）。\n'
+        printf 'WARP 規則與 B1-B16 二級代理橋接將於 P4 接齊；目前可透過「1. 入站與協議 -> k」預覽參數校驗。\n'
         _agsbx_tui_pause
+        ;;
+      3)
+        _agsbx_tui_print_header 'Deploy & Config > 3. 通用、憑證與訂閱'
+        printf '通用參數（支援含空格名稱，密文欄位不回顯）：\n'
+        printf '  1) 節點名稱 name（留空清除）\n'
+        printf '  2) 指定 UUID（不回顯；留空自動生成／沿用）\n'
+        printf '  3) REALITY 目標域名 reym（留空沿用／預設）\n'
+        printf '  4) IP 優先策略 ipv（4 / 6 / 4;6 / 6;4 / keep）\n'
+        printf '  5) 部署後顯示明文連結 showlinks（auto / y / n）\n'
+        printf '  B/0) 返回工作台\n'
+        key=$(_agsbx_tui_read_nav_key)
+        case "$key" in
+          CHAR:1)
+            if _agsbx_tui_prompt_line '輸入節點名稱 name（可含空格，留空清除）' tmp_in; then
+              if [ -z "$tmp_in" ]; then agsbx_opt_unset 'name'; else agsbx_opt_set 'name' "$tmp_in"; fi
+            fi
+            ;;
+          CHAR:2)
+            if _agsbx_tui_prompt_secret '輸入 UUID（不回顯，留空自動）' tmp_in; then
+              if [ -z "$tmp_in" ]; then agsbx_opt_unset 'uuid'; else agsbx_opt_set 'uuid' "$tmp_in"; fi
+            fi
+            ;;
+          CHAR:3)
+            if _agsbx_tui_prompt_line '輸入 REALITY SNI 域名 reym（留空沿用）' tmp_in; then
+              if [ -z "$tmp_in" ]; then agsbx_opt_unset 'reym'; else agsbx_opt_set 'reym' "$tmp_in"; fi
+            fi
+            ;;
+          CHAR:4)
+            if _agsbx_tui_prompt_line '輸入 ipv（4 / 6 / 4;6 / 6;4 / keep）' tmp_in; then
+              if [ "$tmp_in" = 'keep' ] || [ -z "$tmp_in" ]; then
+                agsbx_opt_unset 'ipv'
+              else
+                agsbx_opt_set 'ipv' "$tmp_in"
+              fi
+            fi
+            ;;
+          CHAR:5)
+            if _agsbx_tui_prompt_line '輸入 showlinks（auto / y / n）' tmp_in; then
+              if [ -z "$tmp_in" ]; then agsbx_opt_unset 'showlinks'; else agsbx_opt_set 'showlinks' "$tmp_in"; fi
+            fi
+            ;;
+        esac
         ;;
       4)
         _agsbx_tui_print_header 'Deploy & Config > 4. 預覽、校驗與執行'
@@ -271,7 +458,6 @@ _agsbx_tui_deploy_workbench() {
         agsbx_spec_normalize "$op" || rc=$?
         _agsbx_tui_render_overview_from_spec
         printf '已設參數（密文已脫敏）：\n'
-        local sk sv
         while IFS= read -r sk; do
           [ -n "$sk" ] || continue
           sv=$(agsbx_opt_get "$sk" 2>/dev/null) || sv=''
@@ -282,15 +468,25 @@ EOF_TUI_KEYS
         printf '\n校驗結果（exit=%s）：\n' "$rc"
         _agsbx_cli_print_spec_issues
         if [ "$rc" -eq 0 ]; then
-          agsbx_log_ok '預檢歸一化通過。'
-          if declare -F agsbx_tui_exec_confirmed >/dev/null 2>&1; then
-            local confirm=''
+          local prev_rc=0 own_lock=0
+          if ! agsbx_lock_is_held any && agsbx_lock_acquire shared 2>/dev/null; then
+            own_lock=1
+          fi
+          agsbx_engine_deploy_preview_text "$op" || prev_rc=$?
+          [ "$own_lock" -eq 1 ] && agsbx_lock_release
+
+          if [ "$prev_rc" -eq 0 ]; then
+            agsbx_log_ok '預檢與埠規劃通過。'
+            confirm=''
             if _agsbx_tui_prompt_line '輸入 YES 確認套用部署（其他鍵取消）' confirm && [ "$confirm" = 'YES' ]; then
-              # P2 wires exclusive lock acquisition + release/last_tx_id concurrency re-check here
-              agsbx_tui_exec_confirmed "$op"
+              local exec_rc=0
+              agsbx_tui_exec_confirmed "$op" || exec_rc=$?
+              if [ "$exec_rc" -eq 0 ]; then
+                agsbx_log_ok "部署作業 (${op}) 已完成並提交。"
+              else
+                agsbx_log_err "部署作業 (${op}) 未成功（exit=${exec_rc}）。"
+              fi
             fi
-          else
-            agsbx_log_info 'P1 骨架尚未接入部署交易引擎（P2 啟用），本次未改動主機。'
           fi
         fi
         _agsbx_tui_pause
@@ -298,6 +494,214 @@ EOF_TUI_KEYS
     esac
     choice=''
   done
+}
+
+# Submenu: 1. Status & Nodes (read-only redacted summary + explicit list/export)
+_agsbx_tui_menu_status() {
+  local key
+  while :; do
+    _agsbx_tui_print_header '1. Status & Nodes'
+    agsbx_diag_status_run || true
+    printf '\n'
+    if _agsbx_cli_is_deployed; then
+      printf '  1) 展開明文節點連結 (agsbx list basic)\n'
+      printf '  2) 檢視脫敏詳細清單 (agsbx list full --redact)\n'
+      printf '  3) 匯出節點連結 (agsbx export --format=uri)\n'
+    fi
+    printf '  B/0) 返回首頁   Q) 離開\n'
+
+    key=$(_agsbx_tui_read_nav_key)
+    case "$key" in
+      BACK) return 0 ;;
+      QUIT|EOF) return 2 ;;
+      CHAR:1)
+        if _agsbx_cli_is_deployed; then
+          _agsbx_tui_print_header '1. Status & Nodes > 明文節點連結'
+          agsbx_export_list_run 'basic' || true
+          _agsbx_tui_pause
+        fi
+        ;;
+      CHAR:2)
+        if _agsbx_cli_is_deployed; then
+          _agsbx_tui_print_header '1. Status & Nodes > 脫敏詳細清單'
+          agsbx_export_list_run 'full' '--redact' || true
+          _agsbx_tui_pause
+        fi
+        ;;
+      CHAR:3)
+        if _agsbx_cli_is_deployed; then
+          _agsbx_tui_print_header '1. Status & Nodes > 匯出檢視'
+          agsbx_export_files_run '--format=uri' || true
+          _agsbx_tui_pause
+        fi
+        ;;
+    esac
+  done
+}
+
+# Submenu: 3. Services & Updates
+_agsbx_tui_menu_services() {
+  local key up_ver='' up_rc=0
+  while :; do
+    _agsbx_tui_print_header '3. Services & Updates'
+    if _agsbx_cli_is_deployed; then
+      printf '  1) 重啟全部受管服務 (res)\n'
+      printf '  2) 啟動 Xray (start xray)\n'
+      printf '  3) 停止 Xray (stop xray)\n'
+      printf '  4) 檢核並重載 Xray (reload xray)\n'
+      printf '  5) 檢視狀態摘要 (status)\n'
+      printf '  u) 更新 Airgosbx 管理程式 (agsbx update；不動代理設定與憑據)\n'
+      printf '  （核心升降級 upx/ups/upm 與 upacme 將於 P3/S3.2 接通）\n'
+    else
+      printf '目前為「僅裝管理工具」狀態（尚未部署代理服務）。\n'
+      printf '  u) 更新 Airgosbx 管理程式 (agsbx update)\n'
+    fi
+    printf '\n  B/0) 返回首頁   Q) 離開\n'
+
+    key=$(_agsbx_tui_read_nav_key)
+    case "$key" in
+      BACK) return 0 ;;
+      QUIT|EOF) return 2 ;;
+      CHAR:1)
+        if _agsbx_cli_is_deployed; then
+          agsbx_engine_res || true
+          _agsbx_tui_pause
+        fi
+        ;;
+      CHAR:2)
+        if _agsbx_cli_is_deployed; then
+          agsbx_engine_service_ctl 'start' 'xray' || true
+          _agsbx_tui_pause
+        fi
+        ;;
+      CHAR:3)
+        if _agsbx_cli_is_deployed; then
+          agsbx_engine_service_ctl 'stop' 'xray' || true
+          _agsbx_tui_pause
+        fi
+        ;;
+      CHAR:4)
+        if _agsbx_cli_is_deployed; then
+          agsbx_engine_service_ctl 'reload' 'xray' || true
+          _agsbx_tui_pause
+        fi
+        ;;
+      CHAR:5)
+        agsbx_diag_status_run || true
+        _agsbx_tui_pause
+        ;;
+      CHAR:u|CHAR:U)
+        up_ver=''
+        if _agsbx_tui_prompt_line '輸入目標 v2.x.y 版本（留空更新至最新相容版）' up_ver; then
+          up_rc=0
+          if [ -n "$up_ver" ]; then
+            agsbx_engine_update_app "$up_ver" || up_rc=$?
+          else
+            agsbx_engine_update_app 'latest' || up_rc=$?
+          fi
+          if [ "$up_rc" -eq 0 ]; then
+            agsbx_log_ok '管理程式更新檢查／切換已完成。'
+          else
+            agsbx_log_err "管理程式更新未成功（exit=${up_rc}）。"
+          fi
+          _agsbx_tui_pause
+        fi
+        ;;
+    esac
+  done
+}
+
+# Submenu: 4. Doctor (prioritizes unfinished transaction recovery at top, confirmed fix + recheck)
+_agsbx_tui_menu_doctor() {
+  local takeover_st='' own_lock=0 confirm='' rec_rc=0 lock_rc=0
+
+  _agsbx_tui_print_header '4. Doctor（診斷與交易恢復）'
+  if ! agsbx_lock_is_held any && agsbx_lock_acquire shared 2>/dev/null; then
+    own_lock=1
+  fi
+  takeover_st=$(agsbx_tx_classify_takeover_state 2>/dev/null) || true
+  agsbx_tx_status || true
+  [ "$own_lock" -eq 1 ] && agsbx_lock_release
+
+  printf -- '------------------------------------------------------------\n'
+  if [ "$takeover_st" = 'pending_tx' ]; then
+    agsbx_log_warn '偵測到未結交易！完成恢復前系統已阻擋新的部署或卸載操作。'
+    if _agsbx_tui_prompt_line '輸入 RECOVER 確認執行交易恢復（其他鍵返回）' confirm && [ "$confirm" = 'RECOVER' ]; then
+      agsbx_lock_acquire exclusive || lock_rc=$?
+      if [ "$lock_rc" -ne 0 ]; then
+        agsbx_log_err "無法取得排他操作鎖（exit=${lock_rc}），請稍後重試。"
+      else
+        agsbx_tx_recover_all '' || rec_rc=$?
+        agsbx_lock_release
+        printf '\n-- 恢復後複查 --\n'
+        agsbx_tx_status || true
+        if [ "$rec_rc" -eq 0 ]; then
+          agsbx_log_ok '交易恢復完成且狀態已潔淨。'
+        else
+          agsbx_log_err "交易恢復未完全完成（exit=${rec_rc}），已保留證據。"
+        fi
+      fi
+    fi
+  elif [ "$takeover_st" = 'corrupted_unknown' ]; then
+    agsbx_log_err '偵測到損壞的 meta/install.json，請人工檢查證據後再操作。'
+  else
+    agsbx_diag_status_run || true
+  fi
+  _agsbx_tui_pause
+  return 0
+}
+
+# Submenu: 6. Uninstall (clear-deploy vs full del with preview and explicit confirm; default cancel)
+# Returns 3 when full uninstall removed app/ so caller exits TUI cleanly.
+_agsbx_tui_menu_uninstall() {
+  local key confirm='' uninst_rc=0
+
+  _agsbx_tui_print_header '6. Uninstall'
+  printf '  1) 清空部署，重新搭建（清除受管代理含 Caddy，保留 app/ 與獨立調優）\n'
+  printf '  2) 完整卸載（還原未改調優並移除代理、app/ 與 /usr/local/bin/agsbx）\n'
+  printf '  B/0) 返回首頁（預設取消）\n'
+
+  key=$(_agsbx_tui_read_nav_key)
+  case "$key" in
+    CHAR:1)
+      if ! _agsbx_cli_is_deployed; then
+        agsbx_log_warn '目前尚未部署代理，無法執行清空部署；如需移除管理工具請選 2。'
+        _agsbx_tui_pause
+        return 0
+      fi
+      _agsbx_tui_print_header '6. Uninstall > 清空部署預覽'
+      agsbx_engine_uninstall_preview 'clear-deploy' || true
+      printf '\n'
+      if _agsbx_tui_prompt_line '輸入 CLEAR 確認清空部署（預設取消）' confirm && [ "$confirm" = 'CLEAR' ]; then
+        agsbx_engine_uninstall_run 'clear-deploy' || uninst_rc=$?
+        if [ "$uninst_rc" -eq 0 ]; then
+          agsbx_log_ok '已返回「僅裝管理工具」狀態。'
+        else
+          agsbx_log_err "清空部署未完全完成（exit=${uninst_rc}），請排查後重試。"
+        fi
+      else
+        agsbx_log_info '已取消清空部署。'
+      fi
+      _agsbx_tui_pause
+      ;;
+    CHAR:2)
+      _agsbx_tui_print_header '6. Uninstall > 完整卸載預覽'
+      agsbx_engine_uninstall_preview 'full' || true
+      printf '\n'
+      if _agsbx_tui_prompt_line '輸入 DELETE 確認完整卸載（預設取消）' confirm && [ "$confirm" = 'DELETE' ]; then
+        agsbx_engine_uninstall_run 'full' || uninst_rc=$?
+        if [ "$uninst_rc" -eq 0 ]; then
+          agsbx_log_ok '完整卸載已完成，即將離開互動選單。'
+          return 3
+        fi
+        agsbx_log_err "完整卸載未完全完成（exit=${uninst_rc}），已保留重試入口。"
+      else
+        agsbx_log_info '已取消完整卸載。'
+      fi
+      _agsbx_tui_pause
+      ;;
+  esac
+  return 0
 }
 
 # Unified 6-item Home menu (D-7 locked structure)
@@ -342,29 +746,37 @@ agsbx_tui_main() {
 
     case "$choice" in
       1)
-        _agsbx_tui_print_header '1. Status & Nodes'
-        agsbx_cli_dispatch 'status' || true
-        _agsbx_tui_pause
+        rc=0
+        _agsbx_tui_menu_status || rc=$?
+        [ "$rc" -eq 2 ] && break
         ;;
       2)
         rc=0
         if _agsbx_cli_is_deployed; then
-          _agsbx_tui_deploy_workbench 'rep' || rc=$?
+          _agsbx_tui_print_header '2. Deploy & Config（已部署入口）'
+          printf '  1) 修改現有部署（rep — 進入四段工作台）\n'
+          printf '  2) 維護已有憑證（cert status）\n'
+          printf '  3) 僅還原原 IP 策略（restore-ip）\n'
+          printf '  B/0) 返回首頁\n'
+          key=$(_agsbx_tui_read_nav_key)
+          case "$key" in
+            CHAR:1|ENTER) _agsbx_tui_deploy_workbench 'rep' || rc=$? ;;
+            CHAR:2) agsbx_cli_dispatch 'cert' 'status' || true; _agsbx_tui_pause ;;
+            CHAR:3) agsbx_cli_dispatch 'restore-ip' || true; _agsbx_tui_pause ;;
+            QUIT|EOF) rc=2 ;;
+          esac
         else
           _agsbx_tui_deploy_workbench 'install' || rc=$?
         fi
         [ "$rc" -eq 2 ] && break
         ;;
       3)
-        _agsbx_tui_print_header '3. Services & Updates'
-        printf '核心啟停／升降級與管理程式更新將於 P2-P5 接通；目前可用 CLI 檢視指令列表：\n\n'
-        agsbx_cli_cmds
-        _agsbx_tui_pause
+        rc=0
+        _agsbx_tui_menu_services || rc=$?
+        [ "$rc" -eq 2 ] && break
         ;;
       4)
-        _agsbx_tui_print_header '4. Doctor'
-        agsbx_cli_dispatch 'doctor' 'local' || true
-        _agsbx_tui_pause
+        _agsbx_tui_menu_doctor || true
         ;;
       5)
         _agsbx_tui_print_header '5. System Tuning'
@@ -372,25 +784,9 @@ agsbx_tui_main() {
         _agsbx_tui_pause
         ;;
       6)
-        _agsbx_tui_print_header '6. Uninstall'
-        printf '  a) 清空部署，重新搭建（清除受管代理含 Caddy，保留 app/ 與獨立調優）\n'
-        printf '  b) 完整卸載（還原未改調優並移除代理、app/ 與 /usr/local/bin/agsbx）\n'
-        printf '  B/0) 返回首頁（預設取消）\n'
-        key=$(_agsbx_tui_read_nav_key)
-        case "$key" in
-          CHAR:a|CHAR:A)
-            if ! _agsbx_cli_is_deployed; then
-              agsbx_log_warn '目前尚未部署代理，無法執行清空部署；如需移除管理工具請選 b。'
-            else
-              agsbx_cli_dispatch 'clear-deploy' || true
-            fi
-            _agsbx_tui_pause
-            ;;
-          CHAR:b|CHAR:B)
-            agsbx_cli_dispatch 'del' || true
-            _agsbx_tui_pause
-            ;;
-        esac
+        rc=0
+        _agsbx_tui_menu_uninstall || rc=$?
+        [ "$rc" -eq 3 ] && break
         ;;
     esac
   done

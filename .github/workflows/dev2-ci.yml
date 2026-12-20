@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -98,7 +98,7 @@ jobs:
           lib_files=()
           while IFS= read -r f; do
             lib_files+=( "$f" )
-          done < <(find src/core src/lib src/spec src/cli -type f -name '*.sh' | LC_ALL=C sort)
+          done < <(find src/core src/lib src/sys src/spec src/domain src/cores src/export src/engine src/cli -type f -name '*.sh' | LC_ALL=C sort)
 
           shellcheck --shell=bash -S warning -e SC2034,SC2154,SC1090,SC1091 "${lib_files[@]}" || sc=1
           exit "$sc"
@@ -155,7 +155,7 @@ jobs:
       archive_name: ${{ steps.pack.outputs.archive_name }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Build bundle from two independent clean archives and assert byte-for-byte identity
         id: pack
@@ -206,7 +206,10 @@ jobs:
 
           (
             cd /tmp
+            t0=$(date +%s%3N)
             ( cd "$unpack_dir" && sha256sum -c manifest.sha256 )
+            t1=$(date +%s%3N)
+            echo "D-8_BATCH_SHA256_ELAPSED_MS=$(( t1 - t0 )) (CI runner observational; 1C VPS <=150ms verified in Layer C)"
             selfcheck_out=$(AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" __selfcheck)
             echo "$selfcheck_out"
             case "$selfcheck_out" in
@@ -225,7 +228,7 @@ jobs:
           )
 
       - name: Upload candidate bundle artifacts (never auto-publishes release)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dev2-candidate-bundle
           path: |
@@ -253,10 +256,10 @@ jobs:
             engine: busybox
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Download candidate bundle artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: dev2-candidate-bundle
           path: ${{ runner.temp }}/ci-bundle
@@ -275,12 +278,12 @@ jobs:
             sh -c '
               set -eu
               if [ "$AWK_ENGINE" = "busybox" ]; then
-                apk add --no-cache bash bats util-linux >/dev/null
+                apk add --no-cache bash bats util-linux openssl >/dev/null
                 awk -W version 2>&1 | head -n 2 || busybox awk --help 2>&1 | head -n 2 || true
               else
                 export DEBIAN_FRONTEND=noninteractive
                 apt-get update -qq
-                apt-get install -y -qq --no-install-recommends bash bats "$AWK_ENGINE" coreutils tar gzip findutils util-linux python3 >/dev/null
+                apt-get install -y -qq --no-install-recommends bash bats "$AWK_ENGINE" coreutils tar gzip unzip openssl findutils util-linux python3 >/dev/null
                 update-alternatives --set awk "/usr/bin/${AWK_ENGINE}"
                 test "$(readlink -f /usr/bin/awk)" = "/usr/bin/${AWK_ENGINE}"
                 awk -W version 2>&1 | head -n 2 || awk --version 2>&1 | head -n 2

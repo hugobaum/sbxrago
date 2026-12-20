@@ -238,6 +238,10 @@ EOF
 @test "core_registry: fails closed on missing/unloaded hooks and derives required cores" {
   load_all_p1_modules
 
+  # Clear hooks in this test subshell so missing-hook fail-closed check remains valid after cores load
+  unset -v _AGSBX_CORE_HOOK_xray__render _AGSBX_CORE_HOOK_xray__validate \
+    _AGSBX_CORE_HOOK_xray__health _AGSBX_CORE_HOOK_xray__export _AGSBX_CORE_HOOK_xray__inventory
+
   run agsbx_core_get_hook xray render
   [ "$status" -ne 0 ]
 
@@ -459,8 +463,8 @@ EOF
   run env AGSBX_ROOT="${TEST_TMPDIR}/root" bash "${REPO_ROOT}/src/app/main.sh" cert rotate --switch-source
   [ "$status" -eq 6 ]
 
-  # Unimplemented deploy op fails closed with exit 6 and creates no host files
-  run env AGSBX_ROOT="${TEST_TMPDIR}/root" vlpt=443 bash "${REPO_ROOT}/src/app/main.sh" install
+  # Unimplemented milestone op (upacme) fails closed with exit 6 and creates no host files
+  run env AGSBX_ROOT="${TEST_TMPDIR}/root" bash "${REPO_ROOT}/src/app/main.sh" upacme
   [ "$status" -eq 6 ]
   [ ! -e "${TEST_TMPDIR}/root/meta/install.json" ]
 }

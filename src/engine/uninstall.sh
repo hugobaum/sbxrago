@@ -1,0 +1,405 @@
+# Airgosbx dev2 — L5 Dual-Scope Uninstall Engine (`clear-deploy` vs `full` / `del`)
+# Enforces §4.3, §6.2 & Boundary #10:
+# - Never runs `rm -rf /root/agsbx`; consults managed_inventory.sh on every path & uses `rmdir --`.
+# - `clear-deploy`: removes ALL managed proxies (incl. Caddy) & meta/install.json;
+#   RETAINS app/, /usr/local/bin/agsbx, and state/sys-tuning/.
+# - `full` (`del`): restores untouched tuning first, removes proxies, and removes app/ + launcher LAST.
+# - Preserves and reports every unknown/foreign file, unit, or launcher; keeps retry entry on failure.
+
+[ -n "${_AGSBX_MOD_ENGINE_UNINSTALL_LOADED:-}" ] && return 0
+_AGSBX_MOD_ENGINE_UNINSTALL_LOADED=1
+
+# Check whether launcher file belongs to Airgosbx dev2 (never delete foreign /usr/local/bin/agsbx)
+_agsbx_uninst_launcher_is_dev2() {
+  local path="${1:-${AGSBX_LAUNCHER_PATH:-/usr/local/bin/agsbx}}"
+  [ -n "$path" ] && [ -f "$path" ] && [ ! -L "$path" ] && [ -r "$path" ] || return 1
+  if LC_ALL=C awk '/^# Airgosbx dev2 — Fixed Stable Launcher/ { ok=1; exit } END { exit (ok ? 0 : 1) }' "$path" 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
+# Read-only uninstall impact preview (used by TUI `6. Uninstall` before asking confirmation)
+agsbx_engine_uninstall_preview() {
+  local scope="${1:-clear-deploy}"
+  local comp own_rc=0 unit_path
+  local managed_units='' foreign_units=''
+
+  case "$scope" in
+    clear-deploy|full) ;;
+    *) return "${AGSBX_EXIT_INPUT_ERR:-2}" ;;
+  esac
+
+  for comp in xray singbox caddy cloudflared sub_httpd; do
+    own_rc=0
+    agsbx_svc_unit_is_managed "$comp" || own_rc=$?
+    unit_path=$(agsbx_svc_unit_path "$comp" 2>/dev/null) || unit_path="$comp"
+    if [ "$own_rc" -eq 0 ]; then
+      managed_units="${managed_units}${managed_units:+ }${unit_path}"
+    elif [ "$own_rc" -eq 3 ]; then
+      foreign_units="${foreign_units}${foreign_units:+ }${unit_path}"
+    fi
+  done
+
+  if [ "$scope" = 'clear-deploy' ]; then
+    printf '範圍：清空部署，重新搭建 (clear-deploy)\n'
+    printf '將移除：全部受管代理服務（含受管 Caddy）、設定、核心二進位、憑據、匯出檔、受管排程與 meta/install.json\n'
+    printf '將保留：%s/app/、%s、%s（獨立系統調優與原值備份）及一切未知／外部檔案\n' \
+      "${AGSBX_ROOT:?}" "${AGSBX_LAUNCHER_PATH:?}" "${AGSBX_DIR_SYS_TUNING:?}"
+  else
+    printf '範圍：完整卸載 (del)\n'
+    printf '將還原：仍等於上次套用值之獨立主機調優（保留管理員事後修改項）\n'
+    printf '將移除：全部受管代理與排程，最後移除 %s/app/ 與 %s\n' \
+      "${AGSBX_ROOT:?}" "${AGSBX_LAUNCHER_PATH:?}"
+    printf '將保留：一切未知／外部檔案、外部服務與外部憑證原件\n'
+  fi
+
+  [ -n "$managed_units" ] && printf '受管服務單元：%s\n' "$managed_units"
+  [ -n "$foreign_units" ] && printf '外部服務單元（將保留）：%s\n' "$foreign_units"
+  if [ -f "${AGSBX_FILE_SYS_TUNING_STATE:-}" ] && [ ! -L "${AGSBX_FILE_SYS_TUNING_STATE:-}" ]; then
+    printf '獨立系統調優記錄：存在 (%s)\n' "${AGSBX_FILE_SYS_TUNING_STATE}"
+  fi
+  return 0
+}
+
+# Teardown ALL Airgosbx-managed proxy services (including managed Caddy!) and managed cron lines
+_agsbx_uninst_teardown_services_and_cron() {
+  local comp own_rc=0 unit_path st_out st_rc=0 fail_cnt=0
+  local any_managed_unit=0 cron_rc=0
+
+  # Includes caddy explicitly — clear-deploy NEVER reuses rep's preserve-Caddy path (§6.2)
+  for comp in xray singbox caddy cloudflared sub_httpd; do
+    own_rc=0
+    agsbx_svc_unit_is_managed "$comp" || own_rc=$?
+    unit_path=$(agsbx_svc_unit_path "$comp" 2>/dev/null) || unit_path="$comp"
+    case "$own_rc" in
+      0)
+        any_managed_unit=1
+        st_rc=0
+        st_out=$(agsbx_svc_status "$comp" 2>/dev/null) || st_rc=$?
+        if [ "$st_rc" -eq 0 ] && [ "$st_out" = 'active' ]; then
+          if ! agsbx_svc_stop "$comp"; then
+            agsbx_log_err "uninstall: failed stopping managed service ${comp}"
+            fail_cnt=$(( fail_cnt + 1 ))
+            continue
+          fi
+        elif [ "$st_rc" -eq 2 ]; then
+          agsbx_log_err "uninstall: cannot query managed service ${comp} status (missing/unsupported backend)"
+          fail_cnt=$(( fail_cnt + 1 ))
+          continue
+        fi
+        agsbx_svc_disable "$comp" || {
+          agsbx_log_warn "uninstall: disable reported non-zero for ${comp}; continuing unit removal"
+        }
+        if ! agsbx_svc_remove_unit "$comp"; then
+          agsbx_log_err "uninstall: failed removing managed unit ${unit_path}"
+          fail_cnt=$(( fail_cnt + 1 ))
+        fi
+        ;;
+      3)
+        agsbx_log_info "uninstall: preserving foreign (unmanaged) unit ${unit_path}"
+        ;;
+      1)
+        ;;
+      *)
+        agsbx_log_err "uninstall: unable to inspect unit ownership for ${comp}"
+        fail_cnt=$(( fail_cnt + 1 ))
+        ;;
+    esac
+  done
+
+  if [ "$any_managed_unit" -eq 1 ]; then
+    if ! agsbx_svc_daemon_reload_if_needed 'no'; then
+      agsbx_log_err "uninstall: systemctl daemon-reload failed after unit removal"
+      fail_cnt=$(( fail_cnt + 1 ))
+    fi
+  fi
+
+  # Remove only Airgosbx-managed crontab lines (#07), preserving all external user entries
+  if command -v crontab >/dev/null 2>&1; then
+    agsbx_cron_remove_all || cron_rc=$?
+    if [ "$cron_rc" -ne 0 ]; then
+      agsbx_log_err "uninstall: failed cleaning managed crontab lines (rc=${cron_rc})"
+      fail_cnt=$(( fail_cnt + 1 ))
+    fi
+  fi
+
+  if [ "$fail_cnt" -gt 0 ]; then
+    _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + fail_cnt ))
+    return 1
+  fi
+  return 0
+}
+
+# Remove managed files/dirs under $AGSBX_ROOT strictly via managed_inventory.sh allowlist (no rm -rf!).
+# Args: $1 = proxy_only | tuning_only | app_only
+# Sets globals: _AGSBX_UNINST_REMOVED_COUNT, _AGSBX_UNINST_PRESERVED_UNKNOWN, _AGSBX_UNINST_FAIL_COUNT
+_agsbx_uninst_sweep_root_subset() {
+  local subset="${1:-proxy_only}"
+  local root="${AGSBX_ROOT:?}"
+  local scan_base='' raw_entries='' entry info e_type e_scope e_clear
+  local type_ok=0 dir_nonempty=0
+
+  case "$subset" in
+    proxy_only)  scan_base="$root" ;;
+    tuning_only) scan_base="${AGSBX_DIR_SYS_TUNING:?}" ;;
+    app_only)    scan_base="${AGSBX_DIR_APP:?}" ;;
+    *)           return 2 ;;
+  esac
+
+  if [ ! -e "$scan_base" ] && [ ! -L "$scan_base" ]; then
+    return 0
+  fi
+  if [ -L "$scan_base" ] || [ ! -d "$scan_base" ]; then
+    agsbx_log_warn "uninstall: preserving unsafe non-directory/symlink at ${scan_base}"
+    _AGSBX_UNINST_PRESERVED_UNKNOWN="${_AGSBX_UNINST_PRESERVED_UNKNOWN}${_AGSBX_UNINST_PRESERVED_UNKNOWN:+
+}${scan_base} (unsafe_type)"
+    return 0
+  fi
+
+  # Depth-first traversal so child files are removed before parent directories
+  raw_entries=$(LC_ALL=C find "$scan_base" -depth 2>/dev/null) || {
+    agsbx_log_err "uninstall: failed traversing ${scan_base}"
+    _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + 1 ))
+    return 1
+  }
+
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    [ "$entry" != "$root" ] || continue
+
+    # Strict isolation boundaries for proxy_only sweep:
+    # NEVER touch app/ or state/sys-tuning/, and defer meta/install.json until all other proxy items succeed
+    if [ "$subset" = 'proxy_only' ]; then
+      case "$entry" in
+        "${AGSBX_DIR_APP}"|"${AGSBX_DIR_APP}/"*) continue ;;
+        "${AGSBX_DIR_SYS_TUNING}"|"${AGSBX_DIR_SYS_TUNING}/"*) continue ;;
+        "${AGSBX_FILE_INSTALL_JSON}") continue ;;
+      esac
+    fi
+
+    # Never follow or delete symlinks anywhere under $AGSBX_ROOT
+    if [ -L "$entry" ]; then
+      _AGSBX_UNINST_PRESERVED_UNKNOWN="${_AGSBX_UNINST_PRESERVED_UNKNOWN}${_AGSBX_UNINST_PRESERVED_UNKNOWN:+
+}${entry} (symlink)"
+      continue
+    fi
+
+    info=$(agsbx_inv_classify_path "$entry") || {
+      _AGSBX_UNINST_PRESERVED_UNKNOWN="${_AGSBX_UNINST_PRESERVED_UNKNOWN}${_AGSBX_UNINST_PRESERVED_UNKNOWN:+
+}${entry} (unmanaged)"
+      continue
+    }
+
+    e_type="${info%%	*}"
+    info="${info#*	}"
+    e_scope="${info%%	*}"
+    info="${info#*	}"
+    e_clear="${info%%	*}"
+
+    if [ "$subset" = 'proxy_only' ] && [ "$e_clear" = 'yes' ]; then
+      continue
+    fi
+    if [ "$subset" = 'app_only' ] && [ "$e_scope" != 'implementation_private' ]; then
+      continue
+    fi
+
+    # Type gate (R3-24): confirm disk node matches inventory expected type
+    type_ok=0
+    case "$e_type" in
+      file)   [ -f "$entry" ] && [ ! -d "$entry" ] && type_ok=1 ;;
+      socket) { [ -S "$entry" ] || [ -f "$entry" ]; } && [ ! -d "$entry" ] && type_ok=1 ;;
+      dir)    [ -d "$entry" ] && type_ok=1 ;;
+      any)    { [ -f "$entry" ] || [ -d "$entry" ] || [ -S "$entry" ]; } && type_ok=1 ;;
+    esac
+    if [ "$type_ok" -ne 1 ]; then
+      _AGSBX_UNINST_PRESERVED_UNKNOWN="${_AGSBX_UNINST_PRESERVED_UNKNOWN}${_AGSBX_UNINST_PRESERVED_UNKNOWN:+
+}${entry} (type_mismatch_expected_${e_type})"
+      continue
+    fi
+
+    if [ -d "$entry" ]; then
+      dir_nonempty=0
+      if [ -n "$(ls -A -- "$entry" 2>/dev/null)" ]; then
+        dir_nonempty=1
+      fi
+      if [ "$dir_nonempty" -eq 0 ]; then
+        if agsbx_fs_safe_rmdir_empty "$entry"; then
+          _AGSBX_UNINST_REMOVED_COUNT=$(( _AGSBX_UNINST_REMOVED_COUNT + 1 ))
+        else
+          agsbx_log_err "uninstall: failed removing empty managed dir ${entry}"
+          _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + 1 ))
+        fi
+      fi
+    else
+      if rm -f -- "$entry"; then
+        _AGSBX_UNINST_REMOVED_COUNT=$(( _AGSBX_UNINST_REMOVED_COUNT + 1 ))
+      else
+        agsbx_log_err "uninstall: failed removing managed file ${entry}"
+        _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + 1 ))
+      fi
+    fi
+  done <<EOF_UNINST_ENTRIES
+$raw_entries
+EOF_UNINST_ENTRIES
+
+  return 0
+}
+
+# Main CLI entrypoint invoked by src/cli/router.sh (`clear-deploy` or `full` for `del`)
+agsbx_engine_uninstall_run() {
+  local scope="${1:-clear-deploy}"
+  local we_acquired_lock='no' lock_rc=0 tx_rc=0 tune_rc=0
+  local line
+
+  case "$scope" in
+    clear-deploy|full) ;;
+    *)
+      agsbx_log_err "invalid uninstall scope: ${scope} (expected: clear-deploy|full)"
+      return "${AGSBX_EXIT_INPUT_ERR:-2}"
+      ;;
+  esac
+
+  agsbx_sys_require_linux || return $?
+  agsbx_sys_require_root || return $?
+
+  if ! agsbx_lock_is_held exclusive; then
+    agsbx_lock_acquire exclusive || lock_rc=$?
+    if [ "$lock_rc" -ne 0 ]; then
+      return "$lock_rc"
+    fi
+    we_acquired_lock='yes'
+  fi
+
+  # Unfinished transactions MUST be resolved via `agsbx tx recover` / Doctor first (§6.2)
+  agsbx_tx_scan_leftovers >/dev/null || tx_rc=$?
+  if [ "$tx_rc" -ne 0 ]; then
+    agsbx_log_err "refusing '${scope}' while unfinished transaction(s) exist under ${AGSBX_DIR_TX}; run 'agsbx tx recover' first"
+    [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  _AGSBX_UNINST_REMOVED_COUNT=0
+  _AGSBX_UNINST_PRESERVED_UNKNOWN=''
+  _AGSBX_UNINST_FAIL_COUNT=0
+
+  # Step 1: Teardown all managed proxy services (incl. Caddy) and managed cron lines
+  if ! _agsbx_uninst_teardown_services_and_cron; then
+    agsbx_log_err "service/cron teardown encountered ${_AGSBX_UNINST_FAIL_COUNT} error(s); preserving meta/install.json, app/ and launcher for idempotent retry"
+    [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+  fi
+
+  # Step 2: Sweep managed proxy files under $AGSBX_ROOT (strictly preserves app/, state/sys-tuning/, unknown files)
+  _agsbx_uninst_sweep_root_subset 'proxy_only' || true
+
+  # Remove meta/install.json ONLY after all other proxy artifacts cleared cleanly (prevents partial-clear deploy)
+  if [ "$_AGSBX_UNINST_FAIL_COUNT" -eq 0 ] && [ -f "${AGSBX_FILE_INSTALL_JSON}" ] && [ ! -L "${AGSBX_FILE_INSTALL_JSON}" ]; then
+    if agsbx_fs_safe_remove_file "${AGSBX_FILE_INSTALL_JSON}"; then
+      _AGSBX_UNINST_REMOVED_COUNT=$(( _AGSBX_UNINST_REMOVED_COUNT + 1 ))
+    else
+      agsbx_log_err "uninstall: failed removing ${AGSBX_FILE_INSTALL_JSON}"
+      _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + 1 ))
+    fi
+  fi
+  if [ "$_AGSBX_UNINST_FAIL_COUNT" -eq 0 ] && [ -d "${AGSBX_DIR_META}" ] && [ ! -L "${AGSBX_DIR_META}" ] \
+    && [ -z "$(ls -A -- "${AGSBX_DIR_META}" 2>/dev/null)" ]; then
+    agsbx_fs_safe_rmdir_empty "${AGSBX_DIR_META}" || _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + 1 ))
+  fi
+
+  if [ "$scope" = 'clear-deploy' ]; then
+    if [ "$_AGSBX_UNINST_FAIL_COUNT" -gt 0 ]; then
+      agsbx_log_err "clear-deploy incomplete (${_AGSBX_UNINST_FAIL_COUNT} error(s)); do NOT deploy until cleanup succeeds on retry"
+      [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+      return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+    fi
+    agsbx_log_ok "proxy deployment cleared (removed ${_AGSBX_UNINST_REMOVED_COUNT} managed item(s))"
+    agsbx_log_info "preserved management app (${AGSBX_DIR_APP}), launcher (${AGSBX_LAUNCHER_PATH}), and sys-tuning (${AGSBX_DIR_SYS_TUNING})"
+    if [ -n "$_AGSBX_UNINST_PRESERVED_UNKNOWN" ]; then
+      agsbx_log_warn "preserved unmanaged/unknown path(s) under ${AGSBX_ROOT}:"
+      while IFS= read -r line; do
+        [ -n "$line" ] && agsbx_log_warn "  - ${line}"
+      done <<EOF_CLR_UNK
+$_AGSBX_UNINST_PRESERVED_UNKNOWN
+EOF_CLR_UNK
+    fi
+    [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+    return 0
+  fi
+
+  # === Full Uninstall (`del`) Additional Steps ===
+  if [ "$_AGSBX_UNINST_FAIL_COUNT" -gt 0 ]; then
+    agsbx_log_err "full uninstall stopped before tuning/app removal (${_AGSBX_UNINST_FAIL_COUNT} error(s)); retry 'agsbx del'"
+    [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+  fi
+
+  # Step 3: Restore untouched independent host tuning BEFORE removing state/sys-tuning/ (§6.2 / Boundary #10)
+  if [ -e "${AGSBX_FILE_SYS_TUNING_STATE}" ] || [ -L "${AGSBX_FILE_SYS_TUNING_STATE}" ]; then
+    if declare -F agsbx_sys_tuning_restore_untouched >/dev/null 2>&1; then
+      agsbx_sys_tuning_restore_untouched || tune_rc=$?
+      if [ "$tune_rc" -ne 0 ]; then
+        agsbx_log_err "failed restoring untouched host tuning (rc=${tune_rc}); preserving ${AGSBX_DIR_SYS_TUNING}, app/ and launcher for retry"
+        [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+        return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+      fi
+    else
+      agsbx_log_err "host tuning state exists (${AGSBX_FILE_SYS_TUNING_STATE}) but tuning restore module is not loaded in P2; preserving state/sys-tuning/, app/ and launcher"
+      [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+      return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+    fi
+  fi
+
+  # Remove managed tuning dir & now-empty state/ dir (preserves unknown files)
+  _agsbx_uninst_sweep_root_subset 'tuning_only' || true
+  if [ -d "${AGSBX_DIR_STATE}" ] && [ ! -L "${AGSBX_DIR_STATE}" ] \
+    && [ -z "$(ls -A -- "${AGSBX_DIR_STATE}" 2>/dev/null)" ]; then
+    agsbx_fs_safe_rmdir_empty "${AGSBX_DIR_STATE}" || _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + 1 ))
+  fi
+
+  if [ "$_AGSBX_UNINST_FAIL_COUNT" -gt 0 ]; then
+    agsbx_log_err "full uninstall stopped before app/ and launcher removal (${_AGSBX_UNINST_FAIL_COUNT} error(s)); retry 'agsbx del'"
+    [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+  fi
+
+  # Step 4: Remove managed app/ tree (preserving any unknown user files) and empty $AGSBX_ROOT via rmdir --
+  _agsbx_uninst_sweep_root_subset 'app_only' || true
+  if [ -d "${AGSBX_ROOT}" ] && [ ! -L "${AGSBX_ROOT}" ] \
+    && [ -z "$(ls -A -- "${AGSBX_ROOT}" 2>/dev/null)" ]; then
+    agsbx_fs_safe_rmdir_empty "${AGSBX_ROOT}" || _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + 1 ))
+  fi
+
+  if [ "$_AGSBX_UNINST_FAIL_COUNT" -gt 0 ]; then
+    agsbx_log_err "full uninstall failed removing app/ tree; preserving launcher (${AGSBX_LAUNCHER_PATH}) for retry"
+    [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+  fi
+
+  # Step 5: Remove fixed dev2 launcher VERY LAST (never delete a foreign command at $AGSBX_LAUNCHER_PATH)
+  if [ -e "${AGSBX_LAUNCHER_PATH}" ] || [ -L "${AGSBX_LAUNCHER_PATH}" ]; then
+    if _agsbx_uninst_launcher_is_dev2 "${AGSBX_LAUNCHER_PATH}"; then
+      if ! agsbx_fs_safe_remove_file "${AGSBX_LAUNCHER_PATH}"; then
+        agsbx_log_err "failed removing launcher ${AGSBX_LAUNCHER_PATH}"
+        [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+        return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+      fi
+      _AGSBX_UNINST_REMOVED_COUNT=$(( _AGSBX_UNINST_REMOVED_COUNT + 1 ))
+    else
+      agsbx_log_warn "preserving non-dev2 command at ${AGSBX_LAUNCHER_PATH}"
+    fi
+  fi
+
+  agsbx_log_ok "Airgosbx full uninstall complete (removed ${_AGSBX_UNINST_REMOVED_COUNT} managed item(s))"
+  if [ -n "$_AGSBX_UNINST_PRESERVED_UNKNOWN" ]; then
+    agsbx_log_warn "preserved unmanaged/unknown path(s) (root directory kept intact where non-empty):"
+    while IFS= read -r line; do
+      [ -n "$line" ] && agsbx_log_warn "  - ${line}"
+    done <<EOF_FULL_UNK
+$_AGSBX_UNINST_PRESERVED_UNKNOWN
+EOF_FULL_UNK
+  fi
+
+  [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+  return 0
+}
