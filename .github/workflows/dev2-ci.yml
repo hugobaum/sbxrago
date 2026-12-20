@@ -88,18 +88,20 @@ jobs:
 
       - name: ShellCheck on standalone entrypoints and modular libraries
         run: |
+          sc=0
           shellcheck -S warning \
             src/app/launcher.sh \
             src/app/main.sh \
             dev2/install.sh \
-            scripts/package-release.sh
+            scripts/package-release.sh || sc=1
 
           lib_files=()
           while IFS= read -r f; do
             lib_files+=( "$f" )
           done < <(find src/core src/lib src/spec src/cli -type f -name '*.sh' | LC_ALL=C sort)
 
-          shellcheck --shell=bash -S warning -e SC2034,SC2154,SC1090,SC1091 "${lib_files[@]}"
+          shellcheck --shell=bash -S warning -e SC2034,SC2154,SC1090,SC1091 "${lib_files[@]}" || sc=1
+          exit "$sc"
 
       - name: Red-line anti-pattern scan across dev2 shell code
         run: |
@@ -285,7 +287,7 @@ jobs:
               fi
 
               # 1. Run full P1 unit & boundary test suite
-              bats /work/tests/unit/json_semver.bats /work/tests/unit/p1_core_spec.bats
+              bats /work/tests/unit
 
               # 2. Verify out-of-repo unpacked bundle under this exact OS/AWK/tar/sha256sum toolchain
               mkdir -p /tmp/ext-bundle

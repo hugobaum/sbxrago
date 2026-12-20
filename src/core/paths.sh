@@ -120,4 +120,4 @@ agsbx_path_app_release_dir() {
   printf '%s/%s\n' "${AGSBX_DIR_APP_RELEASES:?}" "$rel_id"
 }
 
-agsbx_paths_init
+agsbx_paths_init "${AGSBX_ROOT:-}"

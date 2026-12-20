@@ -197,7 +197,7 @@ agsbx_opt_snapshot_env() {
     if [ -n "${!_opt_k+x}" ]; then
       _opt_val="${!_opt_k}"
       agsbx_opt_set "$_opt_k" "$_opt_val" || return 1
-      export -n "$_opt_k" 2>/dev/null || true
+      export -n "${_opt_k?}" 2>/dev/null || true
       unset -v "$_opt_k"
     fi
   done <<EOF_OPT_ALL
