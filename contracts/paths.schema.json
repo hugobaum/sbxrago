@@ -1,0 +1,316 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_version": "2.0.0",
+  "contract_version": "2.0.0",
+  "layout_version": 2,
+  "description": "Airgosbx dev2/dev3/dev4 shared filesystem layout, ownership, KV1 format, and uninstall boundary contract.",
+  "root": {
+    "default_path": "/root/agsbx",
+    "mode": "0700",
+    "required_uid": 0,
+    "symlinks_allowed": false,
+    "recursive_rm_rf_forbidden": true
+  },
+  "external_paths": [
+    {
+      "id": "launcher_entry",
+      "path": "/usr/local/bin/agsbx",
+      "type": "file",
+      "mode": "0755",
+      "required_uid": 0,
+      "symlinks_allowed": false,
+      "keep_on_clear_deploy": true,
+      "remove_order_on_full_uninstall": "last",
+      "notes": "Stable entry point referenced by interactive users, cron jobs, and init helpers."
+    },
+    {
+      "id": "operation_lock",
+      "path": "$HOME/.agsbx-operation.lock",
+      "type": "file",
+      "mode": "0600",
+      "required_uid": 0,
+      "symlinks_allowed": false,
+      "keep_on_clear_deploy": true,
+      "notes": "Placed outside /root/agsbx to prevent inode race during uninstall."
+    },
+    {
+      "id": "public_sub_docroot",
+      "path": "$HOME/websbx",
+      "type": "dir",
+      "mode": "0755",
+      "required_uid": 0,
+      "symlinks_allowed": false,
+      "managed_only_when_sub_enabled": true,
+      "keep_on_clear_deploy": false,
+      "notes": "Physically isolated from /root/agsbx/secrets; untouched when subscription is disabled or ownership unverified."
+    }
+  ],
+  "independent_state_planes": {
+    "app_installation": {
+      "marker": "app/current.kv",
+      "scope": "implementation_private",
+      "meaning": "Airgosbx management program is installed; independent from proxy deployment.",
+      "keep_on_clear_deploy": true,
+      "remove_on_full_uninstall": true
+    },
+    "proxy_deployment": {
+      "marker": "meta/install.json",
+      "scope": "shared_data",
+      "meaning": "Sole atomic commit decision point (last_tx_id) for committed proxy deployments.",
+      "format": "AIRGOSBX_INSTALL_V2",
+      "required_fields": [
+        "format",
+        "layout_version",
+        "contract_version",
+        "implementation",
+        "agsbx_version",
+        "root",
+        "created_at",
+        "updated_at",
+        "last_tx_id"
+      ],
+      "keep_on_clear_deploy": false,
+      "remove_on_full_uninstall": true
+    },
+    "host_tuning": {
+      "marker": "state/sys-tuning/state.kv",
+      "scope": "shared_data",
+      "meaning": "Standalone host network/journald tuning originals (orig.<k>) and last applied values (applied.<k>).",
+      "keep_on_clear_deploy": true,
+      "restore_and_remove_on_full_uninstall": true,
+      "restore_policy": "only_restore_keys_still_equal_to_last_applied_value"
+    }
+  },
+  "top_level_directories": [
+    {
+      "name": "app",
+      "scope": "implementation_private",
+      "owner": "dev2-shell",
+      "type": "dir",
+      "mode": "0700",
+      "preserve_on_rep_rollback": true,
+      "keep_on_clear_deploy": true,
+      "entries": [
+        { "path": "app/current.kv", "type": "file", "mode": "0600" },
+        { "path": "app/pending-switch.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "app/releases", "type": "dir", "mode": "0700" }
+      ],
+      "notes": "Private to dev2 modular Bash runtime; dev3/dev4 takeover must not fail on or require retaining app/."
+    },
+    {
+      "name": "meta",
+      "scope": "shared_data",
+      "type": "dir",
+      "mode": "0700",
+      "preserve_on_rep_rollback": false,
+      "keep_on_clear_deploy": false,
+      "entries": [
+        { "path": "meta/install.json", "type": "file", "mode": "0600" },
+        { "path": "meta/version.kv", "type": "file", "mode": "0600" },
+        { "path": "meta/operation.kv", "type": "file", "mode": "0600", "optional": true }
+      ]
+    },
+    {
+      "name": "bin",
+      "scope": "shared_data",
+      "type": "dir",
+      "mode": "0700",
+      "preserve_on_rep_rollback": false,
+      "keep_on_clear_deploy": false,
+      "allowed_binaries": ["xray", "sing-box", "caddy", "cloudflared"],
+      "entry_mode": "0700"
+    },
+    {
+      "name": "config",
+      "scope": "shared_data",
+      "type": "dir",
+      "mode": "0700",
+      "preserve_on_rep_rollback": false,
+      "keep_on_clear_deploy": false,
+      "entries": [
+        { "path": "config/xray.json", "type": "file", "mode": "0600", "optional": true },
+        { "path": "config/sing-box.json", "type": "file", "mode": "0600", "optional": true },
+        { "path": "config/Caddyfile", "type": "file", "mode": "0600", "optional": true },
+        { "path": "config/mita.json", "type": "file", "mode": "0600", "optional": true }
+      ]
+    },
+    {
+      "name": "secrets",
+      "scope": "shared_data",
+      "type": "dir",
+      "mode": "0700",
+      "preserve_on_rep_rollback": false,
+      "keep_on_clear_deploy": false,
+      "entry_mode": "0600",
+      "entries": [
+        "secrets/uuid",
+        "secrets/obfs_pass",
+        "secrets/ss2022.kv",
+        "secrets/socks.kv",
+        "secrets/naive.kv",
+        "secrets/naive-sidecar.kv",
+        "secrets/mieru.kv",
+        "secrets/argo.token",
+        "secrets/sub.pass",
+        "secrets/reality-xray.kv",
+        "secrets/reality-singbox.kv",
+        "secrets/vlessenc-xray.kv",
+        "secrets/secondary-bridges.kv",
+        "secrets/xray-profiles"
+      ]
+    },
+    {
+      "name": "certs",
+      "scope": "shared_data",
+      "type": "dir",
+      "mode": "0700",
+      "preserve_on_rep_rollback_subpaths": ["certs/acme", "certs/caddy"],
+      "keep_on_clear_deploy": false,
+      "immutable_generations": {
+        "base_dir": "certs/releases",
+        "generation_dir_pattern": "^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$",
+        "required_files": [
+          { "name": "cert.pem", "type": "file", "mode": "0600" },
+          { "name": "private.key", "type": "file", "mode": "0600" },
+          { "name": "meta.kv", "type": "file", "mode": "0600" }
+        ],
+        "notes": "Service configs reference certs/releases/<gen_id>/ directly to eliminate 3-file overwrite races and symlinks."
+      },
+      "entries": [
+        { "path": "certs/releases", "type": "dir", "mode": "0700" },
+        { "path": "certs/active.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "certs/acme", "type": "dir", "mode": "0700", "optional": true },
+        { "path": "certs/acme/client", "type": "dir", "mode": "0700", "optional": true },
+        { "path": "certs/acme/client.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "certs/acme/home", "type": "dir", "mode": "0700", "optional": true },
+        { "path": "certs/external/source.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "certs/caddy", "type": "dir", "mode": "0700", "optional": true }
+      ]
+    },
+    {
+      "name": "state",
+      "scope": "shared_data",
+      "type": "dir",
+      "mode": "0700",
+      "preserve_on_rep_rollback": false,
+      "keep_on_clear_deploy_subpaths": ["state/sys-tuning"],
+      "secondary_group_file_regex": "^b([1-9]|1[0-6])\\.kv$",
+      "entries": [
+        { "path": "state/ports.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "state/deployment.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "state/transport-paths.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "state/secondary", "type": "dir", "mode": "0700", "optional": true },
+        { "path": "state/secondary/index.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "state/ip-policy", "type": "dir", "mode": "0700", "optional": true },
+        { "path": "state/firewall.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "state/mita.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "state/caddy.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "state/sys-tuning", "type": "dir", "mode": "0700", "optional": true },
+        { "path": "state/pkg-bootstrap.kv", "type": "file", "mode": "0600", "optional": true }
+      ]
+    },
+    {
+      "name": "sub",
+      "scope": "shared_data",
+      "type": "dir",
+      "mode": "0700",
+      "preserve_on_rep_rollback": false,
+      "keep_on_clear_deploy": false,
+      "pending_required_keys": [
+        "token",
+        "mode",
+        "format",
+        "cipher_suite",
+        "auth_sha256",
+        "jhsub_sha256",
+        "clmi_sha256"
+      ],
+      "entries": [
+        { "path": "sub/config.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "sub/pending.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "sub/httpd.conf", "type": "file", "mode": "0600", "optional": true },
+        { "path": "sub/plain", "type": "dir", "mode": "0700", "optional": true },
+        { "path": "sub/gateway.sh", "type": "file", "mode": "0700", "optional": true },
+        { "path": "sub/http-start.sh", "type": "file", "mode": "0700", "optional": true }
+      ]
+    },
+    {
+      "name": "export",
+      "scope": "shared_data",
+      "type": "dir",
+      "mode": "0700",
+      "preserve_on_rep_rollback": false,
+      "keep_on_clear_deploy": false,
+      "entries": [
+        { "path": "export/jh.txt", "type": "file", "mode": "0600", "optional": true },
+        { "path": "export/clmi.yaml", "type": "file", "mode": "0600", "optional": true },
+        { "path": "export/xdns-client.json", "type": "file", "mode": "0600", "optional": true },
+        { "path": "export/xicmp-client.json", "type": "file", "mode": "0600", "optional": true },
+        { "path": "export/xdrive-client.json", "type": "file", "mode": "0600", "optional": true }
+      ]
+    },
+    {
+      "name": "run",
+      "scope": "shared_data",
+      "type": "dir",
+      "mode": "0700",
+      "preserve_on_rep_rollback": false,
+      "keep_on_clear_deploy": false,
+      "entries": [
+        { "path": "run/caddy-admin.sock", "type": "socket", "optional": true },
+        { "path": "run/pids", "type": "dir", "mode": "0700", "optional": true },
+        { "path": "run/tx", "type": "dir", "mode": "0700", "optional": true }
+      ]
+    },
+    {
+      "name": "logs",
+      "scope": "shared_data",
+      "type": "dir",
+      "mode": "0700",
+      "preserve_on_rep_rollback": true,
+      "keep_on_clear_deploy": false,
+      "notes": "Stores 8 core/cert logs plus redacted package manager failure logs (VPS-01)."
+    }
+  ],
+  "kv1_contract": {
+    "magic_header_regex": "^# AIRGOSBX_KV_V1 schema=[a-z][a-z0-9_.-]* version=[1-9][0-9]*$",
+    "key_regex": "^[a-z][a-z0-9_.]*$",
+    "sort_locale": "LC_ALL=C",
+    "duplicate_keys_allowed": false,
+    "allow_cr_or_nul": false,
+    "boolean_values": ["yes", "no"],
+    "multiline_key_suffix": "_b64",
+    "shell_source_or_eval_forbidden": true,
+    "bash_bijective_key_encoding": {
+      "rules": [
+        { "from": "_", "to": "_u" },
+        { "from": ".", "to": "_d" }
+      ],
+      "examples": {
+        "a._b": "a_d_ub",
+        "a_.b": "a_u_db"
+      },
+      "transactional_load": "Clear target namespace before parse; expose values only after entire file validates."
+    }
+  },
+  "mita_managed_resources": {
+    "notes": "Unified manifest shared by preflight, uninstall, and reinstall verification (VPS-01, VPS-02).",
+    "package_name": "mita",
+    "service_unit": "mita.service",
+    "system_user": "mita",
+    "system_group": "mita",
+    "config_files": [
+      "/etc/mita/agsbx-secondary.conf"
+    ],
+    "runtime_residue_when_stopped": [
+      { "path": "/var/run/mita/mita.sock", "type": "socket_or_file", "symlinks_allowed": false },
+      { "path": "/var/run/mita.sock", "type": "socket_or_file", "symlinks_allowed": false, "legacy_compat": true },
+      { "path": "/var/lib/mita/metrics.pb", "type": "file", "symlinks_allowed": false }
+    ],
+    "removable_empty_dirs": [
+      "/var/run/mita",
+      "/var/lib/mita",
+      "/etc/mita"
+    ]
+  }
+}

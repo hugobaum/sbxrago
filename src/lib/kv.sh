@@ -1,0 +1,297 @@
+# Airgosbx dev2 — L1 Transactional KV1 Engine (bijective _u/_d, zero eval/source)
+
+[ -n "${_AGSBX_MOD_LIB_KV_LOADED:-}" ] && return 0
+_AGSBX_MOD_LIB_KV_LOADED=1
+
+_agsbx_kv_valid_ns() {
+  local ns="${1:-}"
+  local re='^[A-Z][A-Z0-9_]*$'
+  [[ "$ns" =~ $re ]]
+}
+
+agsbx_kv_valid_key() {
+  local key="${1:-}"
+  local re='^[a-z][a-z0-9_.]*$'
+  [[ "$key" =~ $re ]]
+}
+
+# Bijective key encoder: '_' -> '_u' first, then '.' -> '_d' (eliminates a._b vs a_.b collision)
+agsbx_kv_encode_key() {
+  local key="${1:-}"
+  local out
+  agsbx_kv_valid_key "$key" || return 1
+  out="${key//_/_u}"
+  out="${out//./_d}"
+  printf '%s\n' "$out"
+}
+
+# Left-to-right inverse decoder for bijective _u/_d encoding
+agsbx_kv_decode_key() {
+  local enc="${1:-}"
+  local out='' i=0 len="${#enc}" ch next
+  [ "$len" -gt 0 ] || return 1
+  while [ "$i" -lt "$len" ]; do
+    ch="${enc:$i:1}"
+    if [ "$ch" = '_' ]; then
+      i=$(( i + 1 ))
+      [ "$i" -lt "$len" ] || return 1
+      next="${enc:$i:1}"
+      case "$next" in
+        u) out="${out}_" ;;
+        d) out="${out}." ;;
+        *) return 1 ;;
+      esac
+    else
+      out="${out}${ch}"
+    fi
+    i=$(( i + 1 ))
+  done
+  agsbx_kv_valid_key "$out" || return 1
+  printf '%s\n' "$out"
+}
+
+# Clear every variable in namespace without eval
+agsbx_kv_clear() {
+  local ns="${1:-}"
+  local list_var keys enc val_var set_var
+  _agsbx_kv_valid_ns "$ns" || return 1
+  list_var="_AGSBX_KV_KEYS_${ns}"
+  keys="${!list_var:-}"
+  if [ -n "$keys" ]; then
+    while IFS= read -r enc; do
+      [ -n "$enc" ] || continue
+      val_var="_AGSBX_KV_V_${ns}__${enc}"
+      set_var="_AGSBX_KV_S_${ns}__${enc}"
+      unset -v "$val_var" "$set_var"
+    done <<EOF_KV_KEYS
+$keys
+EOF_KV_KEYS
+  fi
+  unset -v "$list_var" "_AGSBX_KV_SCHEMA_${ns}" "_AGSBX_KV_VER_${ns}"
+  return 0
+}
+
+agsbx_kv_has() {
+  local ns="${1:-}"
+  local key="${2:-}"
+  local enc set_var
+  _agsbx_kv_valid_ns "$ns" || return 1
+  enc=$(agsbx_kv_encode_key "$key") || return 1
+  set_var="_AGSBX_KV_S_${ns}__${enc}"
+  [ "${!set_var:-}" = '1' ]
+}
+
+agsbx_kv_set() {
+  local ns="${1:-}"
+  local key="${2:-}"
+  local val="${3:-}"
+  local enc val_var set_var list_var cur_keys rc_ctrl
+  _agsbx_kv_valid_ns "$ns" || return 1
+  enc=$(agsbx_kv_encode_key "$key") || return 1
+  agsbx_str_has_ctrl "$val"
+  rc_ctrl=$?
+  [ "$rc_ctrl" -eq 1 ] || return 1
+  val_var="_AGSBX_KV_V_${ns}__${enc}"
+  set_var="_AGSBX_KV_S_${ns}__${enc}"
+  list_var="_AGSBX_KV_KEYS_${ns}"
+  if [ "${!set_var:-}" != '1' ]; then
+    cur_keys="${!list_var:-}"
+    if [ -n "$cur_keys" ]; then
+      printf -v "$list_var" '%s\n%s' "$cur_keys" "$enc"
+    else
+      printf -v "$list_var" '%s' "$enc"
+    fi
+    printf -v "$set_var" '%s' '1'
+  fi
+  printf -v "$val_var" '%s' "$val"
+  return 0
+}
+
+# Prints value (even empty string) and returns 0 if key exists; returns 1 if absent
+agsbx_kv_get() {
+  local ns="${1:-}"
+  local key="${2:-}"
+  local enc val_var set_var
+  _agsbx_kv_valid_ns "$ns" || return 1
+  enc=$(agsbx_kv_encode_key "$key") || return 1
+  set_var="_AGSBX_KV_S_${ns}__${enc}"
+  [ "${!set_var:-}" = '1' ] || return 1
+  val_var="_AGSBX_KV_V_${ns}__${enc}"
+  printf '%s\n' "${!val_var:-}"
+  return 0
+}
+
+agsbx_kv_set_b64() {
+  local ns="${1:-}"
+  local key="${2:-}"
+  local raw="${3:-}"
+  local encoded
+  case "$key" in
+    *_b64) ;;
+    *) return 1 ;;
+  esac
+  encoded=$(agsbx_enc_b64_str "$raw") || return 1
+  agsbx_kv_set "$ns" "$key" "$encoded"
+}
+
+agsbx_kv_get_b64() {
+  local ns="${1:-}"
+  local key="${2:-}"
+  local encoded
+  case "$key" in
+    *_b64) ;;
+    *) return 1 ;;
+  esac
+  encoded=$(agsbx_kv_get "$ns" "$key") || return 1
+  printf '%s' "$encoded" | agsbx_dec_b64_raw
+}
+
+# Transactional KV1 loader: validates entire file in staging before exposing to target namespace
+agsbx_kv_load() {
+  local file="${1:-}"
+  local ns="${2:-}"
+  local expected_schema="${3:-}"
+  local expected_ver="${4:-}"
+  local stage_ns='AGSBX_INTERNAL_STAGE'
+  local header_re='^# AIRGOSBX_KV_V1 schema=([a-z][a-z0-9_.-]*) version=([1-9][0-9]*)$'
+  local line lineno=0 file_schema file_ver raw_key raw_val
+  local rc_nul rc_cr stage_keys enc val_var stage_val
+
+  _agsbx_kv_valid_ns "$ns" || return 1
+  [ "$ns" != "$stage_ns" ] || return 1
+  [ -n "$file" ] && [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 1
+
+  agsbx_file_has_nul "$file"
+  rc_nul=$?
+  [ "$rc_nul" -eq 1 ] || return 1
+
+  agsbx_file_has_cr "$file"
+  rc_cr=$?
+  [ "$rc_cr" -eq 1 ] || return 1
+
+  agsbx_kv_clear "$stage_ns" || return 1
+
+  while IFS= read -r line || [ -n "$line" ]; do
+    lineno=$(( lineno + 1 ))
+    if [ "$lineno" -eq 1 ]; then
+      if ! [[ "$line" =~ $header_re ]]; then
+        agsbx_kv_clear "$stage_ns"
+        return 1
+      fi
+      file_schema="${BASH_REMATCH[1]}"
+      file_ver="${BASH_REMATCH[2]}"
+      if [ -n "$expected_schema" ] && [ "$file_schema" != "$expected_schema" ]; then
+        agsbx_kv_clear "$stage_ns"
+        return 1
+      fi
+      if [ -n "$expected_ver" ] && [ "$file_ver" != "$expected_ver" ]; then
+        agsbx_kv_clear "$stage_ns"
+        return 1
+      fi
+      continue
+    fi
+
+    case "$line" in
+      *=*)
+        raw_key="${line%%=*}"
+        raw_val="${line#*=}"
+        ;;
+      *)
+        agsbx_kv_clear "$stage_ns"
+        return 1
+        ;;
+    esac
+
+    if ! agsbx_kv_valid_key "$raw_key"; then
+      agsbx_kv_clear "$stage_ns"
+      return 1
+    fi
+    if agsbx_kv_has "$stage_ns" "$raw_key"; then
+      # Reject duplicate keys
+      agsbx_kv_clear "$stage_ns"
+      return 1
+    fi
+    if ! agsbx_kv_set "$stage_ns" "$raw_key" "$raw_val"; then
+      agsbx_kv_clear "$stage_ns"
+      return 1
+    fi
+  done < "$file"
+
+  if [ "$lineno" -lt 1 ]; then
+    agsbx_kv_clear "$stage_ns"
+    return 1
+  fi
+
+  # Commit staged data atomically to target namespace
+  agsbx_kv_clear "$ns" || { agsbx_kv_clear "$stage_ns"; return 1; }
+  printf -v "_AGSBX_KV_SCHEMA_${ns}" '%s' "$file_schema"
+  printf -v "_AGSBX_KV_VER_${ns}" '%s' "$file_ver"
+
+  stage_keys="${_AGSBX_KV_KEYS_AGSBX_INTERNAL_STAGE:-}"
+  if [ -n "$stage_keys" ]; then
+    while IFS= read -r enc; do
+      [ -n "$enc" ] || continue
+      raw_key=$(agsbx_kv_decode_key "$enc") || { agsbx_kv_clear "$stage_ns"; agsbx_kv_clear "$ns"; return 1; }
+      val_var="_AGSBX_KV_V_${stage_ns}__${enc}"
+      stage_val="${!val_var:-}"
+      agsbx_kv_set "$ns" "$raw_key" "$stage_val" || { agsbx_kv_clear "$stage_ns"; agsbx_kv_clear "$ns"; return 1; }
+    done <<EOF_STAGE_KEYS
+$stage_keys
+EOF_STAGE_KEYS
+  fi
+
+  agsbx_kv_clear "$stage_ns"
+  return 0
+}
+
+# Atomically write namespace in deterministic LC_ALL=C key order
+# Serializes and validates full payload before atomic write (prevents partial writes without pipefail)
+agsbx_kv_write() {
+  local file="${1:-}"
+  local ns="${2:-}"
+  local schema="${3:-}"
+  local ver="${4:-1}"
+  local mode="${5:-0600}"
+  local re_schema='^[a-z][a-z0-9_.-]*$'
+  local re_ver='^[1-9][0-9]*$'
+  local list_var keys raw_lines sorted_keys enc raw_key val payload nl
+
+  _agsbx_kv_valid_ns "$ns" || return 1
+  [[ "$schema" =~ $re_schema ]] || return 1
+  [[ "$ver" =~ $re_ver ]] || return 1
+
+  list_var="_AGSBX_KV_KEYS_${ns}"
+  keys="${!list_var:-}"
+  raw_lines=''
+  nl='
+'
+  if [ -n "$keys" ]; then
+    while IFS= read -r enc; do
+      [ -n "$enc" ] || continue
+      raw_key=$(agsbx_kv_decode_key "$enc") || return 1
+      if [ -n "$raw_lines" ]; then
+        raw_lines="${raw_lines}${nl}${raw_key}"
+      else
+        raw_lines="$raw_key"
+      fi
+    done <<EOF_WRITE_KEYS
+$keys
+EOF_WRITE_KEYS
+    sorted_keys=$(printf '%s\n' "$raw_lines" | LC_ALL=C sort) || return 1
+  else
+    sorted_keys=''
+  fi
+
+  payload="${AGSBX_KV_MAGIC_PREFIX:-# AIRGOSBX_KV_V1} schema=${schema} version=${ver}${nl}"
+  if [ -n "$sorted_keys" ]; then
+    while IFS= read -r raw_key; do
+      [ -n "$raw_key" ] || continue
+      val=$(agsbx_kv_get "$ns" "$raw_key") || return 1
+      payload="${payload}${raw_key}=${val}${nl}"
+    done <<EOF_SORTED_KEYS
+$sorted_keys
+EOF_SORTED_KEYS
+  fi
+
+  printf '%s' "$payload" | agsbx_fs_atomic_write_file "$file" "$mode"
+}

@@ -1,0 +1,182 @@
+{
+  "schema_version": "2.0.0",
+  "contract_version": "2.0.0",
+  "target_version": "v2.0.0",
+  "version_format": {
+    "rule": "Always retain full 3-segment SemVer; never omit trailing .0.",
+    "display_regex": "^v[0-9]+\\.[0-9]+\\.[0-9]+ \\([0-9]{6}(\\.[1-9][0-9]*)?\\)$",
+    "examples": ["v2.0.0 (261219)", "v2.0.0 (261219.1)", "v2.1.0 (261220)"]
+  },
+  "release_channels": {
+    "v1": {
+      "bootstrap_path": "main/airgosbx.sh",
+      "raw_url": "https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh",
+      "frozen_for_v1": true
+    },
+    "dev2": {
+      "bootstrap_path": "dev2/install.sh",
+      "release_archive_pattern": "airgosbx-<release_id>.tar.gz",
+      "release_checksum_pattern": "airgosbx-<release_id>.tar.gz.sha256",
+      "gui_schema_asset": "cli-schema.json",
+      "never_fallback_to_v1": true
+    }
+  },
+  "tri_state_query_codes": {
+    "AGSBX_TRI_YES": 0,
+    "AGSBX_TRI_NO": 1,
+    "AGSBX_TRI_ERR": 2,
+    "AGSBX_TRI_FOREIGN": 3
+  },
+  "exit_codes": [
+    { "code": 0, "constant": "AGSBX_EXIT_OK", "meaning": "Operation succeeded; non-critical summary/external diagnostic warnings written to stderr." },
+    { "code": 1, "constant": "AGSBX_EXIT_RUNTIME_ERR", "meaning": "General runtime failure, or committed deployment whose post-commit finalization (e.g., subscription reopen) remains pending." },
+    { "code": 2, "constant": "AGSBX_EXIT_INPUT_ERR", "meaning": "Invalid arguments, mutual exclusion conflict (including subauth=n with non-empty subcipher), unknown subcommand, or invalid upgrade/downgrade direction. Zero host side effects." },
+    { "code": 3, "constant": "AGSBX_EXIT_PREFLIGHT_ERR", "meaning": "Unverified ownership, unmanaged websbx, port/hop/ACME renewal port conflict, service slot collision, corrupted pending state, or unresolved leftover transaction. Zero service interruption." },
+    { "code": 4, "constant": "AGSBX_EXIT_TX_ROLLED_BACK", "meaning": "Cutover or verification failed and rollback restored pre-transaction state completely." },
+    { "code": 5, "constant": "AGSBX_EXIT_TX_ROLLBACK_PARTIAL", "meaning": "Transaction failed and rollback is incomplete; evidence and snapshots preserved in run/tx/<txid>/." },
+    { "code": 6, "constant": "AGSBX_EXIT_PLATFORM_ERR", "meaning": "Unsupported OS/arch/privilege, missing required host tools (D-3), insufficient platform capability, or valid v2.0.0 request for deferred features (subcipher=aead-v2, cert cross-source switch, or SNI change). Zero side effects." },
+    { "code": 7, "constant": "AGSBX_EXIT_TEMPFAIL", "meaning": "Pre-cutover safe-to-retry transient failure only (lock busy, upstream timeout, CA rate limit)." },
+    { "code": 130, "constant": "AGSBX_EXIT_SIGINT", "meaning": "Interrupted by SIGINT before cutover or after complete rollback; escalates to 5 if rollback incomplete." },
+    { "code": 143, "constant": "AGSBX_EXIT_SIGTERM", "meaning": "Terminated by SIGTERM before cutover or after complete rollback; escalates to 5 if rollback incomplete." }
+  ],
+  "deferred_features_post_v2_0_0": [
+    {
+      "id": "cert_switch_source_or_sni",
+      "flags": ["--switch-source", "--allow-sni-change"],
+      "exit_code": 6,
+      "behavior": "Reject before modifying configs, cron, services, or subscription; preserve existing state."
+    },
+    {
+      "id": "subcipher_aead_v2",
+      "var": "subcipher",
+      "value": "aead-v2",
+      "exit_code": 6,
+      "mutex_with_subauth_n_exit_code": 2,
+      "behavior": "Reject before changes; never silently enable or downgrade to aes-v1/plain-v1."
+    }
+  ],
+  "entry_routing": {
+    "bootstrap_without_vars": "Install and verify /root/agsbx/app/ and /usr/local/bin/agsbx only; do not write meta/install.json; prompt user to run `agsbx`.",
+    "bootstrap_with_deploy_vars": "Install /root/agsbx/app/ and /usr/local/bin/agsbx, then pass original env tri-state and positional args verbatim to same-release main.sh without entering TUI.",
+    "bare_agsbx_tty": "Lazy-load src/cli/tui.sh and display unified 6-item Home.",
+    "bare_agsbx_non_tty": "Never block for input; print redacted status (exit 0) if deployed, or concise usage (exit 2) if not deployed.",
+    "explicit_subcommand_or_vars": "Bypass src/cli/tui.sh completely and route directly to CLI handler."
+  },
+  "tui_contract": {
+    "rendering": "Lightweight pure Bash using structured printf/echo layout and optional ANSI color; zero heavy Bash UI framework; no closed right-side box borders (prevents CJK width misalignment); raw ANSI without requiring tput.",
+    "keys": {
+      "select": ["1-6", "Up/Down", "Enter"],
+      "primary_back": ["B", "0"],
+      "quit": ["Q"],
+      "help": ["?"],
+      "text_input_rule": "Keys like q/b/0 act strictly as text inside prompts; secrets disable echo; stty -g and cursor restored on EXIT/INT/TERM/HUP."
+    },
+    "concurrency": "Hold no operation lock while idle or waiting for input. Acquire brief shared lock to read state; on confirm, hand structured options (never shell command strings) to fixed launcher to acquire exclusive lock and re-verify release_id, tx state, last_tx_id, and port ownership.",
+    "home_items": [
+      { "index": 1, "id": "status_nodes", "label": "Status & Nodes", "maps_to": ["status", "list", "export"] },
+      { "index": 2, "id": "deploy_config", "label": "Deploy & Config", "maps_to": ["install", "rep", "cert", "restore-ip"] },
+      { "index": 3, "id": "services_updates", "label": "Services & Updates", "maps_to": ["start", "stop", "restart", "reload", "res", "upx", "ups", "upm", "downx", "downs", "update", "upacme"] },
+      { "index": 4, "id": "doctor", "label": "Doctor", "maps_to": ["check", "doctor", "tx"] },
+      { "index": 5, "id": "system_tuning", "label": "System Tuning", "maps_to": ["tune"] },
+      { "index": 6, "id": "uninstall", "label": "Uninstall", "maps_to": ["clear-deploy", "del"] }
+    ],
+    "deploy_config_workbench": {
+      "live_overview_bar": "inbound -> derived_cores -> outbound (recomputed dynamically after each edit; no standalone premature Core step)",
+      "deployed_entry_choices": ["install_or_rep", "cert_maintenance", "restore_ip_only"],
+      "sections": [
+        { "index": 1, "id": "inbound", "label": "Inbound & Protocols", "mirrors_gui": "#protocols", "extra_fm_boundary": "Native toggles, presets, mode, and common FM modules/keys; 41 fine-grained Extra/FM subfields via key=value override or browser GUI; omit read-only unavailable catalogs." },
+        { "index": 2, "id": "outbound", "label": "Outbound Routing", "mirrors_gui": "#outbound" },
+        { "index": 3, "id": "common_cert_sub", "label": "Common, Cert & Subscription", "mirrors_gui": "#certificates" },
+        { "index": 4, "id": "review_apply", "label": "Preview, Validate & Apply", "mirrors_gui": "#command" }
+      ]
+    }
+  },
+  "commands": [
+    { "name": "version", "lock_mode": "none", "requires_root": false, "mutates_state": false, "output": "text" },
+    { "name": "help", "lock_mode": "none", "requires_root": false, "mutates_state": false, "output": "text" },
+    { "name": "vars", "lock_mode": "none", "requires_root": false, "mutates_state": false, "output": "text" },
+    { "name": "cmds", "lock_mode": "none", "requires_root": false, "mutates_state": false, "output": "text" },
+    { "name": "schema", "args": ["--json"], "lock_mode": "none", "requires_root": false, "mutates_state": false, "output": "machine_json" },
+    { "name": "status", "lock_mode": "shared", "requires_root": true, "mutates_state": false, "output": "redacted_summary" },
+    { "name": "list", "args": ["[basic|full|net]", "[--redact]", "[--format=text|json]"], "lock_mode": "shared", "requires_root": true, "mutates_state": false, "output": "explicit_links" },
+    { "name": "export", "args": ["[--format=uri|clash|json|all]", "[--out=<dir>]", "[--include-storage-secrets]"], "lock_mode": "shared", "requires_root": true, "mutates_state": false, "output": "explicit_links" },
+    { "name": "check", "args": ["[basic|local|full]"], "lock_mode": "shared", "requires_root": true, "mutates_state": false, "output": "redacted_summary" },
+    { "name": "doctor", "args": ["[local|full]"], "lock_mode": "shared_then_exclusive_on_fix", "requires_root": true, "mutates_state": "on_confirm", "output": "redacted_summary" },
+    { "name": "install", "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "showlinks_controlled" },
+    { "name": "rep", "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "showlinks_controlled" },
+    { "name": "clear-deploy", "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary", "keeps": ["app/", "/usr/local/bin/agsbx", "state/sys-tuning/"] },
+    { "name": "del", "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary", "restores_untouched_tuning": true },
+    { "name": "cert", "args": ["[status|reload|rotate|rollback]"], "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "tune", "args": ["<status|apply|restore>", "[net|journald|all]"], "lock_mode": "exclusive", "requires_root": true, "mutates_state": "except_status", "output": "redacted_summary" },
+    { "name": "update", "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "upacme", "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "res", "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "start", "args": ["[all|xray|sb|caddy|mita]"], "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "stop", "args": ["[all|xray|sb|caddy|mita]"], "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "restart", "args": ["[all|xray|sb|caddy|mita]"], "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "reload", "args": ["[all|xray|sb|caddy|mita]"], "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "upx", "args": ["[version]"], "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "ups", "args": ["[version]"], "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "upm", "args": ["[version]"], "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "downx", "args": ["<version>"], "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "downs", "args": ["<version>"], "lock_mode": "exclusive", "requires_root": true, "mutates_state": true, "output": "redacted_summary" },
+    { "name": "tx", "args": ["<status|recover>"], "lock_mode": "exclusive", "requires_root": true, "mutates_state": "on_recover", "output": "redacted_summary" }
+  ],
+  "variables": {
+    "tri_state_preserved": [
+      "vlpt", "xhpt", "xhypt", "vxpt", "vwpt", "xvcdnpt", "xvargopt",
+      "shypt", "tupt", "anpt", "arpt", "sspt", "vmpt", "sopt", "naive", "mierupt",
+      "ipv", "subauth"
+    ],
+    "strict_booleans": [
+      "xdns", "xicmp", "xdrive", "certwild", "sub", "subauth",
+      "xhextra", "vxextra", "xvcdnextra", "xvargoextra", "mieruunlock", "mieruhint"
+    ],
+    "runtime_policies": {
+      "showlinks": { "values": ["auto", "y", "n"], "default": "auto" },
+      "systune": { "values": ["off", "net", "journald", "all"], "default": "off" },
+      "subcipher": { "values": ["plain-v1", "aes-v1", "aead-v2"], "v2_0_0_supported": ["plain-v1", "aes-v1"] }
+    },
+    "sensitive_keys": [
+      "agk", "uuid", "naivepass", "mierupass", "securl", "obfs_pass",
+      "CF_Token", "CF_Key", "zerossl_eab_kid", "zerossl_eab_hmac",
+      "sslcom_eab_kid", "sslcom_eab_hmac", "subid", "subpass",
+      "fmpass", "fmheader", "xheaders64"
+    ],
+    "sensitive_key_patterns": [
+      "^securl([1-9]|1[0-6])$",
+      "^(vl|xh|vx|vw|vm|hy|xvd|xva)_(fmpass|fmheader|xheaders64)$"
+    ],
+    "secondary_group_range": { "min": 1, "max": 16, "keys": ["secpN", "securlN", "secuotN"] }
+  },
+  "sys_tuning": {
+    "sysctl_keys": [
+      "net.core.rmem_max",
+      "net.core.wmem_max",
+      "net.core.rmem_default",
+      "net.core.wmem_default",
+      "net.core.somaxconn",
+      "net.core.netdev_max_backlog",
+      "net.core.default_qdisc",
+      "net.ipv4.udp_rmem_min",
+      "net.ipv4.udp_wmem_min",
+      "net.ipv4.tcp_slow_start_after_idle",
+      "net.ipv4.tcp_rmem",
+      "net.ipv4.tcp_wmem",
+      "net.ipv4.tcp_notsent_lowat",
+      "net.ipv4.tcp_fin_timeout",
+      "net.ipv4.tcp_keepalive_time",
+      "net.ipv4.tcp_max_syn_backlog",
+      "net.ipv4.tcp_mtu_probing",
+      "net.ipv4.tcp_fastopen",
+      "net.ipv4.tcp_congestion_control"
+    ],
+    "journald_keys": ["SystemMaxUse", "MaxRetentionSec"]
+  },
+  "cross_gen_handover": {
+    "shared_contract_generations": ["dev2", "dev3", "dev4"],
+    "committed_clean_state": "New implementation verifies ownership and contract_version under shared lock and may take over.",
+    "active_or_incomplete_tx": "Preserve originating management entry; new implementation must not replay foreign WAL, delete snapshots, or alter pending subscription auth.",
+    "unknown_or_corrupt_state": "Halt takeover and report exact unverified paths."
+  }
+}

@@ -1,0 +1,23 @@
+# Airgosbx dev2 canonical module load order (sourced once by main.sh in exact sequence)
+# Optional lazy module loaded only on bare interactive TTY entry: src/cli/tui.sh
+src/core/constants.sh
+src/core/exit_codes.sh
+src/core/paths.sh
+src/lib/log.sh
+src/lib/encode.sh
+src/lib/fs.sh
+src/lib/kv.sh
+src/lib/proc.sh
+src/lib/net_valid.sh
+src/lib/format_codec.sh
+src/lib/json.sh
+src/lib/semver.sh
+src/spec/options.sh
+src/spec/protocol_registry.sh
+src/spec/core_registry.sh
+src/spec/normalize.sh
+src/spec/port_plan.sh
+src/spec/managed_inventory.sh
+src/cli/help.sh
+src/cli/schema.sh
+src/cli/router.sh

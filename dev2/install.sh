@@ -1,0 +1,506 @@
+#!/usr/bin/env bash
+# Airgosbx dev2 — Standalone Bootstrap Installer (dev2/install.sh)
+# Isolated from v1 (main/airgosbx.sh); never falls back to v1 root script.
+# - Without deploy vars/args: installs /root/agsbx/app/ + /usr/local/bin/agsbx only (no meta/install.json).
+# - With deploy vars/args: hands original tri-state env and argv verbatim to same-release main.sh.
+# - All download/checksum/extract tools run under `env -i` so user secrets never leak to child procs.
+
+_B_REPO="${AGSBX_REPO_SLUG:-hugobaum/sbxrago}"
+_B_HOME="${HOME:-/root}"
+while [ "${#_B_HOME}" -gt 1 ] && [ "${_B_HOME%/}" != "$_B_HOME" ]; do
+  _B_HOME="${_B_HOME%/}"
+done
+_B_ROOT="${AGSBX_ROOT:-${_B_HOME}/agsbx}"
+while [ "${#_B_ROOT}" -gt 1 ] && [ "${_B_ROOT%/}" != "$_B_ROOT" ]; do
+  _B_ROOT="${_B_ROOT%/}"
+done
+_B_LAUNCHER_DST="${AGSBX_LAUNCHER_PATH:-/usr/local/bin/agsbx}"
+_B_LOCK_FILE="${AGSBX_LOCK_FILE:-${_B_HOME}/.agsbx-operation.lock}"
+_B_STAGE=''
+
+_b_info() { printf '[INFO] %s\n' "$*"; }
+_b_err()  { printf '[ERR] %s\n' "$*" >&2; }
+
+_b_cleanup_stage() {
+  if [ -n "$_B_STAGE" ] && [ -d "$_B_STAGE" ]; then
+    rm -rf -- "$_B_STAGE"
+  fi
+}
+trap _b_cleanup_stage EXIT
+
+# Run a command with stripped environment so user deploy secrets (agk/subpass/uuid/etc.) never leak
+_b_run_clean_env() {
+  local path_val="${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
+  local tmp_val="${TMPDIR:-/tmp}"
+  local env_args=( -i "PATH=${path_val}" "HOME=${_B_HOME}" "TMPDIR=${tmp_val}" 'LC_ALL=C' )
+  [ -n "${HTTP_PROXY:-}" ]  && env_args+=( "HTTP_PROXY=${HTTP_PROXY}" )
+  [ -n "${HTTPS_PROXY:-}" ] && env_args+=( "HTTPS_PROXY=${HTTPS_PROXY}" )
+  [ -n "${NO_PROXY:-}" ]    && env_args+=( "NO_PROXY=${NO_PROXY}" )
+  [ -n "${http_proxy:-}" ]  && env_args+=( "http_proxy=${http_proxy}" )
+  [ -n "${https_proxy:-}" ] && env_args+=( "https_proxy=${https_proxy}" )
+  [ -n "${no_proxy:-}" ]    && env_args+=( "no_proxy=${no_proxy}" )
+  env "${env_args[@]}" "$@"
+}
+
+_b_check_platform_and_tools() {
+  local os_name missing='' tool
+  os_name=$(uname -s 2>/dev/null) || os_name='unknown'
+  if [ "$os_name" != 'Linux' ]; then
+    _b_err "Airgosbx dev2 requires Linux (detected: ${os_name})"
+    return 6
+  fi
+  if [ "$(id -u)" -ne 0 ]; then
+    _b_err "Airgosbx dev2 installation requires root privilege"
+    return 6
+  fi
+
+  # D-3: never silently install host packages; report exact missing tools and exit 6
+  for tool in bash tar gzip sha256sum awk mktemp flock chmod mv cp mkdir rmdir rm stat; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      missing="${missing}${missing:+ }${tool}"
+    fi
+  done
+  if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+    missing="${missing}${missing:+ }curl/wget"
+  fi
+  if [ -n "$missing" ]; then
+    _b_err "missing required host tools: ${missing}"
+    _b_err "please install them via your distro package manager before running dev2/install.sh"
+    return 6
+  fi
+  return 0
+}
+
+_b_is_safe_https_url() {
+  local url="${1:-}"
+  case "$url" in
+    https://*) ;;
+    *) return 1 ;;
+  esac
+  # Reject explicit v1 root script URLs to prevent cross-generation takeover
+  case "$url" in
+    */airgosbx.sh|*/airgosbx.sh\?*) return 1 ;;
+  esac
+  return 0
+}
+
+_b_fetch_https() {
+  local url="${1:-}"
+  local out="${2:-}"
+  _b_is_safe_https_url "$url" || {
+    _b_err "rejected non-HTTPS or v1 URL: ${url}"
+    return 2
+  }
+  if command -v curl >/dev/null 2>&1; then
+    _b_run_clean_env curl -fsSL \
+      --proto '=https' \
+      --proto-redir '=https' \
+      --connect-timeout 15 \
+      --max-time 120 \
+      -o "$out" \
+      -- "$url"
+  else
+    _b_run_clean_env wget -q --https-only --timeout=30 -O "$out" -- "$url"
+  fi
+}
+
+# Validate release tarball member types & exact paths BEFORE extraction (GNU & BusyBox tar safe)
+_b_verify_tar_members() {
+  local archive="${1:-}"
+  local verb_out path_out
+
+  verb_out=$(_b_run_clean_env tar -tzvf "$archive" 2>/dev/null) || {
+    _b_err "cannot inspect release archive metadata"
+    return 1
+  }
+  printf '%s\n' "$verb_out" | _b_run_clean_env awk '
+    BEGIN { count = 0 }
+    NF == 0 { next }
+    {
+      t = substr($1, 1, 1)
+      if (t != "-" && t != "d") {
+        print "REJECT_TYPE:" $1 > "/dev/stderr"
+        exit 1
+      }
+      if (index($0, " -> ") > 0) {
+        print "REJECT_LINK:" $0 > "/dev/stderr"
+        exit 1
+      }
+      count++
+    }
+    END { if (count == 0) exit 1 }
+  ' || return 1
+
+  path_out=$(_b_run_clean_env tar -tzf "$archive" 2>/dev/null) || {
+    _b_err "cannot list release archive paths"
+    return 1
+  }
+  printf '%s\n' "$path_out" | _b_run_clean_env awk '
+    BEGIN { count = 0 }
+    {
+      path = $0
+      if (path == "") next
+      sub(/^\.\//, "", path)
+      sub(/\/$/, "", path)
+      if (path == "" || path == ".") next
+      if (substr(path, 1, 1) == "/") {
+        print "REJECT_ABS:" path > "/dev/stderr"
+        exit 1
+      }
+      if (path !~ /^[A-Za-z0-9_.\/-]+$/) {
+        print "REJECT_CHAR:" path > "/dev/stderr"
+        exit 1
+      }
+      if (path == ".." || index("/" path "/", "/../") > 0 || index("/" path "/", "/./") > 0 || index(path, "//") > 0) {
+        print "REJECT_TRAVERSAL:" path > "/dev/stderr"
+        exit 1
+      }
+      if (path ~ /^(tests|dev2|OldVersion|auditreports|dist|\.git)(\/|$)/ || path == "AGENTS.md" || path == "auditreport.md") {
+        print "REJECT_FORBIDDEN:" path > "/dev/stderr"
+        exit 1
+      }
+      if (path in seen) {
+        print "REJECT_DUP:" path > "/dev/stderr"
+        exit 1
+      }
+      seen[path] = 1
+      count++
+    }
+    END { if (count == 0) exit 1 }
+  '
+}
+
+_b_verify_unpacked_bundle() {
+  local dir="${1:-}"
+  local req rel_path f_type f_mode full meta_count=0
+  local re_rel='^[A-Za-z0-9_./-]+$'
+
+  for req in launcher.sh main.sh modules.list manifest.sha256 manifest.meta; do
+    if [ ! -f "${dir}/${req}" ] || [ -L "${dir}/${req}" ]; then
+      _b_err "release bundle missing required file: ${req}"
+      return 1
+    fi
+  done
+  for req in src contracts; do
+    if [ ! -d "${dir}/${req}" ] || [ -L "${dir}/${req}" ]; then
+      _b_err "release bundle missing required dir: ${req}"
+      return 1
+    fi
+  done
+
+  local actual_perm
+  local re_perm='^[0-7]{3,4}$'
+
+  while IFS=$'\t' read -r rel_path f_type f_mode; do
+    [ -n "$rel_path" ] || continue
+    case "$rel_path" in
+      /*|*..*|*//*|*/.|*/..) _b_err "unsafe path in manifest.meta: ${rel_path}"; return 1 ;;
+    esac
+    [[ "$rel_path" =~ $re_rel ]] || { _b_err "bad char in manifest.meta: ${rel_path}"; return 1; }
+    [[ "$f_mode" =~ $re_perm ]] || { _b_err "invalid mode in manifest.meta for ${rel_path}: ${f_mode}"; return 1; }
+    full="${dir}/${rel_path}"
+    [ ! -L "$full" ] || { _b_err "symlink rejected in bundle: ${rel_path}"; return 1; }
+    case "$f_type" in
+      file) [ -f "$full" ] && [ ! -d "$full" ] || { _b_err "type mismatch (file): ${rel_path}"; return 1; } ;;
+      dir)  [ -d "$full" ] || { _b_err "type mismatch (dir): ${rel_path}"; return 1; } ;;
+      *)    _b_err "unknown type in manifest.meta: ${f_type}"; return 1 ;;
+    esac
+    actual_perm=$(_b_run_clean_env stat -c '%a' -- "$full" 2>/dev/null) || { _b_err "cannot stat bundle entry: ${rel_path}"; return 1; }
+    if ! [[ "$actual_perm" =~ $re_perm ]] \
+      || [ $(( 8#$actual_perm & 022 )) -ne 0 ] \
+      || [ $(( 8#$actual_perm )) -ne $(( 8#$f_mode )) ]; then
+      _b_err "mode mismatch for ${rel_path} (expected=${f_mode}, actual=${actual_perm})"
+      return 1
+    fi
+    meta_count=$(( meta_count + 1 ))
+  done < "${dir}/manifest.meta"
+  [ "$meta_count" -gt 0 ] || { _b_err "empty manifest.meta"; return 1; }
+
+  if ! ( cd -- "$dir" && _b_run_clean_env sha256sum -c manifest.sha256 >/dev/null 2>&1 ); then
+    _b_err "release bundle manifest.sha256 verification failed"
+    return 1
+  fi
+  return 0
+}
+
+# Resolve release_id, tarball URL, and external .sha256 URL (supports explicit bundle or GitHub Release API)
+_b_resolve_release_source() {
+  local tag="${AGSBX_RELEASE_TAG:-}"
+  local bundle_url="${AGSBX_BUNDLE_URL:-}"
+  local sha_url="${AGSBX_SHA256_URL:-}"
+  local rel_id="${AGSBX_RELEASE_ID:-}"
+  local api_url api_json asset_line
+  local re_rel='^v2\.[0-9]+\.[0-9]+-[0-9]{6}(\.[1-9][0-9]*)?-[0-9a-f]{7,12}$'
+
+  if [ -n "$bundle_url" ]; then
+    [ -n "$sha_url" ] || sha_url="${bundle_url}.sha256"
+    if [ -z "$rel_id" ]; then
+      rel_id="${bundle_url##*/}"
+      rel_id="${rel_id#airgosbx-}"
+      rel_id="${rel_id%.tar.gz}"
+    fi
+    if ! [[ "$rel_id" =~ $re_rel ]]; then
+      _b_err "cannot derive valid v2 release_id from bundle URL (got: ${rel_id})"
+      return 2
+    fi
+    _B_RESOLVED_REL_ID="$rel_id"
+    _B_RESOLVED_BUNDLE_URL="$bundle_url"
+    _B_RESOLVED_SHA_URL="$sha_url"
+    return 0
+  fi
+
+  if [ -n "$tag" ]; then
+    case "$tag" in
+      v2.*) ;;
+      *) _b_err "AGSBX_RELEASE_TAG must target a v2.x.y release (got: ${tag})"; return 2 ;;
+    esac
+    api_url="https://api.github.com/repos/${_B_REPO}/releases/tags/${tag}"
+  else
+    api_url="https://api.github.com/repos/${_B_REPO}/releases?per_page=20"
+  fi
+
+  api_json="${_B_STAGE}/release-api.json"
+  if ! _b_fetch_https "$api_url" "$api_json"; then
+    _b_err "failed to query dev2 release metadata from ${api_url}"
+    return 7
+  fi
+
+  # Extract first matching v2 tarball + exact paired .sha256 on GitHub host (mawk-safe, zero {m,n})
+  asset_line=$(_b_run_clean_env awk '
+    BEGIN { n_tar = 0 }
+    /"browser_download_url"[[:space:]]*:[[:space:]]*"https:\/\/(github\.com|objects\.githubusercontent\.com)\// {
+      u = $0
+      sub(/^.*"browser_download_url"[[:space:]]*:[[:space:]]*"/, "", u)
+      sub(/".*$/, "", u)
+      if (u ~ /\/airgosbx-v2\.[0-9]+\.[0-9]+-[0-9][0-9][0-9][0-9][0-9][0-9](\.[1-9][0-9]*)?-[0-9a-f]+\.tar\.gz$/) {
+        n_tar++
+        tar_list[n_tar] = u
+      } else if (u ~ /\/airgosbx-v2\.[0-9]+\.[0-9]+-[0-9][0-9][0-9][0-9][0-9][0-9](\.[1-9][0-9]*)?-[0-9a-f]+\.tar\.gz\.sha256$/) {
+        sha_map[u] = 1
+      }
+    }
+    END {
+      for (i = 1; i <= n_tar; i++) {
+        t = tar_list[i]
+        s = t ".sha256"
+        if (s in sha_map) {
+          print t "\t" s
+          exit 0
+        }
+      }
+    }
+  ' "$api_json")
+
+  if [ -z "$asset_line" ]; then
+    _b_err "no installable dev2 release bundle (v2.x.y) found in ${_B_REPO}; refusing to fall back to v1"
+    return 3
+  fi
+
+  _B_RESOLVED_BUNDLE_URL="${asset_line%%	*}"
+  _B_RESOLVED_SHA_URL="${asset_line#*	}"
+  rel_id="${_B_RESOLVED_BUNDLE_URL##*/}"
+  rel_id="${rel_id#airgosbx-}"
+  rel_id="${rel_id%.tar.gz}"
+  if ! [[ "$rel_id" =~ $re_rel ]]; then
+    _b_err "resolved asset does not match dev2 release_id contract: ${rel_id}"
+    return 3
+  fi
+  _B_RESOLVED_REL_ID="$rel_id"
+  return 0
+}
+
+_b_has_deploy_env() {
+  local _bk _bi=1 _bp _bu
+  for _bk in vlpt xhpt xhypt vxpt vwpt xvcdnpt xvargopt \
+             xdns xicmp xdrive shypt tupt anpt arpt sspt \
+             vmpt sopt naive mierupt mierurange \
+             cdnym argo agn agk warp secp securl ipv cert sub systune; do
+    if [ -n "${!_bk+x}" ]; then
+      return 0
+    fi
+  done
+  while [ "$_bi" -le 16 ]; do
+    _bp="secp${_bi}"
+    _bu="securl${_bi}"
+    if [ -n "${!_bp+x}" ] || [ -n "${!_bu+x}" ]; then
+      return 0
+    fi
+    _bi=$(( _bi + 1 ))
+  done
+  return 1
+}
+
+_b_main() {
+  local expected_sha actual_sha archive sha_file unpack_dir
+  local target_rel_dir prev_rel_id='' cur_kv_tmp launcher_tmp ver_line now_utc
+  local re_sha='^[0-9a-f]{64}$'
+  local selfcheck_out
+
+  _b_check_platform_and_tools || return $?
+
+  umask 077
+  _B_STAGE=$(mktemp -d "${TMPDIR:-/tmp}/.agsbx-bootstrap.XXXXXX") || {
+    _b_err "failed to create isolated staging directory"
+    return 1
+  }
+  chmod 0700 -- "$_B_STAGE" || return 1
+
+  _b_resolve_release_source || return $?
+  _b_info "downloading Airgosbx dev2 release: ${_B_RESOLVED_REL_ID}"
+
+  archive="${_B_STAGE}/bundle.tar.gz"
+  sha_file="${_B_STAGE}/bundle.tar.gz.sha256"
+  if ! _b_fetch_https "$_B_RESOLVED_BUNDLE_URL" "$archive" \
+    || ! _b_fetch_https "$_B_RESOLVED_SHA_URL" "$sha_file"; then
+    _b_err "failed downloading release bundle or external SHA-256 checksum"
+    return 7
+  fi
+
+  expected_sha=$(_b_run_clean_env awk 'NF >= 1 { print tolower($1); exit }' "$sha_file")
+  actual_sha=$(_b_run_clean_env sha256sum -- "$archive" | _b_run_clean_env awk '{ print tolower($1) }')
+  if ! [[ "$expected_sha" =~ $re_sha ]] || [ "$expected_sha" != "$actual_sha" ]; then
+    _b_err "release archive SHA-256 mismatch (expected=${expected_sha:-invalid}, actual=${actual_sha:-none})"
+    return 3
+  fi
+
+  _b_verify_tar_members "$archive" || return 3
+
+  unpack_dir="${_B_STAGE}/unpack"
+  mkdir -p -- "$unpack_dir" && chmod 0700 -- "$unpack_dir" || return 1
+  if ! ( umask 022 && _b_run_clean_env tar -xzf "$archive" -C "$unpack_dir" ); then
+    _b_err "failed extracting verified release archive"
+    return 1
+  fi
+  _b_verify_unpacked_bundle "$unpack_dir" || return 3
+
+  # Run read-only selfcheck on candidate bundle before touching host
+  selfcheck_out=$(_b_run_clean_env bash "${unpack_dir}/main.sh" __selfcheck) || {
+    _b_err "candidate release selfcheck failed"
+    return 3
+  }
+  ver_line=$(printf '%s\n' "$selfcheck_out" | _b_run_clean_env awk '
+    /^SELFCHECK_OK / {
+      sub(/^.*version=/, "")
+      sub(/ contract=.*$/, "")
+      print
+      exit
+    }
+  ')
+  [ -n "$ver_line" ] || ver_line='v2.0.0 (261219)'
+
+  # Acquire exclusive operation lock outside removable root before writing host files
+  if [ -L "$_B_LOCK_FILE" ] || [ -d "$_B_LOCK_FILE" ]; then
+    _b_err "unsafe lock path: ${_B_LOCK_FILE}"
+    return 3
+  fi
+  : >> "$_B_LOCK_FILE" || return 3
+  exec 8>>"$_B_LOCK_FILE" || return 3
+  if ! flock -n 8; then
+    _b_err "another agsbx operation is currently running; retry later"
+    return 7
+  fi
+
+  # Ownership safety: refuse to take over an unmanaged non-empty directory or symlink
+  if [ -L "$_B_ROOT" ] || { [ -e "$_B_ROOT" ] && [ ! -d "$_B_ROOT" ]; }; then
+    _b_err "refusing unsafe root path: ${_B_ROOT}"
+    return 3
+  fi
+  if [ -d "$_B_ROOT" ] && [ ! -f "${_B_ROOT}/app/current.kv" ] && [ ! -f "${_B_ROOT}/meta/install.json" ]; then
+    if [ -n "$(ls -A -- "$_B_ROOT" 2>/dev/null)" ]; then
+      _b_err "refusing to take over unmanaged non-empty directory: ${_B_ROOT}"
+      return 3
+    fi
+  fi
+  if [ -L "$_B_LAUNCHER_DST" ] || [ -d "$_B_LAUNCHER_DST" ]; then
+    _b_err "refusing unsafe launcher path: ${_B_LAUNCHER_DST}"
+    return 3
+  fi
+  if [ -f "$_B_LAUNCHER_DST" ]; then
+    if ! _b_run_clean_env awk '/^# Airgosbx dev2 — Fixed Stable Launcher/ { ok=1; exit } END { exit (ok ? 0 : 1) }' "$_B_LAUNCHER_DST" 2>/dev/null; then
+      _b_err "refusing to overwrite non-dev2 command at ${_B_LAUNCHER_DST} (remove v1/foreign shortcut first)"
+      return 3
+    fi
+  fi
+
+  mkdir -p -- "${_B_ROOT}/app/releases" || return 1
+  chmod 0700 -- "$_B_ROOT" "${_B_ROOT}/app" "${_B_ROOT}/app/releases" || return 1
+
+  if [ -f "${_B_ROOT}/app/current.kv" ] && [ ! -L "${_B_ROOT}/app/current.kv" ]; then
+    prev_rel_id=$(_b_run_clean_env awk -F= '$1 == "release_id" { print $2; exit }' "${_B_ROOT}/app/current.kv")
+  fi
+
+  target_rel_dir="${_B_ROOT}/app/releases/${_B_RESOLVED_REL_ID}"
+  if [ -d "$target_rel_dir" ] && [ ! -L "$target_rel_dir" ] && _b_verify_unpacked_bundle "$target_rel_dir" 2>/dev/null; then
+    _b_info "release ${_B_RESOLVED_REL_ID} already installed and verified"
+  else
+    local stage_rel_dir
+    stage_rel_dir=$(mktemp -d "${_B_ROOT}/app/releases/.stage-${_B_RESOLVED_REL_ID}.XXXXXX") || return 1
+    if ! chmod 0755 -- "$stage_rel_dir" \
+      || ! cp -pR -- "${unpack_dir}/." "${stage_rel_dir}/" \
+      || ! chmod 0755 -- "${stage_rel_dir}/launcher.sh" "${stage_rel_dir}/main.sh" \
+      || ! _b_verify_unpacked_bundle "$stage_rel_dir"; then
+      rm -rf -- "$stage_rel_dir"
+      _b_err "failed staging verified release directory"
+      return 1
+    fi
+    if [ -e "$target_rel_dir" ]; then
+      rm -rf -- "$target_rel_dir" || { rm -rf -- "$stage_rel_dir"; return 1; }
+    fi
+    if ! mv -- "$stage_rel_dir" "$target_rel_dir"; then
+      rm -rf -- "$stage_rel_dir"
+      return 1
+    fi
+  fi
+
+  # Install fixed launcher atomically
+  mkdir -p -- "${_B_LAUNCHER_DST%/*}" || return 1
+  launcher_tmp=$(mktemp "${_B_LAUNCHER_DST%/*}/.agsbx-launcher.XXXXXX") || return 1
+  if ! cp -p -- "${target_rel_dir}/launcher.sh" "$launcher_tmp" \
+    || ! chmod 0755 -- "$launcher_tmp" \
+    || ! mv -f -- "$launcher_tmp" "$_B_LAUNCHER_DST"; then
+    rm -f -- "$launcher_tmp"
+    _b_err "failed installing launcher to ${_B_LAUNCHER_DST}"
+    return 1
+  fi
+
+  # Atomically write app/current.kv (KV1 format, LC_ALL=C sorted keys)
+  now_utc=$(_b_run_clean_env date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null) || now_utc='1970-01-01T00:00:00Z'
+  cur_kv_tmp=$(mktemp "${_B_ROOT}/app/.current.kv.XXXXXX") || return 1
+  chmod 0600 -- "$cur_kv_tmp" || { rm -f -- "$cur_kv_tmp"; return 1; }
+  {
+    printf '# AIRGOSBX_KV_V1 schema=app_current version=1\n'
+    printf 'contract_version=2.0.0\n'
+    printf 'launcher_compat=1\n'
+    if [ -n "$prev_rel_id" ] && [ "$prev_rel_id" != "$_B_RESOLVED_REL_ID" ]; then
+      printf 'previous_release_id=%s\n' "$prev_rel_id"
+    fi
+    printf 'release_id=%s\n' "$_B_RESOLVED_REL_ID"
+    printf 'updated_at=%s\n' "$now_utc"
+    printf 'version=%s\n' "$ver_line"
+  } > "$cur_kv_tmp" || { rm -f -- "$cur_kv_tmp"; return 1; }
+  if ! mv -f -- "$cur_kv_tmp" "${_B_ROOT}/app/current.kv"; then
+    rm -f -- "$cur_kv_tmp"
+    return 1
+  fi
+
+  # Clean staging before optional handoff (exec replaces process so EXIT trap will not fire on exec)
+  _b_cleanup_stage
+  _B_STAGE=''
+
+  # Entry separation (§5.3): without deploy vars or positional args, stop at app-only install
+  if [ "$#" -eq 0 ] && ! _b_has_deploy_env; then
+    _b_info "Airgosbx ${ver_line} management program installed (${_B_ROOT}/app & ${_B_LAUNCHER_DST})."
+    _b_info "No proxy services deployed yet. Run 'agsbx' to open the interactive menu."
+    return 0
+  fi
+
+  # Handoff directly to installed same-release main.sh under already-held exclusive lock
+  export AGSBX_LOCK_HELD='exclusive'
+  export AGSBX_ACTIVE_RELEASE_ID="$_B_RESOLVED_REL_ID"
+  export AGSBX_INVOKED_VIA='bootstrap'
+  export AGSBX_ROOT="$_B_ROOT"
+  exec bash "${target_rel_dir}/main.sh" "$@"
+}
+
+_b_main "$@"
+exit $?

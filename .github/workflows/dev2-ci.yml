@@ -1,0 +1,298 @@
+name: Airgosbx dev2 CI
+
+on:
+  push:
+    branches:
+      - 'hugobaum/dev2'
+      - 'dev2/**'
+  pull_request:
+    branches:
+      - 'main'
+      - 'hugobaum/dev2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev2-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-and-contracts:
+    name: Static Checks, Contracts & v1 Isolation
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify v1 root airgosbx.sh is untouched vs origin/main
+        run: |
+          if git rev-parse --verify origin/main >/dev/null 2>&1; then
+            git diff --exit-code origin/main -- airgosbx.sh
+          else
+            echo "origin/main not available; skipping v1 diff check"
+          fi
+
+      - name: Validate JSON contracts, sources.tsv, and offline cli-schema contract
+        run: |
+          python3 -B - <<'PYEOF'
+          import json, pathlib, sys
+
+          root = pathlib.Path(".")
+          json_files = [
+              "contracts/paths.schema.json",
+              "contracts/protocols.json",
+              "contracts/cli-schema.json",
+              "contracts/app-bundle.schema.json",
+              "tests/schema/behavior-fixture.schema.json",
+          ]
+          parsed = {}
+          for rel in json_files:
+              with (root / rel).open("r", encoding="utf-8") as fh:
+                  parsed[rel] = json.load(fh)
+
+          # Verify offline cli-schema.json fields expected by GUI and launcher
+          cli = parsed["contracts/cli-schema.json"]
+          assert cli["schema_version"] == "2.0.0", "unexpected cli-schema schema_version"
+          assert cli["contract_version"] == "2.0.0", "unexpected cli-schema contract_version"
+          assert cli["target_version"] == "v2.0.0", "unexpected target_version"
+          assert cli["version_format"]["examples"][0].startswith("v2.0.0 "), "version must keep full 3 digits"
+          assert cli["release_channels"]["dev2"]["bootstrap_path"] == "dev2/install.sh", "unexpected dev2 bootstrap_path"
+          assert cli["release_channels"]["v1"]["bootstrap_path"] == "main/airgosbx.sh", "unexpected v1 bootstrap_path"
+          assert cli["release_channels"]["dev2"]["never_fallback_to_v1"] is True, "must forbid v1 fallback"
+
+          # Verify sources.tsv strictly has 11 tab-separated columns per non-comment row
+          raw_lines = (root / "contracts/sources.tsv").read_text(encoding="utf-8").splitlines()
+          data_lines = [l for l in raw_lines if l.strip() and not l.lstrip().startswith("#")]
+          assert len(data_lines) >= 2, "sources.tsv must contain header + components"
+          for idx, line in enumerate(data_lines, start=1):
+              cols = line.split("\t")
+              assert len(cols) == 11, f"sources.tsv data row {idx} has {len(cols)} cols (expected 11)"
+
+          print("CONTRACTS_OK")
+          PYEOF
+
+      - name: Bash syntax check (bash -n) on all dev2 scripts
+        run: |
+          status=0
+          while IFS= read -r f; do
+            if ! bash -n -- "$f"; then
+              echo "SYNTAX_FAIL: $f" >&2
+              status=1
+            fi
+          done < <(find src scripts dev2 -type f -name '*.sh' | LC_ALL=C sort)
+          exit "$status"
+
+      - name: ShellCheck on standalone entrypoints and modular libraries
+        run: |
+          shellcheck -S warning \
+            src/app/launcher.sh \
+            src/app/main.sh \
+            dev2/install.sh \
+            scripts/package-release.sh
+
+          lib_files=()
+          while IFS= read -r f; do
+            lib_files+=( "$f" )
+          done < <(find src/core src/lib src/spec src/cli -type f -name '*.sh' | LC_ALL=C sort)
+
+          shellcheck --shell=bash -S warning -e SC2034,SC2154,SC1090,SC1091 "${lib_files[@]}"
+
+      - name: Red-line anti-pattern scan across dev2 shell code
+        run: |
+          python3 -B - <<'PYEOF'
+          import pathlib, re, sys
+
+          patterns = [
+              ("set -e / -u / -o pipefail", re.compile(r"\bset\s+-[a-zA-Z]*[eu]|\bpipefail\b")),
+              ("declare -A", re.compile(r"\bdeclare\s+-[a-zA-Z]*A\b")),
+              ("local -n", re.compile(r"\blocal\s+-[a-zA-Z]*n\b")),
+              ("mapfile/readarray", re.compile(r"\b(mapfile|readarray)\b")),
+              ("bash4 case-mod", re.compile(r"\$\{[^}]*(,,|\^\^)[^}]*\}")),
+              ("eval", re.compile(r"(^|[;&|\s])eval\s")),
+              ("local x=$(...)", re.compile(r"\blocal\s+[A-Za-z_][A-Za-z0-9_]*=\$\(")),
+              ("sed -i", re.compile(r"\bsed\s+-[a-zA-Z]*i")),
+              ("base64 -w", re.compile(r"\bbase64\s+[^\n]*-w")),
+              ("exec {fd}", re.compile(r"\bexec\s+\{")),
+              ("wait -n", re.compile(r"\bwait\s+-n\b")),
+              ("awk -v", re.compile(r"\bawk\s+[^\n]*-v\b")),
+              ("awk hex escape", re.compile(r"\\x[0-9a-fA-F]{2}")),
+              ("gawk bitwise/strtonum", re.compile(r"\b(strtonum|rshift|lshift)\s*\(")),
+          ]
+
+          files = sorted(
+              list(pathlib.Path("src").rglob("*.sh"))
+              + list(pathlib.Path("scripts").rglob("*.sh"))
+              + [pathlib.Path("dev2/install.sh")]
+          )
+          hits = []
+          for path in files:
+              for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                  stripped = line.lstrip()
+                  if stripped.startswith("#"):
+                      continue
+                  for label, pat in patterns:
+                      if pat.search(line):
+                          hits.append(f"{path}:{lineno}: [{label}] {line.strip()}")
+
+          if hits:
+              print("REDLINE_VIOLATIONS:\n" + "\n".join(hits), file=sys.stderr)
+              sys.exit(1)
+          print(f"REDLINE_OK ({len(files)} files scanned)")
+          PYEOF
+
+  reproducible-package:
+    name: Reproducible Linux Bundle & Out-of-Repo Verification
+    needs: static-and-contracts
+    runs-on: ubuntu-24.04
+    outputs:
+      release_id: ${{ steps.pack.outputs.release_id }}
+      archive_name: ${{ steps.pack.outputs.archive_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build bundle from two independent clean archives and assert byte-for-byte identity
+        id: pack
+        run: |
+          commit_short=$(git rev-parse --short=7 HEAD | LC_ALL=C awk '{ print tolower($0) }')
+          dir_a="${RUNNER_TEMP}/clean-a"
+          dir_b="${RUNNER_TEMP}/clean-b"
+          out_a="${RUNNER_TEMP}/dist-a"
+          out_b="${RUNNER_TEMP}/dist-b"
+          mkdir -p "$dir_a" "$dir_b" "$out_a" "$out_b"
+
+          # Export strictly git-tracked files into two separate clean directories (no pipe)
+          git archive --format=tar -o "${RUNNER_TEMP}/src-a.tar" HEAD
+          tar -xf "${RUNNER_TEMP}/src-a.tar" -C "$dir_a"
+          sleep 1
+          git archive --format=tar -o "${RUNNER_TEMP}/src-b.tar" HEAD
+          tar -xf "${RUNNER_TEMP}/src-b.tar" -C "$dir_b"
+
+          res_a=$(bash "${dir_a}/scripts/package-release.sh" --repo-dir "$dir_a" --out-dir "$out_a" --commit "$commit_short")
+          echo "$res_a"
+          sleep 1
+          res_b=$(bash "${dir_b}/scripts/package-release.sh" --repo-dir "$dir_b" --out-dir "$out_b" --commit "$commit_short")
+          echo "$res_b"
+
+          rel_id=$(printf '%s\n' "$res_a" | awk '/^PACKAGE_OK / { sub(/^.*release_id=/, ""); sub(/ archive=.*$/, ""); print; exit }')
+          arc_name="airgosbx-${rel_id}.tar.gz"
+
+          cmp -s "${out_a}/${arc_name}" "${out_b}/${arc_name}"
+          cmp -s "${out_a}/${arc_name}.sha256" "${out_b}/${arc_name}.sha256"
+          cmp -s "${out_a}/cli-schema.json" "${out_b}/cli-schema.json"
+
+          echo "REPRODUCIBLE_OK: ${arc_name}"
+          cat "${out_a}/${arc_name}.sha256"
+
+          mkdir -p "${RUNNER_TEMP}/candidate"
+          cp -- "${out_a}/${arc_name}" "${out_a}/${arc_name}.sha256" "${out_a}/cli-schema.json" "${RUNNER_TEMP}/candidate/"
+
+          printf 'release_id=%s\n' "$rel_id" >> "$GITHUB_OUTPUT"
+          printf 'archive_name=%s\n' "$arc_name" >> "$GITHUB_OUTPUT"
+
+      - name: Out-of-repo unpack verification (zero $PWD / repo dependency)
+        run: |
+          arc="${RUNNER_TEMP}/candidate/${{ steps.pack.outputs.archive_name }}"
+          schema="${RUNNER_TEMP}/candidate/cli-schema.json"
+          unpack_dir="${RUNNER_TEMP}/isolated-bundle"
+          mkdir -p "$unpack_dir"
+          tar -xzf "$arc" -C "$unpack_dir"
+
+          (
+            cd /tmp
+            ( cd "$unpack_dir" && sha256sum -c manifest.sha256 )
+            selfcheck_out=$(AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" __selfcheck)
+            echo "$selfcheck_out"
+            case "$selfcheck_out" in
+              *'SELFCHECK_OK mode=bundle'*) ;;
+              *) echo "unexpected selfcheck output" >&2; exit 1 ;;
+            esac
+
+            AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" schema --json > "${RUNNER_TEMP}/iso-schema.json"
+            cmp -s "$schema" "${RUNNER_TEMP}/iso-schema.json"
+
+            ver_out=$(AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" version)
+            echo "$ver_out"
+            AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" help >/dev/null
+            AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" vars >/dev/null
+            AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" cmds >/dev/null
+          )
+
+      - name: Upload candidate bundle artifacts (never auto-publishes release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev2-candidate-bundle
+          path: |
+            ${{ runner.temp }}/candidate/airgosbx-*.tar.gz
+            ${{ runner.temp }}/candidate/airgosbx-*.tar.gz.sha256
+            ${{ runner.temp }}/candidate/cli-schema.json
+          if-no-files-found: error
+
+  test-3awk-matrix:
+    name: Bats Unit & Boundary Suite (${{ matrix.label }})
+    needs: reproducible-package
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: debian-mawk
+            image: debian:12-slim
+            engine: mawk
+          - label: debian-gawk
+            image: debian:12-slim
+            engine: gawk
+          - label: alpine-busybox-awk
+            image: alpine:3.20
+            engine: busybox
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download candidate bundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dev2-candidate-bundle
+          path: ${{ runner.temp }}/ci-bundle
+
+      - name: Run Bats suite & out-of-repo bundle check inside ${{ matrix.label }}
+        env:
+          ARCHIVE_NAME: ${{ needs.reproducible-package.outputs.archive_name }}
+          AWK_ENGINE: ${{ matrix.engine }}
+        run: |
+          docker run --rm \
+            -v "${PWD}:/work:ro" \
+            -v "${RUNNER_TEMP}/ci-bundle:/bundle:ro" \
+            -e "AGSBX_PREBUILT_BUNDLE=/bundle/${ARCHIVE_NAME}" \
+            -e "AWK_ENGINE=${AWK_ENGINE}" \
+            "${{ matrix.image }}" \
+            sh -c '
+              set -eu
+              if [ "$AWK_ENGINE" = "busybox" ]; then
+                apk add --no-cache bash bats util-linux >/dev/null
+                awk -W version 2>&1 | head -n 2 || busybox awk --help 2>&1 | head -n 2 || true
+              else
+                export DEBIAN_FRONTEND=noninteractive
+                apt-get update -qq
+                apt-get install -y -qq --no-install-recommends bash bats "$AWK_ENGINE" coreutils tar gzip findutils util-linux python3 >/dev/null
+                update-alternatives --set awk "/usr/bin/${AWK_ENGINE}"
+                test "$(readlink -f /usr/bin/awk)" = "/usr/bin/${AWK_ENGINE}"
+                awk -W version 2>&1 | head -n 2 || awk --version 2>&1 | head -n 2
+              fi
+
+              # 1. Run full P1 unit & boundary test suite
+              bats /work/tests/unit/json_semver.bats /work/tests/unit/p1_core_spec.bats
+
+              # 2. Verify out-of-repo unpacked bundle under this exact OS/AWK/tar/sha256sum toolchain
+              mkdir -p /tmp/ext-bundle
+              tar -xzf "$AGSBX_PREBUILT_BUNDLE" -C /tmp/ext-bundle
+              cd /tmp
+              ( cd /tmp/ext-bundle && sha256sum -c manifest.sha256 )
+              bash /tmp/ext-bundle/main.sh __selfcheck
+              bash /tmp/ext-bundle/main.sh schema --json > /tmp/ext-schema.json
+              cmp -s /bundle/cli-schema.json /tmp/ext-schema.json
+            '

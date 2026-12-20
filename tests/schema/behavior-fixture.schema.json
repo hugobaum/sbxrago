@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_version": "2.0.0",
+  "title": "Airgosbx Multi-Step Behavior Fixture Schema",
+  "description": "Cross-language (dev2/dev3/dev4) schema for golden behavior fixture families (01-26) and boundary scenarios supporting multi-step fail -> recover -> reinstall sequences.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "family_id",
+    "subcase_id",
+    "title",
+    "first_milestone",
+    "scope",
+    "audit_refs",
+    "platforms",
+    "steps"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "2.0.0"
+    },
+    "family_id": {
+      "type": "string",
+      "pattern": "^(0[1-9]|1[0-9]|2[0-6]|B[0-9]{2})$"
+    },
+    "subcase_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "first_milestone": {
+      "type": "string",
+      "enum": ["P1", "P2", "P3", "P4", "P5", "P6"]
+    },
+    "scope": {
+      "type": "string",
+      "enum": ["v2.0.0_functional", "v2.0.0_reject", "deferred_post_v2_0_0"]
+    },
+    "audit_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(#[0-9]{2}|R3-[0-9]{2}|VPS-[0-9]{2}|D-[0-9]{1,2})$"
+      }
+    },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": [
+          "ci_mock",
+          "debian_systemd",
+          "alpine_openrc",
+          "rocky_nm",
+          "noinit_container",
+          "gui_browser"
+        ]
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "step_id",
+          "pre_state",
+          "input",
+          "expected_exit",
+          "allowed_side_effects",
+          "forbidden_side_effects",
+          "observable_output",
+          "post_state"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "step_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+          },
+          "pre_state": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "host_facts": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "input": {
+            "type": "object",
+            "properties": {
+              "entrypoint": {
+                "type": "string",
+                "enum": ["cli", "bootstrap", "tui", "gui", "cron"]
+              },
+              "tty": { "type": "boolean" },
+              "argv": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "env_set": {
+                "type": "object",
+                "additionalProperties": { "type": "string" }
+              },
+              "env_unset": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "stdin_script": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            },
+            "additionalProperties": false
+          },
+          "fault_injection": {
+            "type": ["object", "null"],
+            "properties": {
+              "point": { "type": "string" },
+              "mode": {
+                "type": "string",
+                "enum": ["fail_rc", "sigkill", "sigterm", "sigint", "timeout", "corrupt_file", "concurrent_mutation"]
+              },
+              "detail": { "type": "string" }
+            },
+            "additionalProperties": false
+          },
+          "expected_exit": {
+            "type": "integer",
+            "enum": [0, 1, 2, 3, 4, 5, 6, 7, 130, 143]
+          },
+          "expected_evidence_status": {
+            "type": "string",
+            "enum": ["passed", "rejected_as_expected", "failed", "unverified", "deferred_post_v2_0_0"]
+          },
+          "allowed_side_effects": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "forbidden_side_effects": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "observable_output": {
+            "type": "object",
+            "properties": {
+              "stdout_contains": { "type": "array", "items": { "type": "string" } },
+              "stdout_not_contains": { "type": "array", "items": { "type": "string" } },
+              "stderr_contains": { "type": "array", "items": { "type": "string" } },
+              "stderr_not_contains": { "type": "array", "items": { "type": "string" } },
+              "no_unredacted_secrets": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          },
+          "post_state": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "rerun_result": {
+            "type": ["object", "null"],
+            "properties": {
+              "expected_exit": { "type": "integer" },
+              "idempotent": { "type": "boolean" },
+              "notes": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_version": "2.0.0",
+  "contract_version": "2.0.0",
+  "description": "Airgosbx dev2 Scheme B modular release bundle, manifest, app/current.kv, and launcher verification contract.",
+  "packaging": {
+    "sole_build_environment": "github_actions_linux",
+    "reproducible_flags": {
+      "sort_locale": "LC_ALL=C",
+      "tar": ["--sort=name", "--mtime=@0", "--owner=0", "--group=0", "--numeric-owner"],
+      "gzip": ["-n"]
+    },
+    "archive_name_pattern": "^airgosbx-v2\\.[0-9]+\\.[0-9]+-[0-9]{6}(\\.[1-9][0-9]*)?-[0-9a-f]{7,12}\\.tar\\.gz$",
+    "external_checksum_suffix": ".sha256",
+    "must_not_modify_v1_root_script": "airgosbx.sh"
+  },
+  "archive_safety_rules": {
+    "extract_temp_dir_mode": "0700",
+    "reject_absolute_paths": true,
+    "reject_parent_traversal": true,
+    "reject_duplicate_members": true,
+    "reject_symlinks_and_hardlinks": true,
+    "allowed_member_types": ["regular_file", "directory"],
+    "tar_compatibility": ["gnu_tar", "busybox_tar"]
+  },
+  "required_bundle_entries": [
+    { "path": "launcher.sh", "type": "file", "mode": "0755" },
+    { "path": "main.sh", "type": "file", "mode": "0755" },
+    { "path": "modules.list", "type": "file", "mode": "0644" },
+    { "path": "manifest.sha256", "type": "file", "mode": "0644" },
+    { "path": "manifest.meta", "type": "file", "mode": "0644" },
+    { "path": "src", "type": "dir", "mode": "0755" },
+    { "path": "contracts", "type": "dir", "mode": "0755" }
+  ],
+  "forbidden_bundle_paths": [
+    "tests/",
+    "dev2/",
+    "OldVersion/",
+    "auditreports/",
+    "auditreport.md",
+    "AGENTS.md",
+    ".git/",
+    "dist/"
+  ],
+  "manifest_files": {
+    "manifest_sha256": {
+      "format": "Standard sha256sum -c format: <64-hex-lowercase>  <relpath> (two spaces, LF, sorted LC_ALL=C).",
+      "excludes": ["manifest.sha256"],
+      "verification_command": "Single-process batch `sha256sum -c manifest.sha256` inside verified release dir; never per-file fork loops."
+    },
+    "manifest_meta": {
+      "format": "Tab-separated lines: <relpath>\\t<file|dir>\\t<octal_mode> (LF, sorted LC_ALL=C).",
+      "verifies": ["expected_type", "expected_mode", "non_symlink", "uid_0", "no_group_or_other_write"]
+    },
+    "modules_list": {
+      "format": "Ordered newline-delimited relative paths under src/ (LF, comments # allowed); main.sh sources each once by absolute path.",
+      "lazy_loaded_optional_modules": ["src/cli/tui.sh"],
+      "rules": [
+        "Reject missing, duplicate, cyclic, or undeclared modules.",
+        "Never scan directories dynamically or load modules across release directories.",
+        "Never fetch missing modules over the network at runtime."
+      ]
+    }
+  },
+  "state_files": {
+    "app_current_kv": {
+      "path": "app/current.kv",
+      "kv1_schema": "app_current",
+      "kv1_version": 1,
+      "required_keys": [
+        "release_id",
+        "version",
+        "contract_version",
+        "launcher_compat",
+        "updated_at"
+      ],
+      "optional_keys": [
+        "previous_release_id"
+      ],
+      "release_id_regex": "^v2\\.[0-9]+\\.[0-9]+-[0-9]{6}(\\.[1-9][0-9]*)?-[0-9a-f]{7,12}$"
+    },
+    "app_pending_switch_kv": {
+      "path": "app/pending-switch.kv",
+      "kv1_schema": "app_pending_switch",
+      "kv1_version": 1,
+      "required_keys": [
+        "from_release_id",
+        "to_release_id",
+        "started_at"
+      ]
+    }
+  },
+  "launcher_protocol": {
+    "lockless_non_root_subcommands": ["version", "help", "vars", "cmds", "schema"],
+    "daily_integrity_check": {
+      "default_mode": "single_process_batch_sha256sum_c",
+      "mandatory_always_for": ["install", "update", "mutations", "doctor"],
+      "p2_1c_vps_latency_threshold_ms": 150,
+      "fallback_if_over_threshold": "Downgrade read-only queries (status/list) only to structure+manifest index check; keep full batch sha256sum -c mandatory for install, update, mutations, and doctor."
+    },
+    "update_selfcheck_protocol": {
+      "entrypoint": "<new_release_dir>/main.sh __selfcheck",
+      "close_lock_fd": "8>&-",
+      "must_not_reenter_launcher": true,
+      "must_be_read_only": true,
+      "checks": ["version_format", "contract_compatibility", "required_routes", "manifest_integrity"],
+      "on_failure": "Atomically switch app/current.kv back to verified compatible previous_release_id and remove pending-switch.kv."
+    },
+    "retained_releases": 2
+  }
+}
