@@ -721,6 +721,13 @@ EOF_XR
   install_mock_ufw
   PATH="${MOCK_BIN}:${PATH}"
 
+  # Inactive UFW is a successful query and must not cause rule changes.
+  printf 'inactive\n' > "${MOCK_STATE}/ufw.status"
+  run agsbx_fw_ufw_ensure_rule 'mieru' '21000:21005/udp' 'Airgosbx-Mieru'
+  [ "$status" -eq 0 ]
+  [ ! -s "${MOCK_STATE}/ufw.added" ]
+  printf 'active\n' > "${MOCK_STATE}/ufw.status"
+
   # 2A. UFW query failure must fail closed (never silently skip; #25)
   touch "${MOCK_STATE}/ufw.fail_query"
   run agsbx_fw_ufw_ensure_rule 'mieru' '21000:21005/udp' 'Airgosbx-Mieru'

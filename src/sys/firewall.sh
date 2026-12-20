@@ -613,23 +613,16 @@ agsbx_fw_restore_hops_from_state() {
 # Tri-state UFW status: 0=active, 1=not installed or inactive, 2=query error
 agsbx_fw_ufw_is_active() {
   local output='' first_line=''
+  local status_re='^status:[[:blank:]]*(active|inactive)([[:blank:]]|$)'
 
   command -v ufw >/dev/null 2>&1 || return "${AGSBX_TRI_NO:-1}"
   output=$(LC_ALL=C ufw status 2>/dev/null) || return "${AGSBX_TRI_ERR:-2}"
-  first_line=$(printf '%s\n' "$output" | LC_ALL=C awk 'NR == 1 { print; exit }')
-  case "$(agsbx_to_lower "$first_line")" in
-    status:*active*)
-      if printf '%s\n' "$first_line" | LC_ALL=C awk 'tolower($0) ~ /^status:[ \t]*active([ \t]|$)/ { ok=1 } END { exit ok ? 0 : 1 }'; then
-        return "${AGSBX_TRI_YES:-0}"
-      fi
-      ;;
-    status:*inactive*)
-      if printf '%s\n' "$first_line" | LC_ALL=C awk 'tolower($0) ~ /^status:[ \t]*inactive([ \t]|$)/ { ok=1 } END { exit ok ? 0 : 1 }'; then
-        return "${AGSBX_TRI_NO:-1}"
-      fi
-      ;;
-  esac
-  return "${AGSBX_TRI_ERR:-2}"
+  first_line=$(agsbx_to_lower "${output%%$'\n'*}") || return "${AGSBX_TRI_ERR:-2}"
+  [[ "$first_line" =~ $status_re ]] || return "${AGSBX_TRI_ERR:-2}"
+  if [ "${BASH_REMATCH[1]}" = 'active' ]; then
+    return "${AGSBX_TRI_YES:-0}"
+  fi
+  return "${AGSBX_TRI_NO:-1}"
 }
 
 # Tri-state check whether <rule> (e.g. 20000:20010/udp or 8443/tcp) is currently allowed in UFW.
