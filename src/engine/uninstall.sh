@@ -117,7 +117,7 @@ _agsbx_uninst_teardown_services_and_cron() {
 
   # Remove only Airgosbx-managed crontab lines (#07), preserving all external user entries
   if command -v crontab >/dev/null 2>&1; then
-    agsbx_cron_remove_all || cron_rc=$?
+    agsbx_cron_remove 'all' || cron_rc=$?
     if [ "$cron_rc" -ne 0 ]; then
       agsbx_log_err "uninstall: failed cleaning managed crontab lines (rc=${cron_rc})"
       fail_cnt=$(( fail_cnt + 1 ))

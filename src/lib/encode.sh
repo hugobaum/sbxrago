@@ -76,7 +76,7 @@ agsbx_enc_b64_str() {
 
 # Raw Base64URL encoder without padding (reads stdin)
 agsbx_enc_b64url_raw() {
-  agsbx_enc_b64_raw | LC_ALL=C tr '+/' '-_' | LC_ALL=C tr -d '='
+  agsbx_enc_b64_raw | LC_ALL=C tr '/+' '_-' | LC_ALL=C tr -d '='
 }
 
 _agsbx_probe_base64_dec_flag() {

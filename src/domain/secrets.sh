@@ -143,14 +143,14 @@ agsbx_secrets_valid_short_id() {
 # Normalize base64 or base64url key to unpadded base64url for canonical comparison
 _agsbx_secrets_norm_b64url() {
   local raw="${1:-}"
-  printf '%s' "$raw" | LC_ALL=C tr '+/' '-_' | LC_ALL=C tr -d '=\r\n'
+  printf '%s' "$raw" | LC_ALL=C tr '/+' '_-' | LC_ALL=C tr -d '=\r\n'
 }
 
 # Decode base64url or standard base64 string to exact raw bytes on stdout
 _agsbx_secrets_b64url_decode_raw() {
   local raw="${1:-}"
   local std rem
-  std=$(printf '%s' "$raw" | LC_ALL=C tr '-_' '+/' | LC_ALL=C tr -d ' \t\r\n')
+  std=$(printf '%s' "$raw" | LC_ALL=C tr '_-' '/+' | LC_ALL=C tr -d ' \t\r\n')
   rem=$(( ${#std} % 4 ))
   case "$rem" in
     0) ;;

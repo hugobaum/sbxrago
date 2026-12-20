@@ -322,8 +322,8 @@ EOF
     exec 9>>"$fake_lock"
     flock -s 9
     printf 'LOCKED\n' > "${TEST_TMPDIR}/lock_ready"
-    sleep 15
-  ) &
+    exec sleep 15
+  ) >/dev/null 2>&1 3>&- &
   holder_pid=$!
   local wait_i=0
   while [ ! -f "${TEST_TMPDIR}/lock_ready" ] && [ "$wait_i" -lt 30 ]; do
@@ -493,7 +493,7 @@ EOF
   [ "$status" -eq 2 ]
 
   # Untrusted non-allowlist bundle host must be rejected (exit 3)
-  run env AGSBX_ROOT="$fake_root" AGSBX_LOCK_FILE="$fake_lock" \
+  run env PATH="${MOCK_BIN}:${PATH}" AGSBX_ROOT="$fake_root" AGSBX_LOCK_FILE="$fake_lock" \
     AGSBX_BUNDLE_URL="https://evil.example.com/airgosbx-v2.0.0-261219.1-bbbb222.tar.gz" \
     "$fake_launcher" update
   [ "$status" -eq 3 ]

@@ -64,7 +64,7 @@ agsbx_tx_generate_id() {
   local op="${1:-custom}"
   local stamp hex tag
   stamp=$(LC_ALL=C date -u '+%Y%m%dT%H%M%SZ' 2>/dev/null) || stamp='19700101T000000Z'
-  tag=$(printf '%s' "$op" | LC_ALL=C tr '_A-Z' '-a-z' | LC_ALL=C tr -cd 'a-z0-9-')
+  tag=$(printf '%s' "$op" | LC_ALL=C tr 'A-Z_' 'a-z-' | LC_ALL=C tr -cd 'a-z0-9-')
   tag="${tag:0:12}"
   [ -n "$tag" ] || tag='tx'
   printf -v hex '%02x%02x%02x%02x' $(( RANDOM % 256 )) $(( RANDOM % 256 )) $(( RANDOM % 256 )) $(( RANDOM % 256 ))

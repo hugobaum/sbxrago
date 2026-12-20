@@ -558,7 +558,7 @@ EOF_DEPLOY_CONFLICTS
       [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
       return "$rc"
     }
-    agsbx_sc_stage_candidate 'xray' 'install' 'latest' '' "$sc_dir" || sc_rc=$?
+    agsbx_sc_stage_candidate 'xray' 'latest' "$sc_dir" 'install' '' || sc_rc=$?
     if [ "$sc_rc" -ne 0 ]; then
       agsbx_tx_abort 'stage_xray_binary_failed' "$sc_rc" || rc=$?
       [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release

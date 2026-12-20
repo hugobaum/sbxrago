@@ -60,7 +60,7 @@ VLEOF
   x25519)
     if [ "\${2:-}" = '-i' ] && [ -n "\${3:-}" ]; then
       priv="\$3"
-      std=\$(printf '%s' "\$priv" | tr '-_' '+/' | tr -d ' \t\r\n')
+      std=\$(printf '%s' "\$priv" | tr '_-' '/+' | tr -d ' \t\r\n')
       rem=\$(( \${#std} % 4 ))
       [ "\$rem" -eq 2 ] && std="\${std}=="
       [ "\$rem" -eq 3 ] && std="\${std}="
@@ -71,7 +71,7 @@ VLEOF
         printf '%s' "\$std" | base64 -d
       } > "\$tmp_p"
       openssl pkey -inform DER -in "\$tmp_p" -pubout -outform DER -out "\$tmp_u" 2>/dev/null
-      pub=\$(dd if="\$tmp_u" bs=1 skip=12 2>/dev/null | base64 | tr -d '\r\n' | tr '+/' '-_' | tr -d '=')
+      pub=\$(dd if="\$tmp_u" bs=1 skip=12 2>/dev/null | base64 | tr -d '\r\n' | tr '/+' '_-' | tr -d '=')
       rm -f -- "\$tmp_p" "\$tmp_u"
       printf 'PrivateKey: %s\nPassword: %s\n' "\$priv" "\$pub"
       exit 0
@@ -80,8 +80,8 @@ VLEOF
     tmp_u=\$(mktemp "${TEST_TMPDIR}/.mx-u.XXXXXX")
     openssl genpkey -algorithm X25519 -outform DER -out "\$tmp_d" 2>/dev/null
     openssl pkey -inform DER -in "\$tmp_d" -pubout -outform DER -out "\$tmp_u" 2>/dev/null
-    priv=\$(dd if="\$tmp_d" bs=1 skip=16 2>/dev/null | base64 | tr -d '\r\n' | tr '+/' '-_' | tr -d '=')
-    pub=\$(dd if="\$tmp_u" bs=1 skip=12 2>/dev/null | base64 | tr -d '\r\n' | tr '+/' '-_' | tr -d '=')
+    priv=\$(dd if="\$tmp_d" bs=1 skip=16 2>/dev/null | base64 | tr -d '\r\n' | tr '/+' '_-' | tr -d '=')
+    pub=\$(dd if="\$tmp_u" bs=1 skip=12 2>/dev/null | base64 | tr -d '\r\n' | tr '/+' '_-' | tr -d '=')
     rm -f -- "\$tmp_d" "\$tmp_u"
     printf 'PrivateKey: %s\nPassword: %s\n' "\$priv" "\$pub"
     exit 0
