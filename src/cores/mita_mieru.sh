@@ -148,13 +148,13 @@ agsbx_core_mita_rpc_status() {
     return 2
   fi
   case "$out" in
+    *'NOT RUNNING'*|*'not running'*|*'NOT_RUNNING'*|*'not_running'*|*IDLE*|*STOPPED*|*stopped*)
+      printf 'IDLE\n'
+      return 1
+      ;;
     *RUNNING*)
       printf 'RUNNING\n'
       return 0
-      ;;
-    *IDLE*|*STOPPED*|*'NOT RUNNING'*|*'not running'*|*stopped*)
-      printf 'IDLE\n'
-      return 1
       ;;
     *)
       printf 'UNKNOWN\n'
@@ -775,9 +775,17 @@ agsbx_core_mita_render() {
   esac
   _agsbx_kv_get_into SPEC 'mieru.mtu' mtu || mtu='1400'
   _agsbx_kv_get_into SPEC 'mieru.unlock' munlock || munlock='no'
-  [ "$munlock" = 'yes' ] || [ "$munlock" = 'true' ] && unlock='true' || unlock='false'
+  if [ "$munlock" = 'yes' ] || [ "$munlock" = 'true' ]; then
+    unlock='true'
+  else
+    unlock='false'
+  fi
   _agsbx_kv_get_into SPEC 'mieru.hint' mhint || mhint='no'
-  [ "$mhint" = 'yes' ] || [ "$mhint" = 'true' ] && hint='true' || hint='false'
+  if [ "$mhint" = 'yes' ] || [ "$mhint" = 'true' ]; then
+    hint='true'
+  else
+    hint='false'
+  fi
   _agsbx_kv_get_into SPEC 'mieru.idle' idle || idle=''
   _agsbx_kv_get_into PLAN 'range.mieru' prange || prange=''
   _agsbx_kv_get_into PLAN 'port.mieru' port || port=''

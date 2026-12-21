@@ -540,7 +540,7 @@ agsbx_cert_import_from_caddy() {
   pair=$(agsbx_cert_find_caddy_pair "$storage_dir" "$domain") || return 1
   crt_p="${pair%%	*}"
   key_p="${pair#*	}"
-  agsbx_cert_create_generation "$certs_dir" "$crt_p" "$key_p" 'caddy' 'caddy' "$domain" "$domain" "$out_ns" "$prev_gen"
+  agsbx_cert_create_generation "$certs_dir" "$crt_p" "$key_p" 'caddy' 'caddy' "$domain" "$out_ns" "$prev_gen" "$domain"
 }
 
 # Materialize staged certificate for deploy/rep according to CERT_PLAN.

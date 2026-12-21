@@ -725,9 +725,17 @@ agsbx_engine_deploy_run() {
       *)                         mieru_hs='HANDSHAKE_STANDARD' ;;
     esac
     _agsbx_kv_get_into SPEC 'mieru.unlock' raw_munlock || raw_munlock='no'
-    [ "$raw_munlock" = 'yes' ] || [ "$raw_munlock" = 'true' ] && mieru_unlock='true' || mieru_unlock='false'
+    if [ "$raw_munlock" = 'yes' ] || [ "$raw_munlock" = 'true' ]; then
+      mieru_unlock='true'
+    else
+      mieru_unlock='false'
+    fi
     _agsbx_kv_get_into SPEC 'mieru.hint' raw_mhint || raw_mhint='no'
-    [ "$raw_mhint" = 'yes' ] || [ "$raw_mhint" = 'true' ] && mieru_hint='true' || mieru_hint='false'
+    if [ "$raw_mhint" = 'yes' ] || [ "$raw_mhint" = 'true' ]; then
+      mieru_hint='true'
+    else
+      mieru_hint='false'
+    fi
     _agsbx_kv_get_into SPEC 'mieru.idle' mieru_idle || mieru_idle=''
   fi
 
@@ -1376,7 +1384,7 @@ EOF_DEPLOY_CONFLICTS
     }
 
   agsbx_kv_clear DEPLOY_STG_VER || true
-  agsbx_kv_set DEPLOY_STG_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261220.5)}" || true
+  agsbx_kv_set DEPLOY_STG_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261221)}" || true
   agsbx_kv_set DEPLOY_STG_VER 'contract_version' "${AGSBX_CONTRACT_VERSION:-2.0.0}" || true
   [ -z "$xray_ver" ] || agsbx_kv_set DEPLOY_STG_VER 'xray_version' "$xray_ver" || true
   [ -z "$sb_ver" ] || agsbx_kv_set DEPLOY_STG_VER 'singbox_version' "$sb_ver" || true

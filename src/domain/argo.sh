@@ -201,7 +201,7 @@ agsbx_argo_write_state() {
 # 3. Atomically updates state/argo.kv and state/deployment.kv (`argo_domain`).
 # 4. Re-renders export/jh.txt via L5 exporter (and P5 subscription refresh hook if loaded).
 agsbx_argo_sync_temp_domain() {
-  local log_file="${1:-${AGSBX_DIR_LOGS:-}/cloudflared.log}"
+  local log_file="${AGSBX_DIR_LOGS:-}/cloudflared.log"
   local argo_kv="${AGSBX_FILE_STATE_ARGO:-}"
   local deploy_kv="${AGSBX_FILE_STATE_DEPLOY:-}"
   local mode='' target='' ocore='' oport='' old_dom='' new_dom=''

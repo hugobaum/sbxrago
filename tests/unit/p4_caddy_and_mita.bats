@@ -32,6 +32,7 @@ load_all_modules() {
   AGSBX_MITA_VAR_RUN_DIR="${TEST_TMPDIR}/var_run_mita"
   AGSBX_MITA_LEGACY_SOCK="${TEST_TMPDIR}/var_run_mita.sock"
   AGSBX_MITA_PKG_FMT='deb'
+  AGSBX_TRUST_CAFILE="${CA_DIR}/ca.crt"
   mkdir -p "$AGSBX_SYSTEMD_UNIT_DIR" "$AGSBX_MITA_ETC_DIR" "$AGSBX_MITA_VAR_LIB_DIR" "$AGSBX_MITA_VAR_RUN_DIR"
   agsbx_paths_init "${TEST_TMPDIR}/root"
   mkdir -p "${AGSBX_DIR_TX}"
@@ -43,7 +44,8 @@ setup() {
   chmod 0700 -- "$TEST_TMPDIR"
   MOCK_STATE="${TEST_TMPDIR}/mock_state"
   MOCK_BIN="${TEST_TMPDIR}/mock_bin"
-  mkdir -p "$MOCK_STATE" "$MOCK_BIN"
+  CA_DIR="${TEST_TMPDIR}/ca"
+  mkdir -p "$MOCK_STATE" "$MOCK_BIN" "$CA_DIR"
 }
 
 teardown() {
@@ -91,19 +93,44 @@ EOF
   chmod 0700 "$dest"
 }
 
+make_test_ca() {
+  openssl ecparam -genkey -name prime256v1 -out "${CA_DIR}/ca.key" 2>/dev/null
+  chmod 0600 -- "${CA_DIR}/ca.key"
+  cat > "${CA_DIR}/ca.cnf" <<'EOF'
+[req]
+distinguished_name = dn
+x509_extensions = v3_ca
+prompt = no
+[dn]
+CN = Airgosbx P4 CI Test Root CA
+[v3_ca]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+EOF
+  openssl req -new -x509 -days 365 -key "${CA_DIR}/ca.key" -out "${CA_DIR}/ca.crt" \
+    -config "${CA_DIR}/ca.cnf" 2>/dev/null
+}
+
 generate_caddy_tls_pair() {
   local domain="${1:-}"
   local storage_dir="${2:-}"
   local serial="${3:-1001}"
   local cdir="${storage_dir}/certificates/acme-v02.api.letsencrypt.org-directory/${domain}"
   mkdir -p "$cdir"
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
-    -nodes -days 30 -set_serial "$serial" \
-    -subj "/CN=${domain}" \
-    -addext "subjectAltName=DNS:${domain}" \
-    -keyout "${cdir}/${domain}.key" \
-    -out "${cdir}/${domain}.crt" >/dev/null 2>&1
+  openssl ecparam -genkey -name prime256v1 -out "${cdir}/${domain}.key" 2>/dev/null
+  chmod 0600 -- "${cdir}/${domain}.key"
+  openssl req -new -key "${cdir}/${domain}.key" -subj "/CN=${domain}" -out "${cdir}/${domain}.csr" 2>/dev/null
+  cat > "${cdir}/${domain}.ext" <<EOF
+basicConstraints = CA:FALSE
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:${domain}
+EOF
+  openssl x509 -req -in "${cdir}/${domain}.csr" -CA "${CA_DIR}/ca.crt" -CAkey "${CA_DIR}/ca.key" \
+    -set_serial "$serial" -out "${cdir}/${domain}.crt" -days 30 -extfile "${cdir}/${domain}.ext" >/dev/null 2>&1
   chmod 0600 -- "${cdir}/${domain}.key" "${cdir}/${domain}.crt"
+  rm -f -- "${cdir}/${domain}.csr" "${cdir}/${domain}.ext"
 }
 
 # Install stateful host mocks for Caddy, Sing-box, Mita (dpkg/dpkg-query/getent/userdel/groupdel/ufw/systemctl/ss/crontab)
@@ -333,11 +360,14 @@ case "\$cmd" in
       cdir="\${root_dir}/certs/caddy/certificates/acme-v02.api.letsencrypt.org-directory/\${dom}"
       if [ ! -f "\${cdir}/\${dom}.crt" ]; then
         mkdir -p "\$cdir"
-        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
-          -nodes -days 30 -set_serial 2001 \
-          -subj "/CN=\${dom}" -addext "subjectAltName=DNS:\${dom}" \
-          -keyout "\${cdir}/\${dom}.key" -out "\${cdir}/\${dom}.crt" >/dev/null 2>&1
+        openssl ecparam -genkey -name prime256v1 -out "\${cdir}/\${dom}.key" 2>/dev/null
+        chmod 0600 -- "\${cdir}/\${dom}.key"
+        openssl req -new -key "\${cdir}/\${dom}.key" -subj "/CN=\${dom}" -out "\${cdir}/\${dom}.csr" 2>/dev/null
+        printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' "\$dom" > "\${cdir}/\${dom}.ext"
+        openssl x509 -req -in "\${cdir}/\${dom}.csr" -CA "${CA_DIR}/ca.crt" -CAkey "${CA_DIR}/ca.key" \
+          -set_serial 2001 -out "\${cdir}/\${dom}.crt" -days 30 -extfile "\${cdir}/\${dom}.ext" >/dev/null 2>&1
         chmod 0600 -- "\${cdir}/\${dom}.key" "\${cdir}/\${dom}.crt"
+        rm -f -- "\${cdir}/\${dom}.csr" "\${cdir}/\${dom}.ext"
       fi
     fi
     exit 0 ;;
@@ -449,6 +479,7 @@ EOF
   PATH="${MOCK_BIN}:${PATH}"
 
   # 1B. Shared Caddy Cert E2E (`naive` + `shypt`): Caddy starts first, issues cert, Sing-box imports immutable gen1
+  make_test_ca
   printf 'naive.example.test\n' > "${MOCK_STATE}/caddy_auto_cert_domain"
   printf '443:caddy:%s\n' "$$" > "${MOCK_STATE}/caddy_tcp_listeners"
   printf '443:caddy:%s\n' "$$" > "${MOCK_STATE}/caddy_udp_listeners"
@@ -474,7 +505,7 @@ EOF
   gen1=$(agsbx_kv_get C_ACT1 'generation')
   sha1=$(agsbx_kv_get C_ACT1 'sha256')
   [ "$(agsbx_kv_get C_ACT1 'source')" = 'caddy' ]
-  grep -q "${gen1}/fullchain.pem" "${AGSBX_DIR_CONFIG}/sing-box.json"
+  grep -q "${gen1}/cert.pem" "${AGSBX_DIR_CONFIG}/sing-box.json"
   grep -q '^naive+https://' "${AGSBX_DIR_EXPORT}/jh.txt"
   grep -q '^naive+quic://' "${AGSBX_DIR_EXPORT}/jh.txt"
   grep -q '^http2://' "${AGSBX_DIR_EXPORT}/jh.txt"
@@ -507,7 +538,7 @@ EOF
   sha2=$(agsbx_kv_get C_ACT2 'sha256')
   [ "$gen2" != "$gen1" ]
   [ "$sha2" != "$sha1" ]
-  grep -q "${gen2}/fullchain.pem" "${AGSBX_DIR_CONFIG}/sing-box.json"
+  grep -q "${gen2}/cert.pem" "${AGSBX_DIR_CONFIG}/sing-box.json"
   ! grep -q 'agsbx-caddy.service' "${MOCK_STATE}/systemctl.log"
 
   PATH="$saved_path"
@@ -739,7 +770,11 @@ EOF
   [ "$status" -eq 0 ]
   [ "$(agsbx_core_mita_installed_version deb)" = '3.40.0' ]
 
-  # 3A. R3-11: RPC UNKNOWN aborts upm with exit 3 BEFORE any download!
+  # 3A. R3-11: RPC NOT RUNNING must map to IDLE (rc=1, never RUNNING); UNKNOWN aborts upm (exit 3) BEFORE download!
+  printf 'The mita server is NOT RUNNING.\n' > "${MOCK_STATE}/mita.rpc_force"
+  run agsbx_core_mita_rpc_status
+  [ "$status" -eq 1 ]
+  [ "$output" = 'IDLE' ]
   printf 'UNKNOWN_FAIL\n' > "${MOCK_STATE}/mita.rpc_force"
   : > "${MOCK_STATE}/asset_dl.log"
   run agsbx_engine_upgrade_core upm '3.41.0'
