@@ -65,7 +65,7 @@ _agsbx_sec_normalize_wg_key() {
 # Validate WireGuard reserved bytes (`b1,b2,b3` or 3-byte base64) -> prints canonical "b1,b2,b3"
 _agsbx_sec_normalize_wg_reserved() {
   local raw="${1:-}"
-  local a='' b='' c='' extra='' octs='' n=0
+  local a='' b='' c='' extra=''
   local re_dec='^[0-9]{1,3}$'
 
   if [ -z "$raw" ]; then
@@ -88,18 +88,26 @@ EOF_WG_RES
       ;;
   esac
 
-  octs=$(printf '%s' "$raw" | agsbx_dec_b64_compat 2>/dev/null | LC_ALL=C od -v -An -t u1 2>/dev/null) || return 1
-  local vals='' tok=''
-  for tok in $octs; do
-    n=$(( n + 1 ))
-    if ! [[ "$tok" =~ $re_dec ]] || [ "$(( 10#$tok ))" -gt 255 ]; then
-      return 1
-    fi
-    vals="${vals}${vals:+,}$(( 10#$tok ))"
-  done
-  [ "$n" -eq 3 ] || return 1
-  printf '%s\n' "$vals"
-  return 0
+  printf '%s\n' "$raw" | LC_ALL=C awk '
+    BEGIN {
+      alph = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+      for (i = 0; i < 64; i++) b64[substr(alph, i + 1, 1)] = i
+    }
+    { s = s $0 }
+    END {
+      gsub(/[ \t\r\n]/, "", s)
+      gsub(/-/, "+", s)
+      gsub(/_/, "/", s)
+      if (length(s) != 4) exit 1
+      for (i = 1; i <= 4; i++) {
+        c = substr(s, i, 1)
+        if (!(c in b64)) exit 1
+        v[i] = b64[c]
+      }
+      n = v[1] * 262144 + v[2] * 4096 + v[3] * 64 + v[4]
+      printf "%d,%d,%d\n", int(n / 65536), int((n % 65536) / 256), n % 256
+    }
+  '
 }
 
 # Validate comma-separated CIDR list (IPv4/0..32 or IPv6/0..128)
@@ -225,6 +233,7 @@ _agsbx_sec_parse_query() {
     dv=$(agsbx_dec_uri_component "$rv") || return 2
     lk=$(agsbx_to_lower "$dk") || return 2
     [[ "$lk" =~ $re_qkey ]] || return 2
+    lk="${lk//-/_}"
     rc_ctrl=0
     agsbx_str_has_ctrl "$dv" || rc_ctrl=$?
     [ "$rc_ctrl" -eq 1 ] || return 2
@@ -623,7 +632,7 @@ agsbx_sec_parse_url() {
             agsbx_log_err "unsupported Hysteria2 obfs type: ${obfs}"
             return "${AGSBX_EXIT_INPUT_ERR:-2}"
           fi
-          _agsbx_kv_get_into SEC_PARSE_Q 'q.obfs-password' obfs_pass || obfs_pass=''
+          _agsbx_kv_get_into SEC_PARSE_Q 'q.obfs_password' obfs_pass || obfs_pass=''
           if [ -z "$obfs_pass" ]; then
             agsbx_log_err "Hysteria2 obfs=salamander requires obfs-password"
             return "${AGSBX_EXIT_INPUT_ERR:-2}"
@@ -1206,7 +1215,7 @@ agsbx_sec_plan_and_stage() {
 agsbx_sec_bridge_requirement() {
   local IFS=$' \t\n'
   local source_core="${1:-any}"
-  local state_dir="${2:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local state_dir="${2:-${AGSBX_DIR_SECONDARY:-}}"
   local sec_dir="${3:-${AGSBX_DIR_SECRETS:-}}"
   local idx_file='' entries='' entry='' base='' groups='' g=''
   local need_xr='no' need_mita='no' need_naive='no' b_port='' n_port=''
@@ -1336,7 +1345,7 @@ EOF_SEC_ENT
 agsbx_sec_list_bridge_ports() {
   local IFS=$' \t\n'
   local source_core="${1:-any}"
-  local state_dir="${2:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local state_dir="${2:-${AGSBX_DIR_SECONDARY:-}}"
   local groups='' g='' xb='' mb='' nb='' bp='' np='' out=''
 
   agsbx_kv_load "${state_dir}/index.kv" SEC_LP_IDX 'secondary_index' 1 2>/dev/null || return 1
@@ -1377,7 +1386,7 @@ agsbx_sec_list_bridge_ports() {
 agsbx_sec_check_bridge_state() {
   local IFS=$' \t\n'
   local source_core="${1:-any}"
-  local state_dir="${2:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local state_dir="${2:-${AGSBX_DIR_SECONDARY:-}}"
   local sec_dir="${3:-${AGSBX_DIR_SECRETS:-}}"
   local req_rc=0 insp_rc=0 active_st='' main_pid='' ports='' p='' listen_rc=0
 
@@ -1431,7 +1440,7 @@ agsbx_sec_check_bridge_state() {
 # Bounded wait for Sing-box bridge listeners to come online after starting Sing-box
 agsbx_sec_wait_bridge_ready() {
   local source_core="${1:-any}"
-  local state_dir="${2:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local state_dir="${2:-${AGSBX_DIR_SECONDARY:-}}"
   local sec_dir="${3:-${AGSBX_DIR_SECRETS:-}}"
   local max_tries="${4:-${AGSBX_SEC_BRIDGE_WAIT_TRIES:-20}}"
   local sleep_sec="${AGSBX_SEC_BRIDGE_POLL_SLEEP:-0.2}"
@@ -1557,7 +1566,7 @@ _agsbx_sec_render_xray_stream() {
 # Args: $1=state_dir, $2=sec_dir
 agsbx_sec_render_xray_outbounds() {
   local IFS=$' \t\n'
-  local state_dir="${1:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local state_dir="${1:-${AGSBX_DIR_SECONDARY:-}}"
   local sec_dir="${2:-${AGSBX_DIR_SECRETS:-}}"
   local groups='' g='' xr_be='' scheme='' server='' port='' has_auth='' user='' pass=''
   local method='' uuid='' flow='' b_port='' b_user='' b_pass=''
@@ -1691,7 +1700,7 @@ agsbx_sec_render_xray_outbounds() {
 # Render Xray secondary routing rule JSON fragments (comma-separated objects, no trailing comma)
 agsbx_sec_render_xray_rules() {
   local IFS=$' \t\n'
-  local state_dir="${1:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local state_dir="${1:-${AGSBX_DIR_SECONDARY:-}}"
   local groups='' g='' xr_be='' xr_protos='' p='' tag='' tags_json='' net_mode='' out=''
 
   [ -f "${state_dir}/index.kv" ] || return 0
@@ -1729,7 +1738,7 @@ agsbx_sec_render_xray_rules() {
 # Render Sing-box bridge/sidecar loopback inbounds (SOCKS5 for Xray/Mita bridges, HTTP for Naive sidecar)
 agsbx_sec_render_singbox_inbounds() {
   local IFS=$' \t\n'
-  local state_dir="${1:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local state_dir="${1:-${AGSBX_DIR_SECONDARY:-}}"
   local sec_dir="${2:-${AGSBX_DIR_SECRETS:-}}"
   local groups='' g='' xb='' mb='' nb='' b_port='' b_user='' b_pass='' n_port='' n_user='' n_pass=''
   local e_u='' e_p='' out=''
@@ -1821,7 +1830,7 @@ _agsbx_sec_render_singbox_tls() {
 # Check if any Sing-box secondary outbound uses a domain server (needs DNS resolver)
 agsbx_sec_singbox_needs_dns() {
   local IFS=$' \t\n'
-  local state_dir="${1:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local state_dir="${1:-${AGSBX_DIR_SECONDARY:-}}"
   local groups='' g='' sb_be='' xb='' mb='' nb='' srv=''
 
   [ -f "${state_dir}/index.kv" ] || return 1
@@ -1848,7 +1857,7 @@ agsbx_sec_singbox_needs_dns() {
 # Args: $1=state_dir, $2=domain_strategy(prefer_ipv4|...)
 agsbx_sec_render_singbox_outbounds() {
   local IFS=$' \t\n'
-  local state_dir="${1:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local state_dir="${1:-${AGSBX_DIR_SECONDARY:-}}"
   local strat="${2:-prefer_ipv4}"
   local groups='' g='' sb_be='' xb='' mb='' nb='' scheme='' server='' port=''
   local has_auth='' user='' pass='' method='' uot='' uuid='' flow='' tls_en=''
@@ -1984,7 +1993,7 @@ agsbx_sec_render_singbox_outbounds() {
 # Render Sing-box top-level `endpoints` entries for WireGuard secondary groups
 agsbx_sec_render_singbox_endpoints() {
   local IFS=$' \t\n'
-  local state_dir="${1:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local state_dir="${1:-${AGSBX_DIR_SECONDARY:-}}"
   local strat="${2:-prefer_ipv4}"
   local groups='' g='' sb_be='' xb='' mb='' nb='' scheme='' server='' port=''
   local wg_priv='' wg_pub='' wg_psk='' wg_addr='' wg_mtu='' wg_res='' wg_all='' wg_ka=''
@@ -2045,7 +2054,7 @@ agsbx_sec_render_singbox_endpoints() {
 # Render Sing-box secondary route rules (placed before direct/WARP catch-all)
 agsbx_sec_render_singbox_rules() {
   local IFS=$' \t\n'
-  local state_dir="${1:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local state_dir="${1:-${AGSBX_DIR_SECONDARY:-}}"
   local strat="${2:-prefer_ipv4}"
   local groups='' g='' sb_be='' xb='' mb='' nb='' sb_protos='' p='' tag=''
   local tags_json='' all_tags='' scheme='' net_mode='' e_strat='' out=''
@@ -2110,7 +2119,7 @@ agsbx_sec_render_singbox_rules() {
 # Render Mita `egress` JSON object (or nothing if Mieru does not use secondary proxy)
 agsbx_sec_render_mita_egress() {
   local IFS=$' \t\n'
-  local state_dir="${1:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local state_dir="${1:-${AGSBX_DIR_SECONDARY:-}}"
   local sec_dir="${2:-${AGSBX_DIR_SECRETS:-}}"
   local groups='' g='' mb='' host='' port='' user='' pass='' auth=''
   local e_host='' e_u='' e_p=''

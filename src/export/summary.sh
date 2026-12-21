@@ -51,7 +51,7 @@ agsbx_summary_print_redacted() {
     tuning_st='present'
   fi
 
-  printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261219)}" "$takeover_st" "$op_label"
+  printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261221.1)}" "$takeover_st" "$op_label"
   printf 'Host: os=%s arch=%s init=%s  |  App: %s (%s)  |  Sys-Tuning: %s\n' \
     "$os_name" "$arch" "$init_be" "$app_st" "${AGSBX_ACTIVE_RELEASE_ID:-source_tree}" "$tuning_st"
 
@@ -90,15 +90,15 @@ agsbx_summary_print_redacted() {
       printf 'WARP: rule=%s\n' "$warp_r"
     fi
 
-    if [ -d "${AGSBX_DIR_STATE_SECONDARY:-}" ] && [ ! -L "${AGSBX_DIR_STATE_SECONDARY:-}" ]; then
-      if [ -f "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ] && [ ! -L "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ]; then
-        if agsbx_kv_load "${AGSBX_DIR_STATE_SECONDARY}/index.kv" SUM_SEC 'secondary_index' 1 2>/dev/null; then
+    if [ -d "${AGSBX_DIR_SECONDARY:-}" ] && [ ! -L "${AGSBX_DIR_SECONDARY:-}" ]; then
+      if [ -f "${AGSBX_DIR_SECONDARY}/index.kv" ] && [ ! -L "${AGSBX_DIR_SECONDARY}/index.kv" ]; then
+        if agsbx_kv_load "${AGSBX_DIR_SECONDARY}/index.kv" SUM_SEC 'secondary_index' 1 2>/dev/null; then
           local sec_grps='' sec_br='no' sec_rc=0
           _agsbx_kv_get_into SUM_SEC 'groups' sec_grps || sec_grps=''
           _agsbx_kv_get_into SUM_SEC 'needs_singbox' sec_br || sec_br='no'
           printf 'Secondary: groups=[%s] singbox_bridge=%s\n' "$sec_grps" "$sec_br"
           if declare -F agsbx_sec_check_bridge_state >/dev/null 2>&1; then
-            agsbx_sec_check_bridge_state any "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_SECRETS}" 2>/dev/null || sec_rc=$?
+            agsbx_sec_check_bridge_state any "${AGSBX_DIR_SECONDARY}" "${AGSBX_DIR_SECRETS}" 2>/dev/null || sec_rc=$?
             if [ "$sec_rc" -eq 2 ]; then
               agsbx_log_warn "secondary Sing-box bridge dependency unhealthy or corrupt (#36)"
             fi

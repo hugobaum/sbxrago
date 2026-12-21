@@ -717,6 +717,10 @@ agsbx_sc_stage_candidate() {
   else
     arch=$(agsbx_sys_normalize_arch "$arch") || return $?
   fi
+  if [ "$comp" = 'caddy_dl' ] && [ "$arch" != 'amd64' ]; then
+    agsbx_log_err "prebuilt caddy-forwardproxy-naive is amd64-only (arch=${arch}; use naivebuild=build)"
+    return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+  fi
   if [ "$comp" = 'mita' ] && [ -z "$pkg_fmt" ]; then
     pkg_fmt=$(agsbx_sys_pkg_format '' 2>/dev/null) || pkg_fmt='none'
   fi

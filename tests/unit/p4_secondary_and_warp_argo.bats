@@ -204,7 +204,7 @@ case "\$cmd" in
     unit="\${1:-}"
     printf 'active\n' > "\${state_dir}/act.\${unit}"
     printf '%s %s\n' "\$cmd" "\$unit" >> "\${state_dir}/systemctl.log"
-    if [ "\$unit" = 'agsbx-cloudflared.service' ] && [ -f "\${state_dir}/argo_next_domain" ]; then
+    if [ "\$unit" = 'agsbx-argo.service' ] && [ -f "\${state_dir}/argo_next_domain" ]; then
       dom=\$(cat "\${state_dir}/argo_next_domain")
       if [ -n "\$dom" ]; then
         mkdir -p "\${root_dir}/logs"
@@ -351,6 +351,7 @@ EOF
   agsbx_sec_parse_url "hy2://hy-pass@198.51.100.14:8443?sni=hy.example.test&obfs=salamander&obfs-password=obfs-key&mport=20000-20010" P_HY
   [ "$(agsbx_kv_get P_HY 'scheme')" = 'hysteria2' ]
   [ "$(agsbx_kv_get P_HY 'obfs')" = 'salamander' ]
+  [ "$(agsbx_kv_get P_HY 'obfs_pass')" = 'obfs-key' ]
   [ "$(agsbx_kv_get P_HY 'mport')" = '20000-20010' ]
 
   # 7. WireGuard (32B keys + CIDR + 3-byte reserved + mtu=1280)
@@ -411,8 +412,8 @@ EOF
   agsbx_kv_load "${AGSBX_FILE_STATE_DEPLOY}" DEP_SEC 'deployment' 1
   [[ " $(agsbx_kv_get DEP_SEC 'cores') " == *' singbox '* ]]
   [[ " $(agsbx_kv_get DEP_SEC 'cores') " == *' xray '* ]]
-  [ -f "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ]
-  [ -f "${AGSBX_DIR_STATE_SECONDARY}/b1.kv" ]
+  [ -f "${AGSBX_DIR_SECONDARY}/index.kv" ]
+  [ -f "${AGSBX_DIR_SECONDARY}/b1.kv" ]
   [ -f "${AGSBX_FILE_SECRET_SEC_BRIDGES}" ]
 
   # Allocated bridge port must be privileged (<1024) and outside reserved 22/53/80/443
@@ -442,26 +443,26 @@ EOF
 
   # #36 Tri-state fail-closed checks:
   # (a) Healthy bridge returns 0
-  run agsbx_sec_check_bridge_state xray "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_SECRETS}"
+  run agsbx_sec_check_bridge_state xray "${AGSBX_DIR_SECONDARY}" "${AGSBX_DIR_SECRETS}"
   [ "$status" -eq 0 ]
 
   # (b) Stopping Sing-box causes bridge check to return 2 AND blocks `agsbx start xray` (never silent direct!)
   printf 'inactive\n' > "${MOCK_STATE}/act.agsbx-singbox.service"
-  run agsbx_sec_check_bridge_state xray "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_SECRETS}"
+  run agsbx_sec_check_bridge_state xray "${AGSBX_DIR_SECONDARY}" "${AGSBX_DIR_SECRETS}"
   [ "$status" -eq 2 ]
   run agsbx_engine_service_ctl start xray
   [ "$status" -eq 3 ]
 
   # (c) Missing index.kv with orphan b1.kv returns 2 (corrupt state fail-closed!)
   printf 'active\n' > "${MOCK_STATE}/act.agsbx-singbox.service"
-  rm -f -- "${AGSBX_DIR_STATE_SECONDARY}/index.kv"
-  run agsbx_sec_bridge_requirement xray "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_SECRETS}"
+  rm -f -- "${AGSBX_DIR_SECONDARY}/index.kv"
+  run agsbx_sec_bridge_requirement xray "${AGSBX_DIR_SECONDARY}" "${AGSBX_DIR_SECRETS}"
   [ "$status" -eq 2 ]
 
   # Clean clear-deploy removes secondary state & secrets
   run agsbx_engine_uninstall_run clear-deploy
   [ "$status" -eq 0 ]
-  [ ! -e "${AGSBX_DIR_STATE_SECONDARY}/b1.kv" ]
+  [ ! -e "${AGSBX_DIR_SECONDARY}/b1.kv" ]
   [ ! -e "${AGSBX_FILE_SECRET_SEC_BRIDGES}" ]
 
   PATH="$saved_path"
@@ -497,6 +498,7 @@ done
 case "\$url" in
   https://api.cloudflareclient.com/v0a2158/reg)
     mode=\$(cat "${MOCK_STATE}/warp_mode")
+    printf '%s %s\n' "\$mode" "\$url" >> "${MOCK_STATE}/warp_curl.log"
     case "\$mode" in
       http403)
         printf 'HTTP/2 403\r\n\r\n' > "\$hdr"
@@ -523,21 +525,25 @@ EOF
   local saved_path="$PATH"
   PATH="${MOCK_BIN}:${PATH}"
 
-  # 3A. Non-200 HTTP failure aborts deploy (never degrades to direct!) and redacts response body
+  # 3A. Non-200 HTTP failure aborts deploy (exit 1; never degrades to direct!) and redacts response body
+  : > "${MOCK_STATE}/warp_curl.log"
   agsbx_opt_reset
   agsbx_opt_set vlpt '24445'
   agsbx_opt_set warp 'x'
   agsbx_opt_set showlinks 'n'
   agsbx_spec_normalize install
   run agsbx_engine_deploy_run install
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 1 ]
+  grep -q '^http403 ' "${MOCK_STATE}/warp_curl.log"
   [ ! -e "${AGSBX_FILE_INSTALL_JSON}" ]
   [[ "$output" != *'RAW_SECRET_BODY_403'* ]]
 
-  # 3B. Malformed 2-byte client_id aborts deploy and NEVER logs raw client_id ("QUI=")
+  # 3B. Malformed 2-byte client_id aborts deploy (exit 3) and NEVER logs raw client_id ("QUI=")
+  : > "${MOCK_STATE}/warp_curl.log"
   printf 'bad_cid\n' > "${MOCK_STATE}/warp_mode"
   run agsbx_engine_deploy_run install
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 3 ]
+  grep -q '^bad_cid ' "${MOCK_STATE}/warp_curl.log"
   [ ! -e "${AGSBX_FILE_INSTALL_JSON}" ]
   [[ "$output" != *'QUI='* ]]
 
@@ -627,8 +633,8 @@ EOF
 
   [ -f "${AGSBX_FILE_SECRET_ARGO_TOKEN}" ]
   [ "$(cat "${AGSBX_FILE_SECRET_ARGO_TOKEN}")" = 'super-secret-cf-tunnel-token' ]
-  grep -q -- '--token-file ' "${AGSBX_SYSTEMD_UNIT_DIR}/agsbx-cloudflared.service"
-  ! grep -q 'super-secret-cf-tunnel-token' "${AGSBX_SYSTEMD_UNIT_DIR}/agsbx-cloudflared.service"
+  grep -q -- '--token-file ' "${AGSBX_SYSTEMD_UNIT_DIR}/agsbx-argo.service"
+  ! grep -q 'super-secret-cf-tunnel-token' "${AGSBX_SYSTEMD_UNIT_DIR}/agsbx-argo.service"
   grep -q 'fixed.argo.test' "${AGSBX_DIR_EXPORT}/jh.txt"
 
   # 4C. Switch via `rep` to temporary Argo tunnel (`vwpt` + `argo=vwpt`) -> installs @reboot cron & writes alpha-one

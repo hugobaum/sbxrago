@@ -468,7 +468,7 @@ agsbx_core_xray_render() {
   local certs_dir="${7:-${AGSBX_DIR_CERTS:-}}"
   local certs_active_kv="${8:-}"
   local xdrive_client_out="${9:-}"
-  local sec_state_dir="${10:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local sec_state_dir="${10:-${AGSBX_DIR_SECONDARY:-}}"
   local warp_kv="${11:-${secrets_dir}/warp.kv}"
 
   local selected p resolved xray_protos='' unsupported=''
@@ -1381,7 +1381,7 @@ agsbx_core_xray_health() {
   local IFS=$' \t\n'
   local plan_ns="${1:-PLAN}"
   local protos="${2:-}"
-  local sec_state_dir="${3:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local sec_state_dir="${3:-${AGSBX_DIR_SECONDARY:-}}"
   local sec_dir="${4:-${AGSBX_DIR_SECRETS:-}}"
   local insp_rc=0 active_st main_pid starttime p resolved lcheck port listen_rc=0 br_rc=0
 

@@ -256,7 +256,7 @@ _agsbx_deploy_check_prewrite_types() {
   done
 
   for target in "${AGSBX_DIR_IP_POLICY}" "${AGSBX_DIR_PIDS}" "${AGSBX_DIR_SECRETS}/xray-profiles" \
-    "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_MITA_PKG_CACHE}" "${AGSBX_DIR_CERT_CADDY}"; do
+    "${AGSBX_DIR_SECONDARY}" "${AGSBX_DIR_MITA_PKG_CACHE}" "${AGSBX_DIR_CERT_CADDY}"; do
     if [ -L "$target" ] || { [ -e "$target" ] && [ ! -d "$target" ]; }; then
       agsbx_log_err "pre-write type gate failed: ${target} must be a directory (R3-24)"
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
@@ -633,8 +633,8 @@ agsbx_engine_deploy_run() {
       return "$rc"
     }
     agsbx_kv_load "${AGSBX_FILE_STATE_DEPLOY}" DEPLOY_PREV_DEP 'deployment' 1 2>/dev/null || agsbx_kv_clear DEPLOY_PREV_DEP
-    if [ -f "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ] && [ ! -L "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ]; then
-      if agsbx_kv_load "${AGSBX_DIR_STATE_SECONDARY}/index.kv" DEPLOY_PREV_SEC 'secondary_index' 1 2>/dev/null; then
+    if [ -f "${AGSBX_DIR_SECONDARY}/index.kv" ] && [ ! -L "${AGSBX_DIR_SECONDARY}/index.kv" ]; then
+      if agsbx_kv_load "${AGSBX_DIR_SECONDARY}/index.kv" DEPLOY_PREV_SEC 'secondary_index' 1 2>/dev/null; then
         old_sec_groups=$(agsbx_kv_get DEPLOY_PREV_SEC 'groups' 2>/dev/null) || old_sec_groups=''
       fi
     fi
@@ -1384,7 +1384,7 @@ EOF_DEPLOY_CONFLICTS
     }
 
   agsbx_kv_clear DEPLOY_STG_VER || true
-  agsbx_kv_set DEPLOY_STG_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261221)}" || true
+  agsbx_kv_set DEPLOY_STG_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261221.1)}" || true
   agsbx_kv_set DEPLOY_STG_VER 'contract_version' "${AGSBX_CONTRACT_VERSION:-2.0.0}" || true
   [ -z "$xray_ver" ] || agsbx_kv_set DEPLOY_STG_VER 'xray_version' "$xray_ver" || true
   [ -z "$sb_ver" ] || agsbx_kv_set DEPLOY_STG_VER 'singbox_version' "$sb_ver" || true
@@ -1441,7 +1441,7 @@ EOF_DEPLOY_CONFLICTS
   [ -z "$xr_prof_list" ] || ensure_dirs+=( "${AGSBX_DIR_SECRETS}/xray-profiles" )
   [ "$need_tls" != 'yes' ] && [ "$need_caddy" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_CERTS}" )
   [ "$need_caddy" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_CERT_CADDY}" )
-  [ "$has_secondary" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_STATE_SECONDARY}" )
+  [ "$has_secondary" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_SECONDARY}" )
   [ "$need_mita" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_MITA_PKG_CACHE}" )
   for d in "${ensure_dirs[@]}"; do
     agsbx_fs_ensure_dir "$d" 0700 "${AGSBX_ROOT}" || {
@@ -1486,16 +1486,16 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   # Snapshot secondary state & bridge credentials whenever present previously or newly staged
-  if [ "$has_secondary" = 'yes' ] || [ -n "$old_sec_groups" ] || [ -f "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ]; then
-    agsbx_tx_snapshot_file 'state_sec_idx' "${AGSBX_DIR_STATE_SECONDARY}/index.kv" || snap_ok=0
+  if [ "$has_secondary" = 'yes' ] || [ -n "$old_sec_groups" ] || [ -f "${AGSBX_DIR_SECONDARY}/index.kv" ]; then
+    agsbx_tx_snapshot_file 'state_sec_idx' "${AGSBX_DIR_SECONDARY}/index.kv" || snap_ok=0
     agsbx_tx_snapshot_file 'sec_bridges' "${AGSBX_FILE_SECRET_SEC_BRIDGES}" || snap_ok=0
     agsbx_tx_snapshot_file 'sec_naive_sc' "${AGSBX_FILE_SECRET_NAIVE_SIDECAR}" || snap_ok=0
     local sg=''
     idx=1
     while [ "$idx" -le 16 ]; do
       sg="b${idx}"
-      if [ -f "${stage_sec_state}/${sg}.kv" ] || [ -f "${AGSBX_DIR_STATE_SECONDARY}/${sg}.kv" ]; then
-        agsbx_tx_snapshot_file "state_sec_${sg}" "${AGSBX_DIR_STATE_SECONDARY}/${sg}.kv" || snap_ok=0
+      if [ -f "${stage_sec_state}/${sg}.kv" ] || [ -f "${AGSBX_DIR_SECONDARY}/${sg}.kv" ]; then
+        agsbx_tx_snapshot_file "state_sec_${sg}" "${AGSBX_DIR_SECONDARY}/${sg}.kv" || snap_ok=0
       fi
       idx=$(( idx + 1 ))
     done
@@ -1656,14 +1656,14 @@ EOF_DEPLOY_CONFLICTS
   # Apply or remove secondary state & bridge credentials
   if [ "$cut_ok" -eq 1 ]; then
     if [ "$has_secondary" = 'yes' ] && [ -f "${stage_sec_state}/index.kv" ]; then
-      agsbx_tx_apply_file 'state_sec_idx' "${stage_sec_state}/index.kv" "${AGSBX_DIR_STATE_SECONDARY}/index.kv" 0600 || cut_ok=0
+      agsbx_tx_apply_file 'state_sec_idx' "${stage_sec_state}/index.kv" "${AGSBX_DIR_SECONDARY}/index.kv" 0600 || cut_ok=0
       idx=1
       while [ "$cut_ok" -eq 1 ] && [ "$idx" -le 16 ]; do
         local sg="b${idx}"
         if [ -f "${stage_sec_state}/${sg}.kv" ]; then
-          agsbx_tx_apply_file "state_sec_${sg}" "${stage_sec_state}/${sg}.kv" "${AGSBX_DIR_STATE_SECONDARY}/${sg}.kv" 0600 || cut_ok=0
-        elif [ -f "${AGSBX_DIR_STATE_SECONDARY}/${sg}.kv" ]; then
-          agsbx_tx_remove_file "state_sec_${sg}" "${AGSBX_DIR_STATE_SECONDARY}/${sg}.kv" || cut_ok=0
+          agsbx_tx_apply_file "state_sec_${sg}" "${stage_sec_state}/${sg}.kv" "${AGSBX_DIR_SECONDARY}/${sg}.kv" 0600 || cut_ok=0
+        elif [ -f "${AGSBX_DIR_SECONDARY}/${sg}.kv" ]; then
+          agsbx_tx_remove_file "state_sec_${sg}" "${AGSBX_DIR_SECONDARY}/${sg}.kv" || cut_ok=0
         fi
         idx=$(( idx + 1 ))
       done
@@ -1681,13 +1681,13 @@ EOF_DEPLOY_CONFLICTS
           agsbx_tx_remove_file 'sec_naive_sc' "${AGSBX_FILE_SECRET_NAIVE_SIDECAR}" || cut_ok=0
         fi
       fi
-    elif [ -n "$old_sec_groups" ] || [ -f "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ]; then
-      [ ! -f "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ] || agsbx_tx_remove_file 'state_sec_idx' "${AGSBX_DIR_STATE_SECONDARY}/index.kv" || cut_ok=0
+    elif [ -n "$old_sec_groups" ] || [ -f "${AGSBX_DIR_SECONDARY}/index.kv" ]; then
+      [ ! -f "${AGSBX_DIR_SECONDARY}/index.kv" ] || agsbx_tx_remove_file 'state_sec_idx' "${AGSBX_DIR_SECONDARY}/index.kv" || cut_ok=0
       idx=1
       while [ "$cut_ok" -eq 1 ] && [ "$idx" -le 16 ]; do
         local rsg="b${idx}"
-        if [ -f "${AGSBX_DIR_STATE_SECONDARY}/${rsg}.kv" ]; then
-          agsbx_tx_remove_file "state_sec_${rsg}" "${AGSBX_DIR_STATE_SECONDARY}/${rsg}.kv" || cut_ok=0
+        if [ -f "${AGSBX_DIR_SECONDARY}/${rsg}.kv" ]; then
+          agsbx_tx_remove_file "state_sec_${rsg}" "${AGSBX_DIR_SECONDARY}/${rsg}.kv" || cut_ok=0
         fi
         idx=$(( idx + 1 ))
       done
@@ -1735,7 +1735,7 @@ EOF_DEPLOY_CONFLICTS
       && agsbx_tx_apply_service_action 'svc_singbox' 'singbox' 'enable' \
       && agsbx_tx_apply_service_action 'svc_singbox' 'singbox' "$sb_svc_act" || cut_ok=0
     if [ "$cut_ok" -eq 1 ]; then
-      agsbx_sec_wait_bridge_ready any "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_SECRETS}" || cut_ok=0
+      agsbx_sec_wait_bridge_ready any "${AGSBX_DIR_SECONDARY}" "${AGSBX_DIR_SECRETS}" || cut_ok=0
       sb_started_early='yes'
     fi
   fi
@@ -1838,7 +1838,7 @@ EOF_DEPLOY_CONFLICTS
       && agsbx_tx_apply_service_action 'svc_singbox' 'singbox' 'enable' \
       && agsbx_tx_apply_service_action 'svc_singbox' 'singbox' "$sb_svc_act" || cut_ok=0
     if [ "$cut_ok" -eq 1 ] && [ "$sec_any_bridge" = 'yes' ]; then
-      agsbx_sec_wait_bridge_ready any "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_SECRETS}" || cut_ok=0
+      agsbx_sec_wait_bridge_ready any "${AGSBX_DIR_SECONDARY}" "${AGSBX_DIR_SECRETS}" || cut_ok=0
     fi
   fi
 
@@ -2195,7 +2195,7 @@ agsbx_engine_service_ctl() {
             local sec_src="$core"
             [ "$core" = 'caddy' ] && sec_src='naive'
             br_rc=0
-            agsbx_sec_check_bridge_state "$sec_src" "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_SECRETS}" || br_rc=$?
+            agsbx_sec_check_bridge_state "$sec_src" "${AGSBX_DIR_SECONDARY}" "${AGSBX_DIR_SECRETS}" || br_rc=$?
             if [ "$br_rc" -eq 2 ]; then
               agsbx_log_err "refusing to ${action} ${core}: required secondary Sing-box bridge is corrupt or down (#36)"
               fail_rc="${AGSBX_EXIT_PREFLIGHT_ERR:-3}"

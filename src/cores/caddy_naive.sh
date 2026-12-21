@@ -120,16 +120,42 @@ agsbx_core_caddy_stage_binary() {
   local sc_rc=0
 
   [ -n "$stage_dir" ] || return "${AGSBX_EXIT_INPUT_ERR:-2}"
-  agsbx_fs_ensure_dir "$stage_dir" 0700 "${AGSBX_ROOT:-$stage_dir}" || return 1
 
-  if [ "$build_mode" = 'reuse' ] && [ -n "$existing_bin" ] && [ -x "$existing_bin" ] && [ ! -L "$existing_bin" ]; then
-    cp -- "$existing_bin" "$out_bin" && chmod 0700 -- "$out_bin" || return 1
-    printf '%s\n' "$out_bin"
-    return 0
-  fi
+  # Fail-closed platform/tool gates BEFORE directory creation or network traffic (D-3)
+  case "$build_mode" in
+    reuse)
+      if [ -n "$existing_bin" ] && [ -x "$existing_bin" ] && [ ! -L "$existing_bin" ]; then
+        agsbx_fs_ensure_dir "$stage_dir" 0700 "$stage_dir" || return 1
+        cp -- "$existing_bin" "$out_bin" && chmod 0700 -- "$out_bin" || return 1
+        printf '%s\n' "$out_bin"
+        return 0
+      fi
+      ;;
+    dl) ;;
+    build)
+      if ! command -v go >/dev/null 2>&1 || ! command -v xcaddy >/dev/null 2>&1; then
+        agsbx_log_err "naivebuild=build requires preinstalled 'go' and 'xcaddy' (D-3: automatic installation is forbidden)"
+        return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+      fi
+      ;;
+    *)
+      agsbx_log_err "unsupported naivebuild mode: ${build_mode}"
+      return "${AGSBX_EXIT_INPUT_ERR:-2}"
+      ;;
+  esac
 
   case "$build_mode" in
     dl|reuse)
+      if [ -z "$arch" ]; then
+        arch=$(agsbx_sys_detect_arch) || return $?
+      else
+        arch=$(agsbx_sys_normalize_arch "$arch") || return $?
+      fi
+      if [ "$arch" != 'amd64' ]; then
+        agsbx_log_err "prebuilt caddy-forwardproxy-naive is amd64-only (arch=${arch}; use naivebuild=build)"
+        return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+      fi
+      agsbx_fs_ensure_dir "$stage_dir" 0700 "$stage_dir" || return 1
       agsbx_sc_stage_candidate 'caddy_dl' 'latest' "$stage_dir" 'install' '' "$arch" || sc_rc=$?
       if [ "$sc_rc" -ne 0 ]; then
         return "$sc_rc"
@@ -146,10 +172,7 @@ agsbx_core_caddy_stage_binary() {
       return 0
       ;;
     build)
-      if ! command -v go >/dev/null 2>&1 || ! command -v xcaddy >/dev/null 2>&1; then
-        agsbx_log_err "naivebuild=build requires preinstalled 'go' and 'xcaddy' (D-3: automatic installation is forbidden)"
-        return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
-      fi
+      agsbx_fs_ensure_dir "$stage_dir" 0700 "$stage_dir" || return 1
       local build_tmp='' build_err=''
       build_tmp=$(mktemp -d "${stage_dir}/.xcaddy-build.XXXXXX") || return 1
       chmod 0700 -- "$build_tmp" || { rm -rf -- "$build_tmp"; return 1; }
@@ -171,10 +194,6 @@ agsbx_core_caddy_stage_binary() {
       printf '%s\n' "$out_bin"
       return 0
       ;;
-    *)
-      agsbx_log_err "unsupported naivebuild mode: ${build_mode}"
-      return "${AGSBX_EXIT_INPUT_ERR:-2}"
-      ;;
   esac
 }
 
@@ -185,7 +204,7 @@ agsbx_core_caddy_stage_binary() {
 agsbx_core_caddy_render() {
   local dest_cfg="${1:-}"
   local secrets_dir="${2:-${AGSBX_DIR_SECRETS:-}}"
-  local sec_state_dir="${3:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local sec_state_dir="${3:-${AGSBX_DIR_SECONDARY:-}}"
   local storage_dir="${4:-${AGSBX_DIR_CERT_CADDY:-}}"
   local admin_sock="${5:-${AGSBX_FILE_CADDY_ADMIN_SOCK:-}}"
 
@@ -460,7 +479,7 @@ agsbx_core_caddy_can_preserve() {
 # Args: $1=plan_ns(opt), $2=sec_state_dir(opt), $3=sec_dir(opt)
 agsbx_core_caddy_health() {
   local plan_ns="${1:-PLAN}"
-  local sec_state_dir="${2:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local sec_state_dir="${2:-${AGSBX_DIR_SECONDARY:-}}"
   local sec_dir="${3:-${AGSBX_DIR_SECRETS:-}}"
   local insp_rc=0 active_st='' main_pid='' starttime='' listen_rc=0 br_rc=0
   local port='443'

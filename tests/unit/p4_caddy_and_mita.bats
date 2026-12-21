@@ -49,7 +49,26 @@ setup() {
 }
 
 teardown() {
+  if [ -f "${MOCK_STATE}/caddy_helper.pid" ]; then
+    local cpid
+    cpid=$(cat "${MOCK_STATE}/caddy_helper.pid" 2>/dev/null) || cpid=''
+    if [ -n "$cpid" ]; then
+      kill "$cpid" 2>/dev/null || true
+      wait "$cpid" 2>/dev/null || true
+    fi
+  fi
   rm -rf -- "$TEST_TMPDIR"
+}
+
+resolve_distinct_caddy_pid() {
+  if [ -n "${PPID:-}" ] && [ "${PPID}" != "$$" ] && [ -r "/proc/${PPID}/stat" ]; then
+    printf '%s\n' "$PPID"
+    return 0
+  fi
+  sleep 300 </dev/null >/dev/null 2>&1 3>&- 8>&- 9>&- &
+  local hpid=$!
+  printf '%s\n' "$hpid" > "${MOCK_STATE}/caddy_helper.pid"
+  printf '%s\n' "$hpid"
 }
 
 make_mock_singbox() {
@@ -115,7 +134,6 @@ EOF
 generate_caddy_tls_pair() {
   local domain="${1:-}"
   local storage_dir="${2:-}"
-  local serial="${3:-1001}"
   local cdir="${storage_dir}/certificates/acme-v02.api.letsencrypt.org-directory/${domain}"
   mkdir -p "$cdir"
   openssl ecparam -genkey -name prime256v1 -out "${cdir}/${domain}.key" 2>/dev/null
@@ -128,7 +146,7 @@ extendedKeyUsage = serverAuth
 subjectAltName = DNS:${domain}
 EOF
   openssl x509 -req -in "${cdir}/${domain}.csr" -CA "${CA_DIR}/ca.crt" -CAkey "${CA_DIR}/ca.key" \
-    -set_serial "$serial" -out "${cdir}/${domain}.crt" -days 30 -extfile "${cdir}/${domain}.ext" >/dev/null 2>&1
+    -CAcreateserial -out "${cdir}/${domain}.crt" -days 30 -extfile "${cdir}/${domain}.ext" >/dev/null 2>&1
   chmod 0600 -- "${cdir}/${domain}.key" "${cdir}/${domain}.crt"
   rm -f -- "${cdir}/${domain}.csr" "${cdir}/${domain}.ext"
 }
@@ -140,6 +158,7 @@ install_cm_host_mocks() {
   local root_dir="${3:-${TEST_TMPDIR}/root}"
   local etc_mita="${4:-${TEST_TMPDIR}/etc_mita}"
   local var_run_mita="${5:-${TEST_TMPDIR}/var_run_mita}"
+  local caddy_pid="${6:-$live_pid}"
 
   # Reusable mock `mita` executable template (copied into MOCK_BIN/mita ONLY on dpkg -i!)
   cat > "${MOCK_STATE}/mita.template" <<EOF
@@ -287,18 +306,62 @@ exit 0
 EOF
   chmod 0755 "${MOCK_BIN}/groupdel"
 
+  : > "${MOCK_STATE}/ufw.rules"
   cat > "${MOCK_BIN}/ufw" <<EOF
 #!/usr/bin/env bash
 state_dir="${MOCK_STATE}"
+rules_file="\${state_dir}/ufw.rules"
 case "\${1:-}" in
   status)
-    printf 'Status: active\n'
+    printf 'Status: active\n\nTo                         Action      From\n--                         ------      ----\n'
+    if [ -f "\$rules_file" ]; then
+      while IFS='|' read -r r c; do
+        [ -n "\$r" ] || continue
+        printf '%-26s ALLOW       Anywhere\n' "\$r"
+      done < "\$rules_file"
+    fi
     exit 0 ;;
+  show)
+    if [ "\${2:-}" = 'added' ]; then
+      printf 'Added user rules:\n'
+      if [ -f "\$rules_file" ]; then
+        while IFS='|' read -r r c; do
+          [ -n "\$r" ] || continue
+          if [ -n "\$c" ]; then
+            printf "ufw allow %s comment '%s'\n" "\$r" "\$c"
+          else
+            printf 'ufw allow %s\n' "\$r"
+          fi
+        done < "\$rules_file"
+      fi
+      exit 0
+    fi
+    exit 1 ;;
   allow)
     printf 'ufw %s\n' "\$*" >> "\${state_dir}/ufw.log"
+    rule="\${2:-}"
+    tag=''
+    if [ "\${3:-}" = 'comment' ]; then
+      tag="\${4:-}"
+    fi
+    if [ -n "\$rule" ]; then
+      if [ -f "\$rules_file" ]; then
+        tmp="\${rules_file}.tmp"
+        RULE="\$rule" LC_ALL=C awk -F'|' '\$1 != ENVIRON["RULE"]' "\$rules_file" > "\$tmp" && mv -f -- "\$tmp" "\$rules_file"
+      fi
+      printf '%s|%s\n' "\$rule" "\$tag" >> "\$rules_file"
+    fi
     exit 0 ;;
-  --force)
+  delete|--force)
     printf 'ufw %s\n' "\$*" >> "\${state_dir}/ufw.log"
+    [ "\${1:-}" = '--force' ] && shift
+    if [ "\${1:-}" = 'delete' ] && [ "\${2:-}" = 'allow' ] && [ -n "\${3:-}" ]; then
+      rule="\$3"
+      if [ -f "\$rules_file" ]; then
+        tmp="\${rules_file}.tmp"
+        RULE="\$rule" LC_ALL=C awk -F'|' '\$1 != ENVIRON["RULE"]' "\$rules_file" > "\$tmp" && mv -f -- "\$tmp" "\$rules_file"
+      fi
+    fi
     exit 0 ;;
   *) exit 0 ;;
 esac
@@ -311,6 +374,7 @@ state_dir="${MOCK_STATE}"
 unit_dir="${unit_dir}"
 root_dir="${root_dir}"
 live_pid="${live_pid}"
+caddy_pid="${caddy_pid}"
 while [ "\$#" -gt 0 ]; do
   case "\$1" in
     --no-pager|--quiet|-q|--now) shift ;;
@@ -348,7 +412,13 @@ case "\$cmd" in
     en='disabled'
     [ -f "\${state_dir}/en.\${unit}" ] && en=\$(cat "\${state_dir}/en.\${unit}")
     pid='0'
-    [ "\$act" = 'active' ] && pid="\$live_pid"
+    if [ "\$act" = 'active' ]; then
+      if [ "\$unit" = 'agsbx-caddy.service' ]; then
+        pid="\$caddy_pid"
+      else
+        pid="\$live_pid"
+      fi
+    fi
     printf 'LoadState=loaded\nActiveState=%s\nSubState=%s\nUnitFileState=%s\nMainPID=%s\n' "\$act" "\$act" "\$en" "\$pid"
     exit 0 ;;
   start|restart)
@@ -365,7 +435,7 @@ case "\$cmd" in
         openssl req -new -key "\${cdir}/\${dom}.key" -subj "/CN=\${dom}" -out "\${cdir}/\${dom}.csr" 2>/dev/null
         printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' "\$dom" > "\${cdir}/\${dom}.ext"
         openssl x509 -req -in "\${cdir}/\${dom}.csr" -CA "${CA_DIR}/ca.crt" -CAkey "${CA_DIR}/ca.key" \
-          -set_serial 2001 -out "\${cdir}/\${dom}.crt" -days 30 -extfile "\${cdir}/\${dom}.ext" >/dev/null 2>&1
+          -CAcreateserial -out "\${cdir}/\${dom}.crt" -days 30 -extfile "\${cdir}/\${dom}.ext" >/dev/null 2>&1
         chmod 0600 -- "\${cdir}/\${dom}.key" "\${cdir}/\${dom}.crt"
         rm -f -- "\${cdir}/\${dom}.csr" "\${cdir}/\${dom}.ext"
       fi
@@ -465,14 +535,18 @@ EOF
 
   make_mock_singbox "${AGSBX_DIR_BIN}/sing-box" '1.14.0'
   make_mock_caddy "${AGSBX_DIR_BIN}/caddy"
-  install_cm_host_mocks "$$" "$AGSBX_SYSTEMD_UNIT_DIR" "$AGSBX_ROOT" "$AGSBX_MITA_ETC_DIR" "$AGSBX_MITA_VAR_RUN_DIR"
+  local caddy_pid
+  caddy_pid=$(resolve_distinct_caddy_pid)
+  install_cm_host_mocks "$$" "$AGSBX_SYSTEMD_UNIT_DIR" "$AGSBX_ROOT" "$AGSBX_MITA_ETC_DIR" "$AGSBX_MITA_VAR_RUN_DIR" "$caddy_pid"
 
-  # 1A. Platform/D-3 gates: arm64 dl -> exit 6; build without xcaddy/go -> exit 6
+  # 1A. Platform/D-3 gates: arm64 dl -> exit 6 (amd64-only); build without xcaddy/go -> exit 6
   run agsbx_core_caddy_stage_binary "${TEST_TMPDIR}/st_arm64" 'dl' '' 'arm64'
   [ "$status" -eq 6 ]
+  [[ "$output" == *'amd64'* ]]
   if ! PATH='/bin:/usr/bin' command -v xcaddy >/dev/null 2>&1; then
     PATH='/bin:/usr/bin' run agsbx_core_caddy_stage_binary "${TEST_TMPDIR}/st_build" 'build' '' 'amd64'
     [ "$status" -eq 6 ]
+    [[ "$output" == *'xcaddy'* ]]
   fi
 
   local saved_path="$PATH"
@@ -481,8 +555,8 @@ EOF
   # 1B. Shared Caddy Cert E2E (`naive` + `shypt`): Caddy starts first, issues cert, Sing-box imports immutable gen1
   make_test_ca
   printf 'naive.example.test\n' > "${MOCK_STATE}/caddy_auto_cert_domain"
-  printf '443:caddy:%s\n' "$$" > "${MOCK_STATE}/caddy_tcp_listeners"
-  printf '443:caddy:%s\n' "$$" > "${MOCK_STATE}/caddy_udp_listeners"
+  printf '443:caddy:%s\n' "$caddy_pid" > "${MOCK_STATE}/caddy_tcp_listeners"
+  printf '443:caddy:%s\n' "$caddy_pid" > "${MOCK_STATE}/caddy_udp_listeners"
   printf '25443:sing-box:%s\n' "$$" > "${MOCK_STATE}/singbox_udp_listeners"
 
   agsbx_opt_reset

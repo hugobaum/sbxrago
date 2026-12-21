@@ -253,7 +253,7 @@ agsbx_core_singbox_render() {
   local tpaths_kv="${6:-${AGSBX_FILE_STATE_PATHS:-}}"
   local certs_dir="${7:-${AGSBX_DIR_CERTS:-}}"
   local certs_active_kv="${8:-}"
-  local sec_state_dir="${9:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local sec_state_dir="${9:-${AGSBX_DIR_SECONDARY:-}}"
   local warp_kv="${10:-${secrets_dir}/warp.kv}"
 
   local selected p resolved sb_protos='' unsupported=''
@@ -813,7 +813,7 @@ agsbx_core_singbox_health() {
   local IFS=$' \t\n'
   local plan_ns="${1:-PLAN}"
   local protos="${2:-}"
-  local sec_state_dir="${3:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local sec_state_dir="${3:-${AGSBX_DIR_SECONDARY:-}}"
   local sec_dir="${4:-${AGSBX_DIR_SECRETS:-}}"
   local insp_rc=0 active_st main_pid starttime p resolved lcheck port listen_rc=0 br_rc=0 br_ports='' bp=''
 

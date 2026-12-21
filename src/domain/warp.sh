@@ -92,24 +92,36 @@ agsbx_warp_generate_keypair() {
 
 # --- 2. Official WARP API Registration & Credential Persistence (R3-22) ---
 
-# Decode base64 `client_id` into exact 3-byte reserved CSV `b1,b2,b3` (never prints client_id!)
+# Decode base64 `client_id` into exact 3-byte reserved CSV `b1,b2,b3` (portable AWK, never prints client_id!)
 _agsbx_warp_decode_reserved_from_client_id() {
   local cid="${1:-}"
-  local octs='' tok='' n=0 out=''
-  local re_num='^[0-9]{1,3}$'
-
   [ -n "$cid" ] || return 1
-  octs=$(printf '%s' "$cid" | agsbx_dec_b64_compat 2>/dev/null | LC_ALL=C od -v -An -t u1 2>/dev/null) || return 1
-  for tok in $octs; do
-    n=$(( n + 1 ))
-    if ! [[ "$tok" =~ $re_num ]] || [ "$(( 10#$tok ))" -gt 255 ]; then
-      return 1
-    fi
-    out="${out}${out:+,}$(( 10#$tok ))"
-  done
-  [ "$n" -eq 3 ] || return 1
-  printf '%s\n' "$out"
-  return 0
+  printf '%s\n' "$cid" | LC_ALL=C awk '
+    BEGIN {
+      alph = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+      for (i = 0; i < 64; i++) b64[substr(alph, i + 1, 1)] = i
+    }
+    {
+      s = s $0
+    }
+    END {
+      gsub(/[ \t\r\n]/, "", s)
+      gsub(/-/, "+", s)
+      gsub(/_/, "/", s)
+      # Exact 3 raw bytes encode to strictly 4 unpadded base64 characters
+      if (length(s) != 4) exit 1
+      for (i = 1; i <= 4; i++) {
+        c = substr(s, i, 1)
+        if (!(c in b64)) exit 1
+        v[i] = b64[c]
+      }
+      n = v[1] * 262144 + v[2] * 4096 + v[3] * 64 + v[4]
+      b1 = int(n / 65536)
+      b2 = int((n % 65536) / 256)
+      b3 = n % 256
+      printf "%d,%d,%d\n", b1, b2, b3
+    }
+  '
 }
 
 # Register a new WARP identity against Cloudflare official API and populate `out_ns`.
@@ -132,7 +144,7 @@ agsbx_warp_register() {
   tmp_resp=$(mktemp "${TMPDIR:-/tmp}/.agsbx-warp-reg.XXXXXX") || return 1
   chmod 0600 -- "$tmp_resp" || { rm -f -- "$tmp_resp"; return 1; }
 
-  agsbx_http_post_json "$AGSBX_WARP_API_URL" "$payload" "$tmp_resp" "$AGSBX_WARP_API_HOST" 'okhttp/3.12.1' || post_rc=$?
+  agsbx_http_post_json "$AGSBX_WARP_API_URL" "$payload" "$tmp_resp" "$AGSBX_WARP_API_HOST" 20 'okhttp/3.12.1' || post_rc=$?
   if [ "$post_rc" -ne 0 ]; then
     rm -f -- "$tmp_resp"
     agsbx_log_err "Cloudflare WARP API registration failed (rc=${post_rc}; response redacted per R3-22); refusing direct fallback"

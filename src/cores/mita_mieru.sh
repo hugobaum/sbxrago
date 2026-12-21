@@ -396,11 +396,13 @@ agsbx_core_mita_prepare_creds() {
     _agsbx_kv_get_into MITA_OLD_CRED 'traffic_seed' seed || seed=''
   fi
   if [ -z "$seed" ]; then
-    local raw_u=''
-    raw_u=$(od -An -N4 -tu4 /dev/urandom 2>/dev/null | LC_ALL=C tr -d ' \t\r\n') || raw_u=''
-    case "$raw_u" in
-      ''|*[!0-9]*) raw_u=$(( (RANDOM * 32768) + RANDOM + 1 )) ;;
-    esac
+    local raw_hex='' raw_u=''
+    raw_hex=$(agsbx_secrets_rand_hex 4 2>/dev/null) || raw_hex=''
+    if [ "${#raw_hex}" -ge 7 ] && agsbx_is_hex "$raw_hex"; then
+      raw_u=$(( 16#${raw_hex:0:7} ))
+    else
+      raw_u=$(( (RANDOM * 32768) + RANDOM + 1 ))
+    fi
     seed=$(( (raw_u % 2147483647) + 1 ))
   fi
 
@@ -746,7 +748,7 @@ agsbx_core_mita_render() {
   local dest_json="${1:-}"
   local secrets_dir="${2:-${AGSBX_DIR_SECRETS:-}}"
   local mita_ver="${3:-}"
-  local sec_state_dir="${4:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local sec_state_dir="${4:-${AGSBX_DIR_SECONDARY:-}}"
 
   local proto='TCP' port='' prange='' mtu='1400' unlock='false' hint='false' idle=''
   local user='' pass='' seed='' ipv_act='' ipv_val='' dns_policy=''
@@ -989,7 +991,7 @@ _agsbx_mita_extract_binding_ports() {
 
 agsbx_core_mita_health() {
   local cfg_file="${1:-${AGSBX_DIR_CONFIG:-}/mita.json}"
-  local sec_state_dir="${2:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local sec_state_dir="${2:-${AGSBX_DIR_SECONDARY:-}}"
   local sec_dir="${3:-${AGSBX_DIR_SECRETS:-}}"
   local insp_rc=0 active_st='' main_pid='' starttime='' rpc_st='' rpc_rc=0
   local flat='' bindings='' lproto='' lport='' listen_rc=0 br_rc=0
