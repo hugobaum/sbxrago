@@ -22,6 +22,7 @@ jobs:
   static-and-contracts:
     name: Static Checks, Contracts & v1 Isolation
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -150,6 +151,7 @@ jobs:
     name: Reproducible Linux Bundle & Out-of-Repo Verification
     needs: static-and-contracts
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       release_id: ${{ steps.pack.outputs.release_id }}
       archive_name: ${{ steps.pack.outputs.archive_name }}
@@ -241,6 +243,7 @@ jobs:
     name: Bats Unit & Boundary Suite (${{ matrix.label }})
     needs: reproducible-package
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -277,6 +280,16 @@ jobs:
             "${{ matrix.image }}" \
             sh -c '
               set -eu
+              phase=setup
+              started=$(date +%s)
+              report_phase_time() {
+                now=$(date +%s)
+                printf "CI_TIMING engine=%s phase=%s elapsed_s=%s\n" "$AWK_ENGINE" "$phase" "$((now - started))"
+                started=$now
+              }
+              # Also report the last phase if a command fails under set -e.
+              trap report_phase_time EXIT
+
               if [ "$AWK_ENGINE" = "busybox" ]; then
                 apk add --no-cache bash bats util-linux openssl >/dev/null
                 awk -W version 2>&1 | head -n 2 || busybox awk --help 2>&1 | head -n 2 || true
@@ -289,10 +302,14 @@ jobs:
                 awk -W version 2>&1 | head -n 2 || awk --version 2>&1 | head -n 2
               fi
 
-              # 1. Run full P1 unit & boundary test suite
-              bats /work/tests/unit
+              # 1. Run the full suite with per-test durations.
+              report_phase_time
+              phase=bats
+              bats --timing /work/tests/unit
 
               # 2. Verify out-of-repo unpacked bundle under this exact OS/AWK/tar/sha256sum toolchain
+              report_phase_time
+              phase=bundle
               mkdir -p /tmp/ext-bundle
               tar -xzf "$AGSBX_PREBUILT_BUNDLE" -C /tmp/ext-bundle
               cd /tmp

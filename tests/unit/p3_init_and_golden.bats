@@ -48,6 +48,9 @@ teardown() {
     IFS=' ' read -r pid _ < "$pf" || pid=''
     if [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; then
       kill -TERM "$pid" 2>/dev/null || true
+      if kill -0 "$pid" 2>/dev/null; then
+        sleep 0.1 2>/dev/null || true
+      fi
       kill -KILL "$pid" 2>/dev/null || true
     fi
   done
@@ -77,11 +80,13 @@ case "\$1" in
       exit 1
     fi
     if [ "\$2" = '-c' ] && [ -f "\$3" ]; then
-      sleep 300 &
-      sp=\$!
-      trap 'kill "\$sp" 2>/dev/null || true; exit 0' TERM INT
-      wait "\$sp"
-      exit 0
+      sp=''
+      trap '[ -n "\$sp" ] && kill "\$sp" 2>/dev/null || true; exit 0' TERM INT
+      while :; do
+        sleep 1 </dev/null >/dev/null 2>&1 &
+        sp=\$!
+        wait "\$sp" 2>/dev/null || true
+      done
     fi
     exit 1
     ;;
@@ -138,11 +143,13 @@ case "$1" in
     ;;
   run)
     if [ "$2" = '-c' ] && [ -f "$3" ]; then
-      sleep 300 &
-      sp=$!
-      trap 'kill "$sp" 2>/dev/null || true; exit 0' TERM INT
-      wait "$sp"
-      exit 0
+      sp=''
+      trap '[ -n "$sp" ] && kill "$sp" 2>/dev/null || true; exit 0' TERM INT
+      while :; do
+        sleep 1 </dev/null >/dev/null 2>&1 &
+        sp=$!
+        wait "$sp" 2>/dev/null || true
+      done
     fi
     exit 1
     ;;
@@ -430,7 +437,7 @@ EOF_NI_SS
   kill -0 "$pid2"
 
   # 2E. #42/#50 Recycled/unrelated PID protection: forging unrelated sleep PID with wrong starttime MUST NOT kill it!
-  sleep 300 </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+  sleep 30 </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
   local aux_pid=$!
   printf '%s\n' "$aux_pid" > "${MOCK_STATE}/unrelated.auxpid"
   printf '%s 999999999\n' "$aux_pid" > "${AGSBX_DIR_PIDS}/singbox.pid"

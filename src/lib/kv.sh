@@ -15,18 +15,25 @@ agsbx_kv_valid_key() {
   [[ "$key" =~ $re ]]
 }
 
-# Bijective key encoder: '_' -> '_u' first, then '.' -> '_d' (eliminates a._b vs a_.b collision)
-agsbx_kv_encode_key() {
+# Internal *_into helpers avoid per-key subshells. The last argument is always
+# a literal caller-local variable name, never a name taken from a KV file.
+_agsbx_kv_encode_key_into() {
   local key="${1:-}"
   local out
   agsbx_kv_valid_key "$key" || return 1
   out="${key//_/_u}"
-  out="${out//./_d}"
-  printf '%s\n' "$out"
+  printf -v "$2" '%s' "${out//./_d}"
+}
+
+# Bijective key encoder: '_' -> '_u' first, then '.' -> '_d' (eliminates a._b vs a_.b collision)
+agsbx_kv_encode_key() {
+  local enc
+  _agsbx_kv_encode_key_into "${1:-}" enc || return 1
+  printf '%s\n' "$enc"
 }
 
 # Left-to-right inverse decoder for bijective _u/_d encoding
-agsbx_kv_decode_key() {
+_agsbx_kv_decode_key_into() {
   local enc="${1:-}"
   local out='' i=0 len="${#enc}" ch next
   [ "$len" -gt 0 ] || return 1
@@ -47,7 +54,13 @@ agsbx_kv_decode_key() {
     i=$(( i + 1 ))
   done
   agsbx_kv_valid_key "$out" || return 1
-  printf '%s\n' "$out"
+  printf -v "$2" '%s' "$out"
+}
+
+agsbx_kv_decode_key() {
+  local raw_key
+  _agsbx_kv_decode_key_into "${1:-}" raw_key || return 1
+  printf '%s\n' "$raw_key"
 }
 
 # Clear every variable in namespace without eval
@@ -76,7 +89,7 @@ agsbx_kv_has() {
   local key="${2:-}"
   local enc set_var
   _agsbx_kv_valid_ns "$ns" || return 1
-  enc=$(agsbx_kv_encode_key "$key") || return 1
+  _agsbx_kv_encode_key_into "$key" enc || return 1
   set_var="_AGSBX_KV_S_${ns}__${enc}"
   [ "${!set_var:-}" = '1' ]
 }
@@ -87,7 +100,7 @@ agsbx_kv_set() {
   local val="${3:-}"
   local enc val_var set_var list_var cur_keys rc_ctrl
   _agsbx_kv_valid_ns "$ns" || return 1
-  enc=$(agsbx_kv_encode_key "$key") || return 1
+  _agsbx_kv_encode_key_into "$key" enc || return 1
   rc_ctrl=0
   agsbx_str_has_ctrl "$val" || rc_ctrl=$?
   [ "$rc_ctrl" -eq 1 ] || return 1
@@ -107,17 +120,23 @@ agsbx_kv_set() {
   return 0
 }
 
-# Prints value (even empty string) and returns 0 if key exists; returns 1 if absent
-agsbx_kv_get() {
+_agsbx_kv_get_into() {
   local ns="${1:-}"
   local key="${2:-}"
   local enc val_var set_var
   _agsbx_kv_valid_ns "$ns" || return 1
-  enc=$(agsbx_kv_encode_key "$key") || return 1
+  _agsbx_kv_encode_key_into "$key" enc || return 1
   set_var="_AGSBX_KV_S_${ns}__${enc}"
   [ "${!set_var:-}" = '1' ] || return 1
   val_var="_AGSBX_KV_V_${ns}__${enc}"
-  printf '%s\n' "${!val_var:-}"
+  printf -v "$3" '%s' "${!val_var:-}"
+}
+
+# Prints value (even empty string) and returns 0 if key exists; returns 1 if absent
+agsbx_kv_get() {
+  local val
+  _agsbx_kv_get_into "${1:-}" "${2:-}" val || return 1
+  printf '%s\n' "$val"
   return 0
 }
 
@@ -127,7 +146,7 @@ agsbx_kv_unset() {
   local key="${2:-}"
   local enc val_var set_var list_var cur_keys item new_keys='' nl
   _agsbx_kv_valid_ns "$ns" || return 1
-  enc=$(agsbx_kv_encode_key "$key") || return 1
+  _agsbx_kv_encode_key_into "$key" enc || return 1
   val_var="_AGSBX_KV_V_${ns}__${enc}"
   set_var="_AGSBX_KV_S_${ns}__${enc}"
   list_var="_AGSBX_KV_KEYS_${ns}"
@@ -269,7 +288,7 @@ agsbx_kv_load() {
   if [ -n "$stage_keys" ]; then
     while IFS= read -r enc; do
       [ -n "$enc" ] || continue
-      raw_key=$(agsbx_kv_decode_key "$enc") || { agsbx_kv_clear "$stage_ns"; agsbx_kv_clear "$ns"; return 1; }
+      _agsbx_kv_decode_key_into "$enc" raw_key || { agsbx_kv_clear "$stage_ns"; agsbx_kv_clear "$ns"; return 1; }
       val_var="_AGSBX_KV_V_${stage_ns}__${enc}"
       stage_val="${!val_var:-}"
       agsbx_kv_set "$ns" "$raw_key" "$stage_val" || { agsbx_kv_clear "$stage_ns"; agsbx_kv_clear "$ns"; return 1; }
@@ -306,7 +325,7 @@ agsbx_kv_write() {
   if [ -n "$keys" ]; then
     while IFS= read -r enc; do
       [ -n "$enc" ] || continue
-      raw_key=$(agsbx_kv_decode_key "$enc") || return 1
+      _agsbx_kv_decode_key_into "$enc" raw_key || return 1
       if [ -n "$raw_lines" ]; then
         raw_lines="${raw_lines}${nl}${raw_key}"
       else
@@ -324,7 +343,7 @@ EOF_WRITE_KEYS
   if [ -n "$sorted_keys" ]; then
     while IFS= read -r raw_key; do
       [ -n "$raw_key" ] || continue
-      val=$(agsbx_kv_get "$ns" "$raw_key") || return 1
+      _agsbx_kv_get_into "$ns" "$raw_key" val || return 1
       payload="${payload}${raw_key}=${val}${nl}"
     done <<EOF_SORTED_KEYS
 $sorted_keys

@@ -324,6 +324,13 @@ _agsbx_http_fetch_via_wget() {
       wget_args+=( --header="Accept: ${accept_hdr}" )
     fi
     wget_args+=( -- "$cur_url" )
+    if declare -F agsbx_proc_timeout_probe >/dev/null 2>&1 && agsbx_proc_timeout_probe; then
+      case "${_AGSBX_TIMEOUT_STYLE:-}" in
+        gnu_k)     wget_args=( timeout -k 3 "$max_time" "${wget_args[@]}" ) ;;
+        posix)     wget_args=( timeout "$max_time" "${wget_args[@]}" ) ;;
+        busybox_t) wget_args=( timeout -t "$max_time" "${wget_args[@]}" ) ;;
+      esac
+    fi
     AGSBX_HTTP_LAST_URL="$cur_url"
     AGSBX_HTTP_LAST_STATUS=''
     if agsbx_http_run_clean_env "${wget_args[@]}" 2>/dev/null; then

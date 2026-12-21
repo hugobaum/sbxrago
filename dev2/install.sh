@@ -386,7 +386,7 @@ _b_main() {
       exit
     }
   ')
-  [ -n "$ver_line" ] || ver_line='v2.0.0 (261220.3)'
+  [ -n "$ver_line" ] || ver_line='v2.0.0 (261220.4)'
 
   # Acquire exclusive operation lock outside removable root before writing host files
   if [ -L "$_B_LOCK_FILE" ] || [ -d "$_B_LOCK_FILE" ]; then

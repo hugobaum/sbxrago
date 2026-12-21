@@ -179,7 +179,7 @@ start_s_server_from_cfg() {
   if [ -z "\$port" ] || [ ! -f "\$cert_p" ] || [ ! -f "\$key_p" ]; then
     exit 1
   fi
-  openssl s_server -accept "127.0.0.1:\${port}" -cert "\$cert_p" -key "\$key_p" -www </dev/null >/dev/null 2>&1 3>&- 8>&- 9>&- &
+  openssl s_server -accept "127.0.0.1:\${port}" -cert "\$cert_p" -key "\$key_p" -www </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
   local spid=\$!
   printf '%s\n' "\$spid" > "\${state_dir}/s_server.pid"
   printf '%s\n' "\$port" > "\${state_dir}/s_server.port"

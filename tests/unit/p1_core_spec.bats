@@ -33,6 +33,12 @@ teardown() {
   agsbx_kv_set TESTNS 'a._b' 'dot_then_under'
   agsbx_kv_set TESTNS 'a_.b' 'under_then_dot'
   agsbx_kv_set TESTNS 'empty.val' ''
+  agsbx_kv_set TESTNS 'utf8' '東京 節點'
+  local ctrl
+  for ctrl in $'\001' $'\t' $'\n' $'\r' $'\037' $'\177'; do
+    run agsbx_kv_set TESTNS 'utf8' "a${ctrl}b"
+    [ "$status" -eq 1 ]
+  done
 
   local multi=$'line1\nline2\twith spaces\n'
   agsbx_kv_set_b64 TESTNS 'note_b64' "$multi"
@@ -57,6 +63,7 @@ teardown() {
   agsbx_kv_write "${TEST_TMPDIR}/test.kv" TESTNS 'unit_test' 1 0600
   agsbx_kv_clear TESTNS
   agsbx_kv_load "${TEST_TMPDIR}/test.kv" TESTNS 'unit_test' 1
+  [ "$(agsbx_kv_get TESTNS 'utf8')" = '東京 節點' ]
 
   run agsbx_kv_get TESTNS 'a._b'
   [ "$status" -eq 0 ]
@@ -190,23 +197,48 @@ EOF
 @test "protocol_registry: matches contracts/protocols.json column-for-column for all 19 protocols" {
   load_all_p1_modules
   local json_file="${REPO_ROOT}/contracts/protocols.json"
-  local count i id attr jval rval
+  local flat ptr kind value row attr id jval rval i count=0
+  local fields='port_key core_policy transport port_mode tls_mode cdn argo hop secondary_policy listener_check'
+  local row_re='^/protocols/([0-9]+)$'
+  local field_re='^/protocols/([0-9]+)/([a-z_]+)$'
 
-  count=$(agsbx_json_array_len "$json_file" '/protocols')
+  # Index the scalar fields once, independent of object member order.
+  flat=$(agsbx_json_flatten "$json_file")
+  agsbx_kv_clear PROTO_CONTRACT
+  while IFS=$'\t' read -r ptr kind value; do
+    if [ "$ptr" = '/protocols' ]; then
+      [ "$kind" = 'array' ]
+    elif [[ "$ptr" =~ $row_re ]]; then
+      [ "$kind" = 'object' ]
+      count=$(( count + 1 ))
+    elif [[ "$ptr" =~ $field_re ]]; then
+      row="${BASH_REMATCH[1]}"
+      attr="${BASH_REMATCH[2]}"
+      case "$attr" in
+        subscription) [ "$kind" = 'boolean' ] ;;
+        fixed_port|min_port|default_port) [ "$kind" = 'number' ] ;;
+        *)
+          [[ " id $fields " == *" $attr "* ]] || continue
+          [ "$kind" = 'string' ]
+          ;;
+      esac
+      agsbx_kv_set PROTO_CONTRACT "row.${row}.${attr}" "$value"
+    fi
+  done <<< "$flat"
   [ "$count" -eq 19 ]
 
   i=0
   while [ "$i" -lt "$count" ]; do
-    id=$(agsbx_json_get_str "$json_file" "/protocols/${i}/id")
+    id=$(agsbx_kv_get PROTO_CONTRACT "row.${i}.id")
     agsbx_proto_exists "$id"
 
-    for attr in port_key core_policy transport port_mode tls_mode cdn argo hop secondary_policy listener_check; do
-      jval=$(agsbx_json_get_str "$json_file" "/protocols/${i}/${attr}")
+    for attr in $fields; do
+      jval=$(agsbx_kv_get PROTO_CONTRACT "row.${i}.${attr}")
       rval=$(agsbx_proto_field "$id" "$attr")
       [ "$rval" = "$jval" ]
     done
 
-    jval=$(agsbx_json_get_scalar "$json_file" "/protocols/${i}/subscription")
+    jval=$(agsbx_kv_get PROTO_CONTRACT "row.${i}.subscription")
     rval=$(agsbx_proto_field "$id" subscription)
     if [ "$jval" = 'true' ]; then
       [ "$rval" = 'yes' ]
@@ -214,20 +246,12 @@ EOF
       [ "$rval" = 'no' ]
     fi
 
-    if jval=$(agsbx_json_get_scalar "$json_file" "/protocols/${i}/fixed_port" 2>/dev/null); then
-      rval=$(agsbx_proto_field "$id" fixed_port)
-      [ "$rval" = "$jval" ]
-    fi
-
-    if jval=$(agsbx_json_get_scalar "$json_file" "/protocols/${i}/min_port" 2>/dev/null); then
-      rval=$(agsbx_proto_field "$id" min_port)
-      [ "$rval" = "$jval" ]
-    fi
-
-    if jval=$(agsbx_json_get_scalar "$json_file" "/protocols/${i}/default_port" 2>/dev/null); then
-      rval=$(agsbx_proto_field "$id" default_port)
-      [ "$rval" = "$jval" ]
-    fi
+    for attr in fixed_port min_port default_port; do
+      if jval=$(agsbx_kv_get PROTO_CONTRACT "row.${i}.${attr}"); then
+        rval=$(agsbx_proto_field "$id" "$attr")
+        [ "$rval" = "$jval" ]
+      fi
+    done
 
     i=$(( i + 1 ))
   done
@@ -463,9 +487,20 @@ EOF
   run env AGSBX_ROOT="${TEST_TMPDIR}/root" bash "${REPO_ROOT}/src/app/main.sh" cert rotate --switch-source
   [ "$status" -eq 6 ]
 
-  # Unimplemented milestone op (upacme) fails closed with exit 6 and creates no host files
-  run env AGSBX_ROOT="${TEST_TMPDIR}/root" bash "${REPO_ROOT}/src/app/main.sh" upacme
+  # The installed upacme handler rejects arguments before tool checks, locking or downloads.
+  local AGSBX_LOCK_FILE="${TEST_TMPDIR}/op.lock"
+  run env AGSBX_ROOT="${TEST_TMPDIR}/root" AGSBX_LOCK_FILE="$AGSBX_LOCK_FILE" \
+    bash "${REPO_ROOT}/src/app/main.sh" upacme --unexpected
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'usage: agsbx upacme (takes no arguments)'* ]]
+
+  # Simulate a missing handler explicitly so the check survives new milestones.
+  load_all_p1_modules
+  unset -f agsbx_engine_upacme
+  run agsbx_cli_dispatch upacme
   [ "$status" -eq 6 ]
+  [[ "$output" == *"operation 'upacme' is not enabled"* ]]
+  [ ! -e "$AGSBX_LOCK_FILE" ]
   [ ! -e "${TEST_TMPDIR}/root/meta/install.json" ]
 }
 

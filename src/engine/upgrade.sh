@@ -1046,7 +1046,7 @@ agsbx_engine_upgrade_core() {
   if [ -f "${AGSBX_FILE_VERSION_KV}" ] && [ ! -L "${AGSBX_FILE_VERSION_KV}" ]; then
     agsbx_kv_load "${AGSBX_FILE_VERSION_KV}" UPCORE_VER 'versions' 1 2>/dev/null || true
   fi
-  agsbx_kv_set UPCORE_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261220.2)}" || true
+  agsbx_kv_set UPCORE_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261220.4)}" || true
   agsbx_kv_set UPCORE_VER 'contract_version' "${AGSBX_CONTRACT_VERSION:-2.0.0}" || true
   agsbx_kv_set UPCORE_VER "$ver_key" "$cand_ver" || true
   agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/version.kv" UPCORE_VER 'versions' 1 0600 || {

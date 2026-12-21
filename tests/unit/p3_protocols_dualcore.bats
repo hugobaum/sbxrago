@@ -247,19 +247,21 @@ EOF
   load_all_modules
 
   local json_file="${REPO_ROOT}/contracts/protocols.json"
-  local cnt i jkey schema_keys
-  cnt=$(agsbx_json_array_len "$json_file" '/xhttp_extra_keys')
-  [ "$cnt" -eq 41 ]
-
+  local flat contract_keys schema_keys
+  flat=$(agsbx_json_flatten "$json_file")
+  contract_keys=$(LC_ALL=C awk -F'\t' '
+    $1 == "/xhttp_extra_keys" && $2 == "array" { is_array = 1 }
+    $1 ~ /^\/xhttp_extra_keys\/[0-9]+$/ {
+      if ($2 != "string" || $3 == "" || seen[$3]++) exit 1
+      print $3
+      count++
+    }
+    END { if (!is_array || count != 41) exit 1 }
+  ' <<< "$flat")
   schema_keys=$(agsbx_xhttp_extra_schema | LC_ALL=C awk -F'|' '{ print $1 }')
-  [ "$(printf '%s\n' "$schema_keys" | LC_ALL=C wc -l | LC_ALL=C tr -d ' \t\r\n')" -eq 41 ]
-
-  i=0
-  while [ "$i" -lt "$cnt" ]; do
-    jkey=$(agsbx_json_get_str "$json_file" "/xhttp_extra_keys/${i}")
-    printf '%s\n' "$schema_keys" | grep -qxF "$jkey"
-    i=$(( i + 1 ))
-  done
+  schema_keys=$(LC_ALL=C sort <<< "$schema_keys")
+  contract_keys=$(LC_ALL=C sort <<< "$contract_keys")
+  [ "$schema_keys" = "$contract_keys" ]
 
   # Reject ambiguous boolean for xhextra (cli-schema strict_booleans)
   agsbx_opt_reset

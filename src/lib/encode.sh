@@ -19,17 +19,11 @@ agsbx_is_hex() {
   [[ "$val" =~ $re ]]
 }
 
-# Returns 0 if string contains ASCII control bytes (0x00-0x1F or 0x7F), 1 if clean, 2 on error
+# 0=ASCII control byte, 1=clean, 2=error. Check NUL on files before reading.
+# The C locale keeps the Bash character class byte-oriented.
 agsbx_str_has_ctrl() {
-  local val="${1:-}"
-  local count
-  local re_num='^[0-9]+$'
-  count=$(printf '%s' "$val" | LC_ALL=C tr -d -c '\000-\037\177' | LC_ALL=C wc -c | LC_ALL=C tr -d ' \t\r\n') || return 2
-  [[ "$count" =~ $re_num ]] || return 2
-  if [ "$count" -gt 0 ]; then
-    return 0
-  fi
-  return 1
+  local LC_ALL=C || return 2
+  [[ "${1:-}" == *[[:cntrl:]]* ]]
 }
 
 # Tri-state NUL byte check on file: 0=YES (has NUL), 1=NO (clean), 2=ERR
