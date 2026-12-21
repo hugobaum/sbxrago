@@ -866,3 +866,63 @@ agsbx_fw_preflight_cleanup_check() {
   agsbx_fw_hop_cleanup 'check' || rc=$?
   return "$rc"
 }
+
+# Stage 3 transaction helper: snapshot one tracked UFW slot (e.g. mieru) before mutation
+agsbx_fw_snapshot_ufw_slot() {
+  local snap_dir="${1:-}"
+  local slot="${2:-}"
+  local re_slot='^[a-z0-9_]+$'
+  local st_rc=0 rule='' comment='' had='no'
+
+  [ -n "$snap_dir" ] && [[ "$slot" =~ $re_slot ]] || return "${AGSBX_EXIT_INPUT_ERR:-2}"
+  agsbx_fs_ensure_dir "$snap_dir" 0700 "${AGSBX_ROOT:-$snap_dir}" || return 1
+
+  _agsbx_fw_state_load FW_USNAP_ST || st_rc=$?
+  if [ "$st_rc" -eq 2 ]; then
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+  if [ "$st_rc" -eq 0 ]; then
+    rule=$(agsbx_kv_get FW_USNAP_ST "ufw.${slot}.rule" 2>/dev/null) || rule=''
+    comment=$(agsbx_kv_get FW_USNAP_ST "ufw.${slot}.comment" 2>/dev/null) || comment='Airgosbx-Managed'
+    [ -n "$rule" ] && had='yes'
+  fi
+
+  agsbx_kv_clear FW_USNAP_OUT || return 1
+  agsbx_kv_set FW_USNAP_OUT 'slot' "$slot" || return 1
+  agsbx_kv_set FW_USNAP_OUT 'had_rule' "$had" || return 1
+  agsbx_kv_set FW_USNAP_OUT 'rule' "$rule" || return 1
+  agsbx_kv_set FW_USNAP_OUT 'comment' "$comment" || return 1
+  agsbx_kv_write "${snap_dir}/ufw-slot.kv" FW_USNAP_OUT 'fw_ufw_snapshot' 1 0600
+}
+
+# Stage 4 transaction helper: apply or clear one managed UFW slot
+agsbx_fw_ufw_apply_slot() {
+  local slot="${1:-}"
+  local rule="${2:-}"
+  local comment="${3:-Airgosbx-Managed}"
+
+  if [ -z "$rule" ]; then
+    agsbx_fw_ufw_cleanup_rule "$slot" 'clean'
+    return $?
+  fi
+  agsbx_fw_ufw_ensure_rule "$slot" "$rule" "$comment"
+}
+
+# Rollback helper: restore one tracked UFW slot from Stage 3 snapshot
+agsbx_fw_restore_ufw_slot() {
+  local snap_dir="${1:-}"
+  local slot='' had='no' rule='' comment='Airgosbx-Managed'
+
+  [ -f "${snap_dir}/ufw-slot.kv" ] && [ ! -L "${snap_dir}/ufw-slot.kv" ] || return 1
+  agsbx_kv_load "${snap_dir}/ufw-slot.kv" FW_URSNAP 'fw_ufw_snapshot' 1 || return 1
+  slot=$(agsbx_kv_get FW_URSNAP 'slot') || return 1
+  had=$(agsbx_kv_get FW_URSNAP 'had_rule' 2>/dev/null) || had='no'
+  rule=$(agsbx_kv_get FW_URSNAP 'rule' 2>/dev/null) || rule=''
+  comment=$(agsbx_kv_get FW_URSNAP 'comment' 2>/dev/null) || comment='Airgosbx-Managed'
+
+  if [ "$had" = 'yes' ] && [ -n "$rule" ]; then
+    agsbx_fw_ufw_ensure_rule "$slot" "$rule" "$comment"
+    return $?
+  fi
+  agsbx_fw_ufw_cleanup_rule "$slot" 'clean'
+}

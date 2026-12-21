@@ -33,8 +33,13 @@ src/domain/certs_validate.sh
 src/domain/certs_external.sh
 src/domain/certs_acme.sh
 src/domain/certs.sh
+src/domain/warp.sh
+src/domain/secondary.sh
+src/domain/argo.sh
 src/cores/xray.sh
 src/cores/singbox.sh
+src/cores/caddy_naive.sh
+src/cores/mita_mieru.sh
 src/engine/transaction.sh
 src/export/links.sh
 src/export/summary.sh

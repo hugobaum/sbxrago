@@ -56,6 +56,9 @@ agsbx_engine_uninstall_preview() {
 
   [ -n "$managed_units" ] && printf '受管服務單元：%s\n' "$managed_units"
   [ -n "$foreign_units" ] && printf '外部服務單元（將保留）：%s\n' "$foreign_units"
+  if [ -f "${AGSBX_FILE_STATE_MITA:-}" ] && [ ! -L "${AGSBX_FILE_STATE_MITA:-}" ]; then
+    printf '受管 Mita/Mieru 系統套件：存在 (%s，將於清理時卸載套件並回收殘留)\n' "${AGSBX_FILE_STATE_MITA}"
+  fi
   if [ -f "${AGSBX_FILE_STATE_FIREWALL:-}" ] && [ ! -L "${AGSBX_FILE_STATE_FIREWALL:-}" ]; then
     printf '受管防火牆／跳埠狀態：存在 (%s，將於清理時回收)\n' "${AGSBX_FILE_STATE_FIREWALL}"
   fi
@@ -294,6 +297,19 @@ agsbx_engine_uninstall_run() {
     agsbx_log_err "service/cron teardown encountered ${_AGSBX_UNINST_FAIL_COUNT} error(s); preserving meta/install.json, app/ and launcher for idempotent retry"
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
     return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+  fi
+
+  # Step 1.2: Uninstall Airgosbx-managed Mita system package & residue (VPS-01/VPS-02)
+  # Retains state/mita.kv with cleanup_pending=yes on package removal failure so retry succeeds.
+  local mita_rc=0
+  if declare -F agsbx_core_mita_uninstall >/dev/null 2>&1; then
+    agsbx_core_mita_uninstall || mita_rc=$?
+    if [ "$mita_rc" -ne 0 ]; then
+      agsbx_log_err "uninstall: managed Mita teardown failed (rc=${mita_rc}); retaining ownership marker, meta/install.json, app/ and launcher for idempotent retry"
+      _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + 1 ))
+      [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
+      return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+    fi
   fi
 
   # Step 1.5: Clean managed firewall hop/UFW rules (R3-21) & restore deployment IP policy (R3-14)

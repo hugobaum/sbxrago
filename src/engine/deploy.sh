@@ -1,19 +1,18 @@
-# Airgosbx dev2 — L5 Transactional Deployment Engine & Service Control (P3 complete: Dual-Core + Certs + Host Policies + 3 Init Backends)
-# Orchestrates Stage 0-6 via src/engine/transaction.sh, core registry hooks, supply_chain.sh,
-# secrets.sh, certs*.sh (5-layer #20, R3-09, Class A/B, immutable generations), port_plan.sh,
-# firewall.sh (dual-family hop NAT #16/R3-20 + UFW R3-21), ip_policy.sh (#06/R3-14), tuning.sh (#31),
-# export/links.sh, and export/summary.sh.
-# Fails closed (exit 6) for features scheduled for P4-P5 (caddy/mita, warp/argo, secondary, sub, cert=interactive).
+# Airgosbx dev2 — L5 Transactional Deployment Engine & Service Control (P4 complete: 19 Protocols, 5 Cores/Daemons, Secondary, WARP, Argo, Certs, Host Policies)
+# Orchestrates Stage 0-6 via src/engine/transaction.sh, core registry hooks (xray, singbox, caddy, mita),
+# domain services (secrets, certs, secondary, warp, argo), supply_chain.sh, port_plan.sh,
+# firewall.sh, ip_policy.sh, tuning.sh, export/links.sh, and export/summary.sh.
+# Fails closed (exit 6) for features scheduled for P5 (sub=y, cert=interactive).
 
 [ -n "${_AGSBX_MOD_ENGINE_DEPLOY_LOADED:-}" ] && return 0
 _AGSBX_MOD_ENGINE_DEPLOY_LOADED=1
 
 # --- 1. Internal Helpers: Scope, Host IP Detection, Ownership, Cleanup & Concurrency Guards ---
 
-# Validate P3 supported feature boundary BEFORE acquiring lock or touching host (fail closed exit 6)
-_agsbx_deploy_check_p3_scope() {
+# Validate P4 supported feature boundary BEFORE acquiring lock or touching host (fail closed exit 6)
+_agsbx_deploy_check_p4_scope() {
   local IFS=$' \t\n'
-  local protos cores p core warp_r sub_en argo_en idx
+  local protos cores p core sub_en
   local unsupported_protos='' unsupported_cores='' needs_shared_tls='no'
   local cert_mode='auto'
 
@@ -27,7 +26,7 @@ _agsbx_deploy_check_p3_scope() {
   for p in $protos; do
     case "$p" in
       vlpt|xhpt|xhypt|vxpt|vwpt|xvcdnpt|xvargopt|xdns|xicmp|xdrive|\
-      shypt|tupt|anpt|arpt|sspt|vmpt|sopt)
+      shypt|tupt|anpt|arpt|sspt|vmpt|sopt|naive|mieru)
         if [ "$(agsbx_proto_field "$p" tls_mode 2>/dev/null)" = 'shared_tls' ]; then
           needs_shared_tls='yes'
         fi
@@ -38,15 +37,21 @@ _agsbx_deploy_check_p3_scope() {
     esac
   done
   if [ -n "$unsupported_protos" ]; then
-    agsbx_log_err "protocol(s) [${unsupported_protos}] are scheduled for P4 (Caddy/Mita)"
+    agsbx_log_err "unsupported protocol(s): [${unsupported_protos}]"
     return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
   fi
 
   for core in $cores; do
     case "$core" in
-      xray|singbox)
+      xray|singbox|caddy|mita)
         if ! agsbx_core_verify_hooks_loaded "$core" >/dev/null 2>&1; then
           agsbx_log_err "required core hooks for '${core}' are not loaded"
+          return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+        fi
+        ;;
+      cloudflared)
+        if ! declare -F agsbx_argo_health >/dev/null 2>&1; then
+          agsbx_log_err "Argo domain module is not loaded for cloudflared"
           return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
         fi
         ;;
@@ -56,24 +61,9 @@ _agsbx_deploy_check_p3_scope() {
     esac
   done
   if [ -n "$unsupported_cores" ]; then
-    agsbx_log_err "core provider(s) [${unsupported_cores}] are scheduled for P4"
+    agsbx_log_err "core provider(s) [${unsupported_cores}] are scheduled for P5"
     return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
   fi
-
-  warp_r=$(agsbx_kv_get SPEC 'warp.rule' 2>/dev/null) || warp_r=''
-  if [ -n "$warp_r" ]; then
-    agsbx_log_err "WARP outbound routing is scheduled for P4/S4.4"
-    return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
-  fi
-
-  idx=1
-  while [ "$idx" -le 16 ]; do
-    if agsbx_kv_has SPEC "secondary.b${idx}.enabled"; then
-      agsbx_log_err "secondary proxy bridge (b${idx}) is scheduled for P4/S4.1"
-      return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
-    fi
-    idx=$(( idx + 1 ))
-  done
 
   sub_en=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en='no'
   if [ "$sub_en" = 'yes' ]; then
@@ -81,13 +71,6 @@ _agsbx_deploy_check_p3_scope() {
     return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
   fi
 
-  argo_en=$(agsbx_kv_get SPEC 'argo.enabled' 2>/dev/null) || argo_en='no'
-  if [ "$argo_en" = 'yes' ]; then
-    agsbx_log_err "Argo tunnel integration (including xvargopt/cloudflared) is scheduled for P4/S4.4"
-    return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
-  fi
-
-  # S3.3 supports selfsigned, external, ACME, dual-family hop NAT, IP policy & opt-in systune; cert=interactive belongs to P5 TUI
   if [ "$needs_shared_tls" = 'yes' ]; then
     cert_mode=$(agsbx_kv_get SPEC 'cert.mode' 2>/dev/null) || cert_mode='auto'
     if [ "$cert_mode" = 'interactive' ]; then
@@ -129,14 +112,19 @@ _agsbx_deploy_fail_abort() {
 _agsbx_deploy_build_managed_map() {
   local comp map='' insp_rc active_st managed_st main_pid
 
-  for comp in xray singbox caddy cloudflared sub_httpd; do
+  for comp in xray singbox caddy cloudflared sub_httpd mita; do
     insp_rc=0
     agsbx_svc_inspect "$comp" DEPLOY_MAP_SVC 2>/dev/null || insp_rc=$?
     [ "$insp_rc" -eq 0 ] || continue
     managed_st=$(agsbx_kv_get DEPLOY_MAP_SVC 'managed' 2>/dev/null) || managed_st='unknown'
     active_st=$(agsbx_kv_get DEPLOY_MAP_SVC 'active_state' 2>/dev/null) || active_st='unknown'
     main_pid=$(agsbx_kv_get DEPLOY_MAP_SVC 'main_pid' 2>/dev/null) || main_pid='0'
-    if [ "$managed_st" = 'yes' ] && [ "$active_st" = 'active' ] \
+    if [ "$comp" = 'mita' ]; then
+      if declare -F agsbx_core_mita_is_managed >/dev/null 2>&1 && agsbx_core_mita_is_managed \
+        && [ "$active_st" = 'active' ] && agsbx_proc_valid_pid "$main_pid" && agsbx_proc_is_alive "$main_pid"; then
+        map="${map}${map:+ }${main_pid}:mita"
+      fi
+    elif [ "$managed_st" = 'yes' ] && [ "$active_st" = 'active' ] \
       && agsbx_proc_valid_pid "$main_pid" && agsbx_proc_is_alive "$main_pid"; then
       map="${map}${map:+ }${main_pid}:${comp}"
     fi
@@ -242,12 +230,20 @@ _agsbx_deploy_check_prewrite_types() {
     "${AGSBX_DIR_SECRETS}/reality-xray.kv" \
     "${AGSBX_DIR_SECRETS}/reality-singbox.kv" \
     "${AGSBX_DIR_SECRETS}/vlessenc-xray.kv" \
+    "${AGSBX_FILE_SECRET_WARP}" \
+    "${AGSBX_FILE_SECRET_NAIVE}" \
+    "${AGSBX_FILE_SECRET_NAIVE_SIDECAR}" \
+    "${AGSBX_FILE_SECRET_MIERU}" \
+    "${AGSBX_FILE_SECRET_ARGO_TOKEN}" \
+    "${AGSBX_FILE_SECRET_SEC_BRIDGES}" \
     "${AGSBX_FILE_CERT_ACTIVE}" \
     "${AGSBX_FILE_CERT_EXTERNAL_KV}" \
     "${AGSBX_FILE_STATE_PORTS}" \
     "${AGSBX_FILE_STATE_DEPLOY}" \
     "${AGSBX_FILE_STATE_PATHS}" \
     "${AGSBX_FILE_STATE_FIREWALL}" \
+    "${AGSBX_FILE_STATE_MITA}" \
+    "${AGSBX_FILE_STATE_ARGO}" \
     "${AGSBX_FILE_VERSION_KV}" \
     "${AGSBX_DIR_EXPORT}/jh.txt" \
     "${AGSBX_DIR_EXPORT}/xdns-client.json" \
@@ -259,22 +255,14 @@ _agsbx_deploy_check_prewrite_types() {
     fi
   done
 
-  if [ -L "${AGSBX_DIR_IP_POLICY}" ] \
-    || { [ -e "${AGSBX_DIR_IP_POLICY}" ] && [ ! -d "${AGSBX_DIR_IP_POLICY}" ]; }; then
-    agsbx_log_err "pre-write type gate failed: ${AGSBX_DIR_IP_POLICY} must be a directory (R3-24)"
-    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-  fi
-  if [ -L "${AGSBX_DIR_PIDS}" ] \
-    || { [ -e "${AGSBX_DIR_PIDS}" ] && [ ! -d "${AGSBX_DIR_PIDS}" ]; }; then
-    agsbx_log_err "pre-write type gate failed: ${AGSBX_DIR_PIDS} must be a directory (R3-24)"
-    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-  fi
+  for target in "${AGSBX_DIR_IP_POLICY}" "${AGSBX_DIR_PIDS}" "${AGSBX_DIR_SECRETS}/xray-profiles" \
+    "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_MITA_PKG_CACHE}" "${AGSBX_DIR_CERT_CADDY}"; do
+    if [ -L "$target" ] || { [ -e "$target" ] && [ ! -d "$target" ]; }; then
+      agsbx_log_err "pre-write type gate failed: ${target} must be a directory (R3-24)"
+      return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+    fi
+  done
 
-  if [ -L "${AGSBX_DIR_SECRETS}/xray-profiles" ] \
-    || { [ -e "${AGSBX_DIR_SECRETS}/xray-profiles" ] && [ ! -d "${AGSBX_DIR_SECRETS}/xray-profiles" ]; }; then
-    agsbx_log_err "pre-write type gate failed: ${AGSBX_DIR_SECRETS}/xray-profiles must be a directory (R3-24)"
-    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-  fi
   for p in vlpt xhpt xhypt vxpt vwpt vmpt xvcdnpt xvargopt; do
     target="${AGSBX_DIR_SECRETS}/xray-profiles/${p}.kv"
     if [ -L "$target" ] || [ -d "$target" ]; then
@@ -300,6 +288,29 @@ _agsbx_deploy_check_prewrite_types() {
             return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
           fi
         done
+        ;;
+      caddy)
+        for target in "${AGSBX_DIR_BIN}/caddy" "${AGSBX_DIR_CONFIG}/Caddyfile"; do
+          if [ -L "$target" ] || [ -d "$target" ]; then
+            agsbx_log_err "pre-write type gate failed: ${target} (R3-24)"
+            return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+          fi
+        done
+        ;;
+      mita)
+        target="${AGSBX_DIR_CONFIG}/mita.json"
+        if [ -L "$target" ] || [ -d "$target" ]; then
+          agsbx_log_err "pre-write type gate failed: ${target} (R3-24)"
+          return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+        fi
+        continue
+        ;;
+      cloudflared)
+        target="${AGSBX_DIR_BIN}/cloudflared"
+        if [ -L "$target" ] || [ -d "$target" ]; then
+          agsbx_log_err "pre-write type gate failed: ${target} (R3-24)"
+          return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+        fi
         ;;
     esac
     unit_rc=0
@@ -390,9 +401,9 @@ agsbx_engine_deploy_preview_text() {
   local managed_map='' plan_rc=0 cores='' protos='' p prev_p next_p line scope_rc=0
   local need_tls='no' rport='none' cert_rc=0
 
-  _agsbx_deploy_check_p3_scope || scope_rc=$?
+  _agsbx_deploy_check_p4_scope || scope_rc=$?
   if [ "$scope_rc" -ne 0 ]; then
-    printf 'P3 範圍提示：目前支援 Xray/Sing-box 17 協議、憑證輪替、雙族跳埠、IP 策略、系統調優與三種 init 後端（Caddy/Mita/WARP/Argo/二級/訂閱於 P4–P5 接齊）。\n'
+    printf 'P4 範圍提示：目前支援全部 19 協議、Caddy/Mita、WARP、Argo、二級代理與憑證管理（HTTPS 訂閱與互動憑證於 P5 接齊）。\n'
     return "$scope_rc"
   fi
 
@@ -426,6 +437,7 @@ agsbx_engine_deploy_preview_text() {
   if [ "$plan_rc" -eq 0 ]; then
     for p in $protos; do
       next_p=$(agsbx_kv_get PLAN "port.${p}" 2>/dev/null) || next_p=''
+      [ -n "$next_p" ] || [ "$p" != 'mieru' ] || next_p=$(agsbx_kv_get PLAN 'range.mieru' 2>/dev/null) || next_p=''
       prev_p=$(agsbx_kv_get PREV "prev.port.${p}" 2>/dev/null) || prev_p=''
       if [ -z "$next_p" ]; then
         printf '埠規劃 (%s): 無公網監聽\n' "$p"
@@ -455,31 +467,48 @@ agsbx_engine_deploy_run() {
   local op="${1:-install}"
   local we_acquired_lock='no'
   local rc=0 lock_rc=0 takeover_st='' be=''
-  local managed_map='' plan_rc=0 line p core resolved
-  local server_addr='' server_v4='' server_v6='' has_v6='no' node_name=''
+  local managed_map='' plan_rc=0 line p core resolved idx=1
+  local server_addr='' server_v4='' server_v6='' has_v6='no' has_v4='yes' node_name=''
   local spec_name='' spec_uuid='' spec_reym='' spec_obfs='' ipv_act='keep' ipv_val=''
   local showlinks_policy='auto' systune_policy='off' protos='' cores=''
   local cdnym_val='' xdns_dom='' xdns_res='' xdrv_svc=''
   local xdrv_dir='' xdrv_cdir='' xdrv_auth='' xhy_cc='' xhy_up='' xhy_down=''
-  local need_xray='no' need_singbox='no' retire_xray='no' retire_singbox='no'
+  local warp_rule='' has_secondary='no' argo_enabled='no' argo_mode='' argo_target='' argo_domain=''
+  local argo_origin_core='' argo_origin_port='' argo_token=''
+  local naive_domain='' naive_site='' naive_email='' naive_build_req='dl' naive_build_explicit='no'
+  local mieru_proto='TCP' mieru_mtu='1400' mieru_mux='MULTIPLEXING_LOW' mieru_hs='HANDSHAKE_STANDARD'
+  local mieru_unlock='false' mieru_hint='false' mieru_idle='' mieru_port='' mieru_range='' mieru_ufw_rule=''
+  local need_xray='no' need_singbox='no' need_caddy='no' need_mita='no' need_argo='no'
+  local retire_xray='no' retire_singbox='no' retire_caddy='no' retire_mita='no' retire_argo='no'
+  local caddy_preserved='no'
   local need_uuid='no' need_re_xr='no' need_re_sb='no' need_vlessenc='no'
   local need_obfs='no' need_ss='no' need_socks='no' need_tpaths='no' need_tls='no'
   local has_xdns='no' has_xicmp='no' has_xdrive='no' has_sub_uri='no'
   local xr_prof_list='' min_xr_ver="${AGSBX_XRAY_MIN_VERSION:-26.3.27}"
   local need_install_xr='no' cand_xray_bin='' xray_ver=''
   local need_install_sb='no' cand_sb_bin='' sb_ver=''
+  local need_install_caddy='no' cand_caddy_bin=''
+  local need_install_mita='no' cand_mita_pkg='' mita_ver='' mita_pkg_fmt=''
+  local need_install_cf='no' cand_cf_bin='' cf_ver=''
   local sc_rc=0 ver_rc=0
-  local stage_sec='' stage_tpaths='' stage_cert_active='' stage_ext_src='' stage_xdrive_json=''
+  local stage_sec='' stage_sec_state='' stage_tpaths='' stage_cert_active='' stage_ext_src='' stage_xdrive_json=''
+  local sec_xr_bridge='no' sec_mita_bridge='no' sec_naive_sidecar='no' sec_any_bridge='no'
+  local sec_groups='' old_sec_groups=''
   local created_cert_gen_dir='' created_gen_id=''
-  local cert_source='' cert_rport='none' cert_need_cron='no' cert_class_b='no'
+  local cert_source='' cert_rport='none' cert_need_cron='no' cert_class_b='no' cert_deferred_caddy='no'
   local cert_ext_c='' cert_ext_k='' cert_sni='' cert_sha='' cert_path='' key_path=''
   local cert_cur_gen='' cert_prev_gen='' cert_rc=0 classb_dummy_dir=''
   local xr_render='' xr_validate='' xr_health=''
   local sb_render='' sb_validate='' sb_health=''
-  local unit_xr_path='' unit_sb_path='' prev_xr_active='not-found' prev_sb_active='not-found'
-  local xr_svc_act='start' sb_svc_act='start' own_rc=0
+  local caddy_render='' caddy_validate='' caddy_health=''
+  local mita_render='' mita_validate='' mita_health=''
+  local unit_xr_path='' unit_sb_path='' unit_caddy_path='' unit_argo_path=''
+  local prev_xr_active='not-found' prev_sb_active='not-found' prev_caddy_active='not-found' prev_argo_active='not-found'
+  local xr_svc_act='start' sb_svc_act='start' caddy_svc_act='start' argo_svc_act='start' own_rc=0
   local hop_shy_r='' hop_shy_t='' hop_xhy_r='' hop_xhy_t='' hop_specs=''
   local prev_hop_managed='no' need_fw_hops='no' need_hop_cron='no' remove_hop_cron='no'
+  local need_argo_cron='no' remove_argo_cron='no' need_ufw_mieru='no'
+  local defer_jh='no'
   local eff_ipv_mode='' ip_rc=0 fw_rc=0 tune_rc=0
   local retries=0 max_retries="${AGSBX_HEALTH_RETRY_MAX:-5}"
   local retry_interval="${AGSBX_HEALTH_RETRY_INTERVAL:-1}"
@@ -494,11 +523,11 @@ agsbx_engine_deploy_run() {
       ;;
   esac
 
-  # Pre-lock gates: platform, privilege, tools, init backend, P3 scope (D-3; zero side effects)
+  # Pre-lock gates: platform, privilege, tools, init backend, P4 scope (D-3; zero side effects)
   agsbx_sys_require_linux || return $?
   agsbx_sys_require_root || return $?
   agsbx_sys_require_tools '@core' || return $?
-  _agsbx_deploy_check_p3_scope || return $?
+  _agsbx_deploy_check_p4_scope || return $?
 
   be=$(agsbx_svc_backend) || return $?
   case "$be" in
@@ -590,10 +619,13 @@ agsbx_engine_deploy_run() {
     return "$rc"
   }
   has_v6=$(agsbx_kv_get DEPLOY_NET 'has_ipv6' 2>/dev/null) || has_v6='no'
-  agsbx_kv_set HOST 'host.has_ipv6' "$has_v6" || {
-    _agsbx_deploy_fail_abort 'host_kv_failed' 1 "$we_acquired_lock" '' || rc=$?
-    return "$rc"
-  }
+  server_v4=$(agsbx_kv_get DEPLOY_NET 'ipv4' 2>/dev/null) || server_v4=''
+  server_v6=$(agsbx_kv_get DEPLOY_NET 'ipv6' 2>/dev/null) || server_v6=''
+  if [ -z "$server_v4" ] && [ "$has_v6" = 'yes' ]; then
+    has_v4='no'
+  fi
+  agsbx_kv_set HOST 'host.has_ipv4' "$has_v4" || { _agsbx_deploy_fail_abort 'host_kv_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+  agsbx_kv_set HOST 'host.has_ipv6' "$has_v6" || { _agsbx_deploy_fail_abort 'host_kv_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
 
   if [ "$op" = 'rep' ]; then
     _agsbx_deploy_load_prev_ports || {
@@ -601,18 +633,103 @@ agsbx_engine_deploy_run() {
       return "$rc"
     }
     agsbx_kv_load "${AGSBX_FILE_STATE_DEPLOY}" DEPLOY_PREV_DEP 'deployment' 1 2>/dev/null || agsbx_kv_clear DEPLOY_PREV_DEP
+    if [ -f "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ] && [ ! -L "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ]; then
+      if agsbx_kv_load "${AGSBX_DIR_STATE_SECONDARY}/index.kv" DEPLOY_PREV_SEC 'secondary_index' 1 2>/dev/null; then
+        old_sec_groups=$(agsbx_kv_get DEPLOY_PREV_SEC 'groups' 2>/dev/null) || old_sec_groups=''
+      fi
+    fi
   else
     agsbx_kv_clear PREV || true
     agsbx_kv_clear DEPLOY_PREV_DEP || true
   fi
 
-  # Derive exact per-core, per-credential, and per-export requirements from SPEC BEFORE cert & port planning
   for core in $cores; do
     case "$core" in
-      xray)    need_xray='yes' ;;
-      singbox) need_singbox='yes' ;;
+      xray)        need_xray='yes' ;;
+      singbox)     need_singbox='yes' ;;
+      caddy)       need_caddy='yes' ;;
+      mita)        need_mita='yes' ;;
+      cloudflared) need_argo='yes' ;;
     esac
   done
+
+  _agsbx_kv_get_into SPEC 'warp.rule' warp_rule || warp_rule=''
+  _agsbx_kv_get_into SPEC 'argo.enabled' argo_enabled || argo_enabled='no'
+  _agsbx_kv_get_into SPEC 'argo.mode' argo_mode || argo_mode=''
+  _agsbx_kv_get_into SPEC 'argo.target' argo_target || argo_target=''
+  _agsbx_kv_get_into SPEC 'argo.domain' argo_domain || argo_domain=''
+  if [ "$argo_enabled" = 'yes' ]; then
+    need_argo='yes'
+    if [ "$argo_mode" = 'fixed' ] && [ "$(agsbx_opt_state 'agk' 2>/dev/null || printf 'unset')" = 'value' ]; then
+      argo_token=$(agsbx_opt_get 'agk' 2>/dev/null) || argo_token=''
+    fi
+  fi
+
+  idx=1
+  while [ "$idx" -le 16 ]; do
+    if agsbx_kv_has SPEC "secondary.b${idx}.enabled"; then
+      has_secondary='yes'
+      break
+    fi
+    idx=$(( idx + 1 ))
+  done
+
+  if [ "$need_caddy" = 'yes' ]; then
+    _agsbx_kv_get_into SPEC 'naive.domain' naive_domain || naive_domain=''
+    _agsbx_kv_get_into SPEC 'naive.site' naive_site || naive_site='mirror.us.leaseweb.net'
+    _agsbx_kv_get_into SPEC 'cert.email' naive_email || naive_email="admin@${naive_domain}"
+    _agsbx_kv_get_into SPEC 'naive.build' naive_build_req || naive_build_req='dl'
+    if [ "$(agsbx_opt_state 'naivebuild' 2>/dev/null || printf 'unset')" = 'value' ]; then
+      naive_build_explicit='yes'
+    fi
+    if [ "$op" = 'rep' ] && [ "$naive_build_explicit" = 'no' ] \
+      && [ -f "${AGSBX_DIR_CONFIG}/Caddyfile" ] && [ ! -L "${AGSBX_DIR_CONFIG}/Caddyfile" ]; then
+      local cur_cd_st=''
+      if agsbx_svc_inspect caddy DEPLOY_PRE_CD 2>/dev/null; then
+        _agsbx_kv_get_into DEPLOY_PRE_CD 'active_state' cur_cd_st || cur_cd_st=''
+        [ "$cur_cd_st" != 'active' ] || agsbx_kv_set PREV 'prev.caddy_preserved' 'yes' || true
+      fi
+    fi
+  fi
+
+  if [ "$need_mita" = 'yes' ]; then
+    agsbx_core_mita_require_platform || {
+      rc=$?
+      _agsbx_deploy_fail_abort 'mita_platform_unsupported' "$rc" "$we_acquired_lock" '' || rc=$?
+      return "$rc"
+    }
+    agsbx_core_mita_preflight_residue || {
+      rc=$?
+      _agsbx_deploy_fail_abort 'mita_unmanaged_residue' "$rc" "$we_acquired_lock" '' || rc=$?
+      return "$rc"
+    }
+    mita_pkg_fmt=$(agsbx_core_mita_detect_pkg_fmt) || {
+      rc=$?
+      _agsbx_deploy_fail_abort 'mita_pkg_fmt_failed' "$rc" "$we_acquired_lock" '' || rc=$?
+      return "$rc"
+    }
+    local raw_mtrans='' raw_mmux='' raw_mhs='' raw_munlock='' raw_mhint=''
+    _agsbx_kv_get_into SPEC 'mieru.trans' raw_mtrans || raw_mtrans='tcp'
+    case "$raw_mtrans" in udp|UDP) mieru_proto='UDP' ;; *) mieru_proto='TCP' ;; esac
+    _agsbx_kv_get_into SPEC 'mieru.mtu' mieru_mtu || mieru_mtu='1400'
+    _agsbx_kv_get_into SPEC 'mieru.mux' raw_mmux || raw_mmux='low'
+    case "$raw_mmux" in
+      off|MULTIPLEXING_OFF)       mieru_mux='MULTIPLEXING_OFF' ;;
+      middle|MULTIPLEXING_MIDDLE) mieru_mux='MULTIPLEXING_MIDDLE' ;;
+      high|MULTIPLEXING_HIGH)     mieru_mux='MULTIPLEXING_HIGH' ;;
+      *)                          mieru_mux='MULTIPLEXING_LOW' ;;
+    esac
+    _agsbx_kv_get_into SPEC 'mieru.hs' raw_mhs || raw_mhs='standard'
+    case "$raw_mhs" in
+      no-wait|HANDSHAKE_NO_WAIT) mieru_hs='HANDSHAKE_NO_WAIT' ;;
+      *)                         mieru_hs='HANDSHAKE_STANDARD' ;;
+    esac
+    _agsbx_kv_get_into SPEC 'mieru.unlock' raw_munlock || raw_munlock='no'
+    [ "$raw_munlock" = 'yes' ] || [ "$raw_munlock" = 'true' ] && mieru_unlock='true' || mieru_unlock='false'
+    _agsbx_kv_get_into SPEC 'mieru.hint' raw_mhint || raw_mhint='no'
+    [ "$raw_mhint" = 'yes' ] || [ "$raw_mhint" = 'true' ] && mieru_hint='true' || mieru_hint='false'
+    _agsbx_kv_get_into SPEC 'mieru.idle' mieru_idle || mieru_idle=''
+  fi
 
   for p in $protos; do
     resolved=$(agsbx_proto_resolve_core "$p" "$protos") || {
@@ -640,13 +757,14 @@ agsbx_engine_deploy_run() {
         [ "$resolved" = 'xray' ] && xr_prof_list="${xr_prof_list}${xr_prof_list:+ }vmpt"
         ;;
       sopt)     need_socks='yes' ;;
+      naive|mieru) ;;
     esac
   done
   if agsbx_export_has_subscription_protos "$protos"; then
     has_sub_uri='yes'
   fi
 
-  # Decide FINAL certificate source & renewal port (R3-09) + enforce v2.0.0 cross-source / SNI-change gate (exit 6)
+  # Decide FINAL certificate source & renewal port (R3-09) + cross-source / SNI-change gate (exit 6)
   if [ "$need_tls" = 'yes' ]; then
     cert_rc=0
     agsbx_cert_decide_final_source "$op" "${AGSBX_DIR_CERTS}" DEPLOY_CERT_PLAN || cert_rc=$?
@@ -677,41 +795,83 @@ EOF_DEPLOY_CONFLICTS
     return "$rc"
   fi
 
-  # Detect previously managed cores that are retired by this `rep`
-  if [ "$need_xray" = 'no' ]; then
-    own_rc=0
-    agsbx_svc_unit_is_managed 'xray' || own_rc=$?
-    [ "$own_rc" -eq 0 ] && retire_xray='yes'
-  fi
-  if [ "$need_singbox" = 'no' ]; then
-    own_rc=0
-    agsbx_svc_unit_is_managed 'singbox' || own_rc=$?
-    [ "$own_rc" -eq 0 ] && retire_singbox='yes'
+  if [ "$need_mita" = 'yes' ]; then
+    _agsbx_kv_get_into PLAN 'port.mieru' mieru_port || mieru_port=''
+    _agsbx_kv_get_into PLAN 'range.mieru' mieru_range || mieru_range=''
+    case "$mieru_port" in
+      *-*) mieru_range="$mieru_port"; mieru_port='' ;;
+    esac
+    local mp_low='tcp'
+    [ "$mieru_proto" = 'UDP' ] && mp_low='udp'
+    if [ -n "$mieru_range" ]; then
+      mieru_ufw_rule="${mieru_range//-/:}/${mp_low}"
+    elif [ -n "$mieru_port" ]; then
+      mieru_ufw_rule="${mieru_port}/${mp_low}"
+    fi
+    need_ufw_mieru='yes'
   fi
 
-  spec_name=$(agsbx_kv_get SPEC 'common.name' 2>/dev/null) || spec_name=''
-  spec_uuid=$(agsbx_kv_get SPEC 'common.uuid' 2>/dev/null) || spec_uuid=''
-  spec_reym=$(agsbx_kv_get SPEC 'common.reym' 2>/dev/null) || spec_reym=''
+  if [ "$need_argo" = 'yes' ]; then
+    argo_origin_core=$(agsbx_proto_resolve_core "$argo_target" "$protos") || {
+      _agsbx_deploy_fail_abort 'argo_origin_core_failed' 3 "$we_acquired_lock" '' || rc=$?
+      return "$rc"
+    }
+    _agsbx_kv_get_into PLAN "port.${argo_target}" argo_origin_port || argo_origin_port=''
+    if ! agsbx_valid_port "$argo_origin_port"; then
+      _agsbx_deploy_fail_abort 'argo_origin_port_invalid' 3 "$we_acquired_lock" '' || rc=$?
+      return "$rc"
+    fi
+  fi
+
+  # On-demand retirement checks: only probe previously managed units on `rep` (skip on fresh `install`)
+  if [ "$op" = 'rep' ]; then
+    if [ "$need_xray" = 'no' ]; then
+      own_rc=0; agsbx_svc_unit_is_managed 'xray' || own_rc=$?
+      [ "$own_rc" -eq 0 ] && retire_xray='yes'
+    fi
+    if [ "$need_singbox" = 'no' ]; then
+      own_rc=0; agsbx_svc_unit_is_managed 'singbox' || own_rc=$?
+      [ "$own_rc" -eq 0 ] && retire_singbox='yes'
+    fi
+    if [ "$need_caddy" = 'no' ]; then
+      own_rc=0; agsbx_svc_unit_is_managed 'caddy' || own_rc=$?
+      [ "$own_rc" -eq 0 ] && retire_caddy='yes'
+    fi
+    if [ "$need_argo" = 'no' ]; then
+      own_rc=0; agsbx_svc_unit_is_managed 'cloudflared' || own_rc=$?
+      [ "$own_rc" -eq 0 ] && retire_argo='yes'
+    fi
+    if [ "$need_mita" = 'no' ] && declare -F agsbx_core_mita_is_managed >/dev/null 2>&1; then
+      if agsbx_core_mita_is_managed 2>/dev/null; then
+        retire_mita='yes'
+        need_ufw_mieru='yes'
+      fi
+    fi
+  fi
+
+  _agsbx_kv_get_into SPEC 'common.name' spec_name || spec_name=''
+  _agsbx_kv_get_into SPEC 'common.uuid' spec_uuid || spec_uuid=''
+  _agsbx_kv_get_into SPEC 'common.reym' spec_reym || spec_reym=''
   spec_obfs=''
   if [ "$(agsbx_opt_state 'obfs_pass' 2>/dev/null || printf 'unset')" = 'value' ]; then
     spec_obfs=$(agsbx_opt_get 'obfs_pass' 2>/dev/null) || spec_obfs=''
   fi
-  ipv_act=$(agsbx_kv_get SPEC 'ipv.action' 2>/dev/null) || ipv_act='keep'
-  ipv_val=$(agsbx_kv_get SPEC 'ipv.value' 2>/dev/null) || ipv_val=''
-  showlinks_policy=$(agsbx_kv_get SPEC 'policy.showlinks' 2>/dev/null) || showlinks_policy='auto'
-  systune_policy=$(agsbx_kv_get SPEC 'policy.systune' 2>/dev/null) || systune_policy='off'
-  cdnym_val=$(agsbx_kv_get SPEC 'cdn.domain' 2>/dev/null) || cdnym_val=''
-  xdns_dom=$(agsbx_kv_get SPEC 'xdns.domain' 2>/dev/null) || xdns_dom=''
-  xdns_res=$(agsbx_kv_get SPEC 'xdns.resolver' 2>/dev/null) || xdns_res=''
-  xdrv_svc=$(agsbx_kv_get SPEC 'xdrive.service' 2>/dev/null) || xdrv_svc=''
-  xdrv_dir=$(agsbx_kv_get SPEC 'xdrive.folder' 2>/dev/null) || xdrv_dir=''
-  xdrv_cdir=$(agsbx_kv_get SPEC 'xdrive.client_folder' 2>/dev/null) || xdrv_cdir=''
-  xdrv_auth=$(agsbx_kv_get SPEC 'xdrive.authfile' 2>/dev/null) || xdrv_auth=''
-  xhy_cc=$(agsbx_kv_get SPEC 'xray.xhycc' 2>/dev/null) || xhy_cc=''
-  xhy_up=$(agsbx_kv_get SPEC 'xray.xhyup' 2>/dev/null) || xhy_up=''
-  xhy_down=$(agsbx_kv_get SPEC 'xray.xhydown' 2>/dev/null) || xhy_down=''
+  _agsbx_kv_get_into SPEC 'ipv.action' ipv_act || ipv_act='keep'
+  _agsbx_kv_get_into SPEC 'ipv.value' ipv_val || ipv_val=''
+  _agsbx_kv_get_into SPEC 'policy.showlinks' showlinks_policy || showlinks_policy='auto'
+  _agsbx_kv_get_into SPEC 'policy.systune' systune_policy || systune_policy='off'
+  _agsbx_kv_get_into SPEC 'cdn.domain' cdnym_val || cdnym_val=''
+  _agsbx_kv_get_into SPEC 'xdns.domain' xdns_dom || xdns_dom=''
+  _agsbx_kv_get_into SPEC 'xdns.resolver' xdns_res || xdns_res=''
+  _agsbx_kv_get_into SPEC 'xdrive.service' xdrv_svc || xdrv_svc=''
+  _agsbx_kv_get_into SPEC 'xdrive.folder' xdrv_dir || xdrv_dir=''
+  _agsbx_kv_get_into SPEC 'xdrive.client_folder' xdrv_cdir || xdrv_cdir=''
+  _agsbx_kv_get_into SPEC 'xdrive.authfile' xdrv_auth || xdrv_auth=''
+  _agsbx_kv_get_into SPEC 'xray.xhycc' xhy_cc || xhy_cc=''
+  _agsbx_kv_get_into SPEC 'xray.xhyup' xhy_up || xhy_up=''
+  _agsbx_kv_get_into SPEC 'xray.xhydown' xhy_down || xhy_down=''
 
-  # Stage 1 host-policy preflight: IP policy (R3-14/#06/#19), firewall cleanability & hops (R3-02/R3-20/R3-21/#16), systune (#31)
+  # Stage 1 host-policy preflight: IP policy, firewall hops, systune
   if [ "$ipv_act" = 'restore' ]; then
     agsbx_log_err "IP policy restore is a dedicated operation (R3-14); run 'agsbx restore-ip' or standalone 'ipv= agsbx'"
     _agsbx_deploy_fail_abort 'ip_restore_requires_dedicated_op' 2 "$we_acquired_lock" '' || rc=$?
@@ -780,8 +940,6 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   # Resolve deterministic server_addr & node_name
-  server_v4=$(agsbx_kv_get DEPLOY_NET 'ipv4' 2>/dev/null) || server_v4=''
-  server_v6=$(agsbx_kv_get DEPLOY_NET 'ipv6' 2>/dev/null) || server_v6=''
   server_addr=$(agsbx_kv_get DEPLOY_NET 'override' 2>/dev/null) || server_addr=''
   if [ -z "$server_addr" ] && [ "$op" = 'rep' ]; then
     server_addr=$(agsbx_kv_get DEPLOY_PREV_DEP 'server_addr' 2>/dev/null) || server_addr=''
@@ -820,15 +978,51 @@ EOF_DEPLOY_CONFLICTS
   }
   _agsbx_deploy_abort_if_signaled "$we_acquired_lock" '' || return $?
 
-  # 2.1 Resolve core binaries (reuse verified live >= min version unless forced or absent)
+  stage_sec="${AGSBX_TX_STAGING_DIR}/secrets"
+  stage_sec_state="${AGSBX_TX_STAGING_DIR}/secondary"
+  agsbx_fs_ensure_dir "$stage_sec" 0700 "${AGSBX_ROOT}" || {
+    _agsbx_deploy_fail_abort 'stage_sec_dir_failed' 1 "$we_acquired_lock" '' || rc=$?
+    return "$rc"
+  }
+
+  # 2.0 Secondary proxy planning (may dynamically add `singbox` for bridge/sidecar!)
+  if [ "$has_secondary" = 'yes' ]; then
+    agsbx_sec_plan_and_stage "$stage_sec_state" "$stage_sec" "${AGSBX_DIR_SECRETS}" || {
+      rc=$?
+      _agsbx_deploy_fail_abort 'secondary_plan_failed' "$rc" "$we_acquired_lock" '' || rc=$?
+      return "$rc"
+    }
+    local sb_req=''
+    _agsbx_kv_get_into SPEC 'cores' cores || cores="$cores"
+    _agsbx_kv_get_into SPEC 'core.singbox.required' sb_req || sb_req=''
+    if [ "$sb_req" = 'yes' ] && [ "$need_singbox" != 'yes' ]; then
+      need_singbox='yes'
+      retire_singbox='no'
+      _agsbx_deploy_check_prewrite_types 'singbox' || {
+        rc=$?
+        _agsbx_deploy_fail_abort 'prewrite_singbox_bridge_failed' "$rc" "$we_acquired_lock" '' || rc=$?
+        return "$rc"
+      }
+    fi
+    if [ -f "${stage_sec_state}/index.kv" ] && agsbx_kv_load "${stage_sec_state}/index.kv" DEPLOY_SEC_IDX 'secondary_index' 1 2>/dev/null; then
+      _agsbx_kv_get_into DEPLOY_SEC_IDX 'groups' sec_groups || sec_groups=''
+      _agsbx_kv_get_into DEPLOY_SEC_IDX 'xray_needs_bridge' sec_xr_bridge || sec_xr_bridge='no'
+      _agsbx_kv_get_into DEPLOY_SEC_IDX 'mita_needs_bridge' sec_mita_bridge || sec_mita_bridge='no'
+      _agsbx_kv_get_into DEPLOY_SEC_IDX 'naive_needs_sidecar' sec_naive_sidecar || sec_naive_sidecar='no'
+      if [ "$sec_xr_bridge" = 'yes' ] || [ "$sec_mita_bridge" = 'yes' ] || [ "$sec_naive_sidecar" = 'yes' ]; then
+        sec_any_bridge='yes'
+      fi
+    fi
+  fi
+
+  # 2.1 Resolve core binaries & system packages
   if [ "$need_xray" = 'yes' ]; then
     need_install_xr='yes'
     if [ "${AGSBX_FORCE_DOWNLOAD:-0}" != '1' ] \
       && [ -x "${AGSBX_DIR_BIN}/xray" ] && [ ! -L "${AGSBX_DIR_BIN}/xray" ]; then
       xray_ver=$(agsbx_core_xray_binary_version "${AGSBX_DIR_BIN}/xray" 2>/dev/null) || xray_ver=''
       if [ -n "$xray_ver" ]; then
-        ver_rc=0
-        agsbx_semver_ge "$xray_ver" "$min_xr_ver" || ver_rc=$?
+        ver_rc=0; agsbx_semver_ge "$xray_ver" "$min_xr_ver" || ver_rc=$?
         if [ "$ver_rc" -eq 0 ]; then
           need_install_xr='no'
           cand_xray_bin="${AGSBX_DIR_BIN}/xray"
@@ -837,27 +1031,16 @@ EOF_DEPLOY_CONFLICTS
     fi
     if [ "$need_install_xr" = 'yes' ]; then
       local sc_xr_dir="${AGSBX_TX_STAGING_DIR}/sc-xray"
-      agsbx_fs_ensure_dir "$sc_xr_dir" 0700 "${AGSBX_ROOT}" || {
-        _agsbx_deploy_fail_abort 'sc_dir_failed' 1 "$we_acquired_lock" '' || rc=$?
-        return "$rc"
-      }
+      agsbx_fs_ensure_dir "$sc_xr_dir" 0700 "${AGSBX_ROOT}" || { _agsbx_deploy_fail_abort 'sc_dir_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       sc_rc=0
       agsbx_sc_stage_candidate 'xray' 'latest' "$sc_xr_dir" 'install' '' || sc_rc=$?
       if [ "$sc_rc" -ne 0 ]; then
         _agsbx_deploy_fail_abort 'stage_xray_binary_failed' "$sc_rc" "$we_acquired_lock" '' || rc=$?
         return "$rc"
       fi
-      agsbx_kv_load "${sc_xr_dir}/candidate.kv" DEPLOY_SC_XRAY 'sc_candidate' 1 || {
-        _agsbx_deploy_fail_abort 'candidate_kv_load_failed' 3 "$we_acquired_lock" '' || rc=$?
-        return "$rc"
-      }
-      cand_xray_bin=$(agsbx_kv_get DEPLOY_SC_XRAY 'candidate_path') || {
-        _agsbx_deploy_fail_abort 'candidate_path_missing' 3 "$we_acquired_lock" '' || rc=$?
-        return "$rc"
-      }
-      xray_ver=$(agsbx_core_xray_binary_version "$cand_xray_bin" 2>/dev/null) || {
-        xray_ver=$(agsbx_kv_get DEPLOY_SC_XRAY 'version' 2>/dev/null) || xray_ver=''
-      }
+      agsbx_kv_load "${sc_xr_dir}/candidate.kv" DEPLOY_SC_XRAY 'sc_candidate' 1 || { _agsbx_deploy_fail_abort 'candidate_kv_load_failed' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      cand_xray_bin=$(agsbx_kv_get DEPLOY_SC_XRAY 'candidate_path') || { _agsbx_deploy_fail_abort 'candidate_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      xray_ver=$(agsbx_core_xray_binary_version "$cand_xray_bin" 2>/dev/null) || { xray_ver=$(agsbx_kv_get DEPLOY_SC_XRAY 'version' 2>/dev/null) || xray_ver=''; }
     fi
   fi
 
@@ -867,8 +1050,7 @@ EOF_DEPLOY_CONFLICTS
       && [ -x "${AGSBX_DIR_BIN}/sing-box" ] && [ ! -L "${AGSBX_DIR_BIN}/sing-box" ]; then
       sb_ver=$(agsbx_core_singbox_binary_version "${AGSBX_DIR_BIN}/sing-box" 2>/dev/null) || sb_ver=''
       if [ -n "$sb_ver" ]; then
-        ver_rc=0
-        agsbx_semver_ge "$sb_ver" "${AGSBX_SINGBOX_MIN_VERSION:-1.12.0}" || ver_rc=$?
+        ver_rc=0; agsbx_semver_ge "$sb_ver" "${AGSBX_SINGBOX_MIN_VERSION:-1.12.0}" || ver_rc=$?
         if [ "$ver_rc" -eq 0 ]; then
           need_install_sb='no'
           cand_sb_bin="${AGSBX_DIR_BIN}/sing-box"
@@ -877,38 +1059,104 @@ EOF_DEPLOY_CONFLICTS
     fi
     if [ "$need_install_sb" = 'yes' ]; then
       local sc_sb_dir="${AGSBX_TX_STAGING_DIR}/sc-singbox"
-      agsbx_fs_ensure_dir "$sc_sb_dir" 0700 "${AGSBX_ROOT}" || {
-        _agsbx_deploy_fail_abort 'sc_sb_dir_failed' 1 "$we_acquired_lock" '' || rc=$?
-        return "$rc"
-      }
+      agsbx_fs_ensure_dir "$sc_sb_dir" 0700 "${AGSBX_ROOT}" || { _agsbx_deploy_fail_abort 'sc_sb_dir_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       sc_rc=0
       agsbx_sc_stage_candidate 'singbox' 'latest' "$sc_sb_dir" 'install' '' || sc_rc=$?
       if [ "$sc_rc" -ne 0 ]; then
         _agsbx_deploy_fail_abort 'stage_singbox_binary_failed' "$sc_rc" "$we_acquired_lock" '' || rc=$?
         return "$rc"
       fi
-      agsbx_kv_load "${sc_sb_dir}/candidate.kv" DEPLOY_SC_SB 'sc_candidate' 1 || {
-        _agsbx_deploy_fail_abort 'sb_candidate_kv_load_failed' 3 "$we_acquired_lock" '' || rc=$?
+      agsbx_kv_load "${sc_sb_dir}/candidate.kv" DEPLOY_SC_SB 'sc_candidate' 1 || { _agsbx_deploy_fail_abort 'sb_candidate_kv_load_failed' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      cand_sb_bin=$(agsbx_kv_get DEPLOY_SC_SB 'candidate_path') || { _agsbx_deploy_fail_abort 'sb_candidate_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      sb_ver=$(agsbx_core_singbox_binary_version "$cand_sb_bin" 2>/dev/null) || { sb_ver=$(agsbx_kv_get DEPLOY_SC_SB 'version' 2>/dev/null) || sb_ver=''; }
+    fi
+  fi
+
+  if [ "$need_caddy" = 'yes' ]; then
+    local caddy_mode='dl'
+    if [ "$naive_build_explicit" = 'yes' ]; then
+      caddy_mode="$naive_build_req"
+      need_install_caddy='yes'
+    elif [ "${AGSBX_FORCE_DOWNLOAD:-0}" != '1' ] && [ -x "${AGSBX_DIR_BIN}/caddy" ] && [ ! -L "${AGSBX_DIR_BIN}/caddy" ]; then
+      caddy_mode='reuse'
+      need_install_caddy='no'
+      cand_caddy_bin="${AGSBX_DIR_BIN}/caddy"
+    else
+      caddy_mode="$naive_build_req"
+      need_install_caddy='yes'
+    fi
+    if [ "$need_install_caddy" = 'yes' ]; then
+      local sc_cd_dir="${AGSBX_TX_STAGING_DIR}/sc-caddy"
+      agsbx_fs_ensure_dir "$sc_cd_dir" 0700 "${AGSBX_ROOT}" || { _agsbx_deploy_fail_abort 'sc_caddy_dir_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      cand_caddy_bin=$(agsbx_core_caddy_stage_binary "$sc_cd_dir" "$caddy_mode" "${AGSBX_DIR_BIN}/caddy") || {
+        rc=$?
+        _agsbx_deploy_fail_abort 'stage_caddy_binary_failed' "$rc" "$we_acquired_lock" '' || rc=$?
         return "$rc"
       }
-      cand_sb_bin=$(agsbx_kv_get DEPLOY_SC_SB 'candidate_path') || {
-        _agsbx_deploy_fail_abort 'sb_candidate_path_missing' 3 "$we_acquired_lock" '' || rc=$?
+    fi
+  fi
+
+  if [ "$need_mita" = 'yes' ]; then
+    if [ "$op" = 'rep' ] && [ "${AGSBX_FORCE_DOWNLOAD:-0}" != '1' ] \
+      && agsbx_core_mita_is_managed 2>/dev/null && agsbx_core_mita_pkg_installed "$mita_pkg_fmt" 2>/dev/null; then
+      need_install_mita='no'
+      mita_ver=$(agsbx_core_mita_installed_version "$mita_pkg_fmt" 2>/dev/null) || mita_ver=''
+    else
+      need_install_mita='yes'
+      local sc_mt_dir="${AGSBX_TX_STAGING_DIR}/sc-mita"
+      agsbx_fs_ensure_dir "$sc_mt_dir" 0700 "${AGSBX_ROOT}" || { _agsbx_deploy_fail_abort 'sc_mita_dir_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      sc_rc=0
+      agsbx_sc_stage_candidate 'mita' 'latest' "$sc_mt_dir" 'install' '' '' "$mita_pkg_fmt" || sc_rc=$?
+      if [ "$sc_rc" -ne 0 ]; then
+        _agsbx_deploy_fail_abort 'stage_mita_pkg_failed' "$sc_rc" "$we_acquired_lock" '' || rc=$?
+        return "$rc"
+      fi
+      agsbx_kv_load "${sc_mt_dir}/candidate.kv" DEPLOY_SC_MITA 'sc_candidate' 1 || { _agsbx_deploy_fail_abort 'mita_cand_kv_failed' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      cand_mita_pkg=$(agsbx_kv_get DEPLOY_SC_MITA 'candidate_path') || { _agsbx_deploy_fail_abort 'mita_cand_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      mita_ver=$(agsbx_kv_get DEPLOY_SC_MITA 'version' 2>/dev/null) || mita_ver=''
+    fi
+  fi
+
+  if [ "$need_argo" = 'yes' ]; then
+    need_install_cf='yes'
+    if [ "${AGSBX_FORCE_DOWNLOAD:-0}" != '1' ] \
+      && [ -x "${AGSBX_DIR_BIN}/cloudflared" ] && [ ! -L "${AGSBX_DIR_BIN}/cloudflared" ]; then
+      cf_ver=$(agsbx_argo_binary_version "${AGSBX_DIR_BIN}/cloudflared" 2>/dev/null) || cf_ver=''
+      if [ -n "$cf_ver" ] && agsbx_semver_ge "$cf_ver" "${AGSBX_CLOUDFLARED_MIN_VERSION:-2025.4.0}" 2>/dev/null; then
+        need_install_cf='no'
+        cand_cf_bin="${AGSBX_DIR_BIN}/cloudflared"
+      fi
+    fi
+    if [ "$need_install_cf" = 'yes' ]; then
+      local sc_cf_dir="${AGSBX_TX_STAGING_DIR}/sc-cloudflared"
+      agsbx_fs_ensure_dir "$sc_cf_dir" 0700 "${AGSBX_ROOT}" || { _agsbx_deploy_fail_abort 'sc_cf_dir_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      sc_rc=0
+      agsbx_sc_stage_candidate 'cloudflared' 'latest' "$sc_cf_dir" 'install' '' || sc_rc=$?
+      if [ "$sc_rc" -ne 0 ]; then
+        _agsbx_deploy_fail_abort 'stage_cloudflared_failed' "$sc_rc" "$we_acquired_lock" '' || rc=$?
+        return "$rc"
+      fi
+      agsbx_kv_load "${sc_cf_dir}/candidate.kv" DEPLOY_SC_CF 'sc_candidate' 1 || { _agsbx_deploy_fail_abort 'cf_cand_kv_failed' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      cand_cf_bin=$(agsbx_kv_get DEPLOY_SC_CF 'candidate_path') || { _agsbx_deploy_fail_abort 'cf_cand_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      cf_ver=$(agsbx_argo_binary_version "$cand_cf_bin" 2>/dev/null) || { cf_ver=$(agsbx_kv_get DEPLOY_SC_CF 'version' 2>/dev/null) || cf_ver=''; }
+    fi
+    if [ "$argo_mode" = 'fixed' ]; then
+      agsbx_argo_require_token_file_support "$cand_cf_bin" || {
+        rc=$?
+        _agsbx_deploy_fail_abort 'cloudflared_token_file_unsupported' "$rc" "$we_acquired_lock" '' || rc=$?
         return "$rc"
       }
-      sb_ver=$(agsbx_core_singbox_binary_version "$cand_sb_bin" 2>/dev/null) || {
-        sb_ver=$(agsbx_kv_get DEPLOY_SC_SB 'version' 2>/dev/null) || sb_ver=''
+      agsbx_argo_stage_token "$argo_token" "${stage_sec}/argo.token" || {
+        rc=$?
+        _agsbx_deploy_fail_abort 'stage_argo_token_failed' "$rc" "$we_acquired_lock" '' || rc=$?
+        return "$rc"
       }
     fi
   fi
 
   _agsbx_deploy_abort_if_signaled "$we_acquired_lock" '' || return $?
 
-  # 2.2 Stage credentials, transport paths, Xray profiles & immutable self-signed TLS generation
-  stage_sec="${AGSBX_TX_STAGING_DIR}/secrets"
-  agsbx_fs_ensure_dir "$stage_sec" 0700 "${AGSBX_ROOT}" || {
-    _agsbx_deploy_fail_abort 'stage_sec_dir_failed' 1 "$we_acquired_lock" '' || rc=$?
-    return "$rc"
-  }
+  # 2.2 Stage credentials, transport paths, WARP, Naive, Mieru, Xray profiles & TLS certs
   if [ -n "$xr_prof_list" ]; then
     agsbx_fs_ensure_dir "${stage_sec}/xray-profiles" 0700 "${AGSBX_ROOT}" || {
       _agsbx_deploy_fail_abort 'stage_xrprof_dir_failed' 1 "$we_acquired_lock" '' || rc=$?
@@ -916,68 +1164,30 @@ EOF_DEPLOY_CONFLICTS
     }
   fi
 
-  if [ "$need_uuid" = 'yes' ]; then
-    agsbx_secrets_prepare_uuid "${stage_sec}/uuid" "$spec_uuid" "${AGSBX_DIR_SECRETS}/uuid" >/dev/null || {
-      rc=$?
-      _agsbx_deploy_fail_abort 'prepare_uuid_failed' "$rc" "$we_acquired_lock" '' || rc=$?
-      return "$rc"
-    }
+  [ "$need_uuid" != 'yes' ] || agsbx_secrets_prepare_uuid "${stage_sec}/uuid" "$spec_uuid" "${AGSBX_DIR_SECRETS}/uuid" >/dev/null || { rc=$?; _agsbx_deploy_fail_abort 'prepare_uuid_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+  [ "$need_re_xr" != 'yes' ] || agsbx_secrets_prepare_reality_kv "${stage_sec}/reality-xray.kv" "$spec_reym" "${AGSBX_DIR_SECRETS}/reality-xray.kv" "$cand_xray_bin" DEPLOY_RE_XR || { rc=$?; _agsbx_deploy_fail_abort 'prepare_reality_xray_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+  [ "$need_vlessenc" != 'yes' ] || agsbx_secrets_prepare_vlessenc_kv "${stage_sec}/vlessenc-xray.kv" "${AGSBX_DIR_SECRETS}/vlessenc-xray.kv" "$cand_xray_bin" DEPLOY_VE || { rc=$?; _agsbx_deploy_fail_abort 'prepare_vlessenc_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+  [ "$need_re_sb" != 'yes' ] || agsbx_secrets_prepare_reality_kv "${stage_sec}/reality-singbox.kv" "$spec_reym" "${AGSBX_DIR_SECRETS}/reality-singbox.kv" '' DEPLOY_RE_SB || { rc=$?; _agsbx_deploy_fail_abort 'prepare_reality_singbox_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+  [ "$need_obfs" != 'yes' ] || agsbx_secrets_prepare_obfs_pass "${stage_sec}/obfs_pass" "$spec_obfs" "${AGSBX_DIR_SECRETS}/obfs_pass" >/dev/null || { rc=$?; _agsbx_deploy_fail_abort 'prepare_obfs_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+  [ "$need_ss" != 'yes' ] || agsbx_secrets_prepare_ss2022_kv "${stage_sec}/ss2022.kv" "${AGSBX_DIR_SECRETS}/ss2022.kv" "$cand_sb_bin" DEPLOY_SS || { rc=$?; _agsbx_deploy_fail_abort 'prepare_ss2022_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+  [ "$need_socks" != 'yes' ] || agsbx_secrets_prepare_socks_kv "${stage_sec}/socks.kv" "${AGSBX_DIR_SECRETS}/socks.kv" DEPLOY_SOCKS || { rc=$?; _agsbx_deploy_fail_abort 'prepare_socks_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+  if [ -n "$warp_rule" ]; then
+    agsbx_warp_prepare_kv "${stage_sec}/warp.kv" "${AGSBX_FILE_SECRET_WARP}" || { rc=$?; _agsbx_deploy_fail_abort 'prepare_warp_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
   fi
-  if [ "$need_re_xr" = 'yes' ]; then
-    agsbx_secrets_prepare_reality_kv "${stage_sec}/reality-xray.kv" "$spec_reym" "${AGSBX_DIR_SECRETS}/reality-xray.kv" "$cand_xray_bin" DEPLOY_RE_XR || {
-      rc=$?
-      _agsbx_deploy_fail_abort 'prepare_reality_xray_failed' "$rc" "$we_acquired_lock" '' || rc=$?
-      return "$rc"
-    }
+  if [ "$need_caddy" = 'yes' ]; then
+    agsbx_core_caddy_prepare_creds "${stage_sec}/naive.kv" "$naive_domain" "$naive_site" "$naive_email" "${AGSBX_FILE_SECRET_NAIVE}" || { rc=$?; _agsbx_deploy_fail_abort 'prepare_naive_creds_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
   fi
-  if [ "$need_vlessenc" = 'yes' ]; then
-    agsbx_secrets_prepare_vlessenc_kv "${stage_sec}/vlessenc-xray.kv" "${AGSBX_DIR_SECRETS}/vlessenc-xray.kv" "$cand_xray_bin" DEPLOY_VE || {
-      rc=$?
-      _agsbx_deploy_fail_abort 'prepare_vlessenc_failed' "$rc" "$we_acquired_lock" '' || rc=$?
-      return "$rc"
-    }
-  fi
-  if [ "$need_re_sb" = 'yes' ]; then
-    agsbx_secrets_prepare_reality_kv "${stage_sec}/reality-singbox.kv" "$spec_reym" "${AGSBX_DIR_SECRETS}/reality-singbox.kv" '' DEPLOY_RE_SB || {
-      rc=$?
-      _agsbx_deploy_fail_abort 'prepare_reality_singbox_failed' "$rc" "$we_acquired_lock" '' || rc=$?
-      return "$rc"
-    }
-  fi
-  if [ "$need_obfs" = 'yes' ]; then
-    agsbx_secrets_prepare_obfs_pass "${stage_sec}/obfs_pass" "$spec_obfs" "${AGSBX_DIR_SECRETS}/obfs_pass" >/dev/null || {
-      rc=$?
-      _agsbx_deploy_fail_abort 'prepare_obfs_failed' "$rc" "$we_acquired_lock" '' || rc=$?
-      return "$rc"
-    }
-  fi
-  if [ "$need_ss" = 'yes' ]; then
-    agsbx_secrets_prepare_ss2022_kv "${stage_sec}/ss2022.kv" "${AGSBX_DIR_SECRETS}/ss2022.kv" "$cand_sb_bin" DEPLOY_SS || {
-      rc=$?
-      _agsbx_deploy_fail_abort 'prepare_ss2022_failed' "$rc" "$we_acquired_lock" '' || rc=$?
-      return "$rc"
-    }
-  fi
-  if [ "$need_socks" = 'yes' ]; then
-    agsbx_secrets_prepare_socks_kv "${stage_sec}/socks.kv" "${AGSBX_DIR_SECRETS}/socks.kv" DEPLOY_SOCKS || {
-      rc=$?
-      _agsbx_deploy_fail_abort 'prepare_socks_failed' "$rc" "$we_acquired_lock" '' || rc=$?
-      return "$rc"
-    }
+  if [ "$need_mita" = 'yes' ]; then
+    agsbx_core_mita_prepare_creds "${stage_sec}/mieru.kv" "${AGSBX_FILE_SECRET_MIERU}" || { rc=$?; _agsbx_deploy_fail_abort 'prepare_mieru_creds_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
   fi
   if [ "$need_tpaths" = 'yes' ]; then
     stage_tpaths="${AGSBX_TX_STAGING_DIR}/transport-paths.kv"
-    agsbx_secrets_prepare_transport_paths "$stage_tpaths" "${AGSBX_FILE_STATE_PATHS}" "$protos" DEPLOY_TP || {
-      rc=$?
-      _agsbx_deploy_fail_abort 'prepare_transport_paths_failed' "$rc" "$we_acquired_lock" '' || rc=$?
-      return "$rc"
-    }
+    agsbx_secrets_prepare_transport_paths "$stage_tpaths" "${AGSBX_FILE_STATE_PATHS}" "$protos" DEPLOY_TP || { rc=$?; _agsbx_deploy_fail_abort 'prepare_transport_paths_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
   fi
+
   if [ "$need_tls" = 'yes' ]; then
     stage_cert_active="${AGSBX_TX_STAGING_DIR}/certs-active.kv"
     if [ "$cert_class_b" = 'yes' ]; then
-      # Class B: renewal port (80/443) is held by a replaceable managed service; pre-check configs with
-      # an isolated dummy cert in Stage 2 and issue the real ACME cert in Stage 4 after stopping that service.
       classb_dummy_dir="${AGSBX_TX_STAGING_DIR}/.classb_dummy"
       agsbx_cert_generate_selfsigned "$classb_dummy_dir" DEPLOY_CERT_DUMMY "${cert_sni:-classb.invalid}" '' \
         && agsbx_cert_write_active_kv "$stage_cert_active" DEPLOY_CERT_DUMMY || {
@@ -991,28 +1201,38 @@ EOF_DEPLOY_CONFLICTS
         _agsbx_deploy_fail_abort 'prepare_tls_cert_failed' "$rc" "$we_acquired_lock" '' || rc=$?
         return "$rc"
       }
-      if [ "$(agsbx_kv_get DEPLOY_CERT 'created_gen' 2>/dev/null)" = 'yes' ]; then
-        created_gen_id=$(agsbx_kv_get DEPLOY_CERT 'generation' 2>/dev/null) || created_gen_id=''
-        [ -z "$created_gen_id" ] || created_cert_gen_dir="${AGSBX_DIR_CERT_RELEASES}/${created_gen_id}"
-      fi
-      cert_cur_gen=$(agsbx_kv_get DEPLOY_CERT 'generation' 2>/dev/null) || cert_cur_gen=''
-      cert_prev_gen=$(agsbx_kv_get DEPLOY_CERT 'previous_generation' 2>/dev/null) || cert_prev_gen=''
-      cert_sni=$(agsbx_kv_get DEPLOY_CERT 'sni' 2>/dev/null) || cert_sni="$cert_sni"
-      cert_sha=$(agsbx_kv_get DEPLOY_CERT 'sha256' 2>/dev/null) || cert_sha=''
-      cert_path=$(agsbx_kv_get DEPLOY_CERT 'cert_path' 2>/dev/null) || cert_path=''
-      key_path=$(agsbx_kv_get DEPLOY_CERT 'key_path' 2>/dev/null) || key_path=''
-      if [ "$cert_source" = 'external' ] && [ -n "$cert_ext_c" ] && [ -n "$cert_ext_k" ]; then
-        stage_ext_src="${AGSBX_TX_STAGING_DIR}/external-source.kv"
-        agsbx_cert_external_write_source_kv "$stage_ext_src" "$cert_ext_c" "$cert_ext_k" "$cert_sni" || {
-          rc=$?
-          _agsbx_deploy_fail_abort 'stage_external_cert_source_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
-          return "$rc"
-        }
+      if [ "$(agsbx_kv_get DEPLOY_CERT 'deferred_until_caddy' 2>/dev/null)" = 'yes' ]; then
+        cert_deferred_caddy='yes'
+        classb_dummy_dir="${AGSBX_TX_STAGING_DIR}/.caddy_dummy"
+        agsbx_cert_generate_selfsigned "$classb_dummy_dir" DEPLOY_CERT_DUMMY "${cert_sni:-caddy.invalid}" '' \
+          && agsbx_cert_write_active_kv "$stage_cert_active" DEPLOY_CERT_DUMMY || {
+            rc=$?
+            _agsbx_deploy_fail_abort 'prepare_caddy_dummy_cert_failed' "$rc" "$we_acquired_lock" '' || rc=$?
+            return "$rc"
+          }
+      else
+        if [ "$(agsbx_kv_get DEPLOY_CERT 'created_gen' 2>/dev/null)" = 'yes' ]; then
+          created_gen_id=$(agsbx_kv_get DEPLOY_CERT 'generation' 2>/dev/null) || created_gen_id=''
+          [ -z "$created_gen_id" ] || created_cert_gen_dir="${AGSBX_DIR_CERT_RELEASES}/${created_gen_id}"
+        fi
+        cert_cur_gen=$(agsbx_kv_get DEPLOY_CERT 'generation' 2>/dev/null) || cert_cur_gen=''
+        cert_prev_gen=$(agsbx_kv_get DEPLOY_CERT 'previous_generation' 2>/dev/null) || cert_prev_gen=''
+        cert_sni=$(agsbx_kv_get DEPLOY_CERT 'sni' 2>/dev/null) || cert_sni="$cert_sni"
+        cert_sha=$(agsbx_kv_get DEPLOY_CERT 'sha256' 2>/dev/null) || cert_sha=''
+        cert_path=$(agsbx_kv_get DEPLOY_CERT 'cert_path' 2>/dev/null) || cert_path=''
+        key_path=$(agsbx_kv_get DEPLOY_CERT 'key_path' 2>/dev/null) || key_path=''
+        if [ "$cert_source" = 'external' ] && [ -n "$cert_ext_c" ] && [ -n "$cert_ext_k" ]; then
+          stage_ext_src="${AGSBX_TX_STAGING_DIR}/external-source.kv"
+          agsbx_cert_external_write_source_kv "$stage_ext_src" "$cert_ext_c" "$cert_ext_k" "$cert_sni" || {
+            rc=$?
+            _agsbx_deploy_fail_abort 'stage_external_cert_source_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
+            return "$rc"
+          }
+        fi
       fi
     fi
   fi
 
-  # Prepare staged Xray profile files (secrets/xray-profiles/<proto>.kv)
   for p in $xr_prof_list; do
     local p_pref='' p_tpath=''
     p_pref=$(agsbx_proto_field "$p" xray_prefix 2>/dev/null) || p_pref=''
@@ -1027,27 +1247,34 @@ EOF_DEPLOY_CONFLICTS
       }
   done
 
-  # 2.3 Render & officially validate candidate core configs via registered core hooks
-  if [ "$need_xray" = 'yes' ]; then
-    xr_render=$(agsbx_core_get_hook 'xray' 'render') || {
-      _agsbx_deploy_fail_abort 'missing_xray_render_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
-      return "$rc"
-    }
-    xr_validate=$(agsbx_core_get_hook 'xray' 'validate') || {
-      _agsbx_deploy_fail_abort 'missing_xray_validate_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
-      return "$rc"
-    }
-    xr_health=$(agsbx_core_get_hook 'xray' 'health') || {
-      _agsbx_deploy_fail_abort 'missing_xray_health_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
-      return "$rc"
-    }
-    if [ "$has_xdrive" = 'yes' ]; then
-      stage_xdrive_json="${AGSBX_TX_STAGING_DIR}/xdrive-client.json"
+  # 2.3 Render & officially validate all enabled core configs offline
+  if [ "$need_caddy" = 'yes' ]; then
+    caddy_render=$(agsbx_core_get_hook 'caddy' 'render') || { _agsbx_deploy_fail_abort 'missing_caddy_render_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    caddy_validate=$(agsbx_core_get_hook 'caddy' 'validate') || { _agsbx_deploy_fail_abort 'missing_caddy_validate_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    caddy_health=$(agsbx_core_get_hook 'caddy' 'health') || { _agsbx_deploy_fail_abort 'missing_caddy_health_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    "$caddy_render" "${AGSBX_TX_STAGING_DIR}/Caddyfile" "$stage_sec" "$stage_sec_state" || { rc=$?; _agsbx_deploy_fail_abort 'render_caddy_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    "$caddy_validate" "${AGSBX_TX_STAGING_DIR}/Caddyfile" "$cand_caddy_bin" || { rc=$?; _agsbx_deploy_fail_abort 'validate_caddy_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    if [ "$op" = 'rep' ] && agsbx_core_caddy_can_preserve "${AGSBX_TX_STAGING_DIR}/Caddyfile" "$naive_build_explicit"; then
+      caddy_preserved='yes'
+      need_install_caddy='no'
+      agsbx_log_info "rep mode: preserving running managed Caddy with zero downtime (Caddyfile unchanged)"
     fi
+  fi
+
+  local dummy_active='no'
+  if [ "$cert_class_b" = 'yes' ] || [ "$cert_deferred_caddy" = 'yes' ]; then
+    dummy_active='yes'
+  fi
+
+  if [ "$need_xray" = 'yes' ]; then
+    xr_render=$(agsbx_core_get_hook 'xray' 'render') || { _agsbx_deploy_fail_abort 'missing_xray_render_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    xr_validate=$(agsbx_core_get_hook 'xray' 'validate') || { _agsbx_deploy_fail_abort 'missing_xray_validate_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    xr_health=$(agsbx_core_get_hook 'xray' 'health') || { _agsbx_deploy_fail_abort 'missing_xray_health_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    [ "$has_xdrive" != 'yes' ] || stage_xdrive_json="${AGSBX_TX_STAGING_DIR}/xdrive-client.json"
     local xr_cert_base="${AGSBX_DIR_CERTS}"
-    [ "$cert_class_b" != 'yes' ] || xr_cert_base="$classb_dummy_dir"
+    [ "$dummy_active" != 'yes' ] || xr_cert_base="$classb_dummy_dir"
     "$xr_render" "${AGSBX_TX_STAGING_DIR}/xray.json" "$stage_sec" '' '' "$cand_xray_bin" \
-      "$stage_tpaths" "$xr_cert_base" "$stage_cert_active" "$stage_xdrive_json" || {
+      "$stage_tpaths" "$xr_cert_base" "$stage_cert_active" "$stage_xdrive_json" "$stage_sec_state" "${stage_sec}/warp.kv" || {
       rc=$?
       _agsbx_deploy_fail_abort 'render_xray_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
       return "$rc"
@@ -1060,22 +1287,13 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   if [ "$need_singbox" = 'yes' ]; then
-    sb_render=$(agsbx_core_get_hook 'singbox' 'render') || {
-      _agsbx_deploy_fail_abort 'missing_singbox_render_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
-      return "$rc"
-    }
-    sb_validate=$(agsbx_core_get_hook 'singbox' 'validate') || {
-      _agsbx_deploy_fail_abort 'missing_singbox_validate_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
-      return "$rc"
-    }
-    sb_health=$(agsbx_core_get_hook 'singbox' 'health') || {
-      _agsbx_deploy_fail_abort 'missing_singbox_health_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
-      return "$rc"
-    }
+    sb_render=$(agsbx_core_get_hook 'singbox' 'render') || { _agsbx_deploy_fail_abort 'missing_singbox_render_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    sb_validate=$(agsbx_core_get_hook 'singbox' 'validate') || { _agsbx_deploy_fail_abort 'missing_singbox_validate_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    sb_health=$(agsbx_core_get_hook 'singbox' 'health') || { _agsbx_deploy_fail_abort 'missing_singbox_health_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
     local sb_cert_base="${AGSBX_DIR_CERTS}"
-    [ "$cert_class_b" != 'yes' ] || sb_cert_base="$classb_dummy_dir"
+    [ "$dummy_active" != 'yes' ] || sb_cert_base="$classb_dummy_dir"
     "$sb_render" "${AGSBX_TX_STAGING_DIR}/sing-box.json" "$stage_sec" '' '' "$cand_sb_bin" \
-      "$stage_tpaths" "$sb_cert_base" "$stage_cert_active" || {
+      "$stage_tpaths" "$sb_cert_base" "$stage_cert_active" "$stage_sec_state" "${stage_sec}/warp.kv" || {
       rc=$?
       _agsbx_deploy_fail_abort 'render_singbox_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
       return "$rc"
@@ -1087,33 +1305,54 @@ EOF_DEPLOY_CONFLICTS
     }
   fi
 
-  # 2.4 Stage persisted KV state files & export files (jh.txt + xdns/xicmp/xdrive client JSONs)
-  agsbx_kv_clear DEPLOY_STG_PORTS || {
-    _agsbx_deploy_fail_abort 'kv_clear_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
-    return "$rc"
-  }
+  if [ "$need_mita" = 'yes' ]; then
+    mita_render=$(agsbx_core_get_hook 'mita' 'render') || { _agsbx_deploy_fail_abort 'missing_mita_render_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    mita_validate=$(agsbx_core_get_hook 'mita' 'validate') || { _agsbx_deploy_fail_abort 'missing_mita_validate_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    mita_health=$(agsbx_core_get_hook 'mita' 'health') || { _agsbx_deploy_fail_abort 'missing_mita_health_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    "$mita_render" "${AGSBX_TX_STAGING_DIR}/mita.json" "$stage_sec" "$mita_ver" "$stage_sec_state" || {
+      rc=$?
+      _agsbx_deploy_fail_abort 'render_mita_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
+      return "$rc"
+    }
+    "$mita_validate" "${AGSBX_TX_STAGING_DIR}/mita.json" "$mita_ver" || {
+      rc=$?
+      _agsbx_deploy_fail_abort 'validate_mita_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
+      return "$rc"
+    }
+  fi
+
+  # 2.4 Stage persisted KV state files & export files
+  agsbx_kv_clear DEPLOY_STG_PORTS || { _agsbx_deploy_fail_abort 'kv_clear_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
   for p in $protos; do
     local p_port=''
     p_port=$(agsbx_kv_get PLAN "port.${p}" 2>/dev/null) || p_port=''
+    if [ "$p" = 'mieru' ] && [ -n "$mieru_range" ]; then
+      continue
+    fi
     if [ -n "$p_port" ]; then
-      agsbx_kv_set DEPLOY_STG_PORTS "port.${p}" "$p_port" || {
-        _agsbx_deploy_fail_abort 'kv_set_port_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
-        return "$rc"
-      }
+      agsbx_kv_set DEPLOY_STG_PORTS "port.${p}" "$p_port" || { _agsbx_deploy_fail_abort 'kv_set_port_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
     fi
   done
+  if [ -n "$mieru_range" ]; then
+    agsbx_kv_set DEPLOY_STG_PORTS 'range.mieru' "$mieru_range" || { _agsbx_deploy_fail_abort 'kv_set_range_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+  fi
   agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/ports.kv" DEPLOY_STG_PORTS 'ports' 1 0600 || {
     _agsbx_deploy_fail_abort 'stage_ports_kv_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
     return "$rc"
   }
 
   agsbx_kv_clear DEPLOY_STG_DEP \
+    && agsbx_kv_set DEPLOY_STG_DEP 'argo_domain' "$argo_domain" \
+    && agsbx_kv_set DEPLOY_STG_DEP 'argo_mode' "$argo_mode" \
+    && agsbx_kv_set DEPLOY_STG_DEP 'argo_target' "$argo_target" \
     && agsbx_kv_set DEPLOY_STG_DEP 'cdn_domain' "$cdnym_val" \
     && agsbx_kv_set DEPLOY_STG_DEP 'cores' "$cores" \
     && agsbx_kv_set DEPLOY_STG_DEP 'hop_shypt' "$hop_shy_r" \
     && agsbx_kv_set DEPLOY_STG_DEP 'hop_xhypt' "$hop_xhy_r" \
     && agsbx_kv_set DEPLOY_STG_DEP 'ipv.action' "$ipv_act" \
     && agsbx_kv_set DEPLOY_STG_DEP 'ipv.value' "$eff_ipv_mode" \
+    && agsbx_kv_set DEPLOY_STG_DEP 'naive_domain' "$naive_domain" \
+    && agsbx_kv_set DEPLOY_STG_DEP 'naive_site' "$naive_site" \
     && agsbx_kv_set DEPLOY_STG_DEP 'node_name' "$node_name" \
     && agsbx_kv_set DEPLOY_STG_DEP 'protocols' "$protos" \
     && agsbx_kv_set DEPLOY_STG_DEP 'server_addr' "$server_addr" \
@@ -1121,6 +1360,7 @@ EOF_DEPLOY_CONFLICTS
     && agsbx_kv_set DEPLOY_STG_DEP 'server_ipv6' "$server_v6" \
     && agsbx_kv_set DEPLOY_STG_DEP 'showlinks' "$showlinks_policy" \
     && agsbx_kv_set DEPLOY_STG_DEP 'systune' "$systune_policy" \
+    && agsbx_kv_set DEPLOY_STG_DEP 'warp_rule' "$warp_rule" \
     && agsbx_kv_set DEPLOY_STG_DEP 'xdns_domain' "$xdns_dom" \
     && agsbx_kv_set DEPLOY_STG_DEP 'xdns_resolver' "$xdns_res" \
     && agsbx_kv_set DEPLOY_STG_DEP 'xdrive_authfile' "$xdrv_auth" \
@@ -1136,16 +1376,28 @@ EOF_DEPLOY_CONFLICTS
     }
 
   agsbx_kv_clear DEPLOY_STG_VER || true
-  agsbx_kv_set DEPLOY_STG_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261220.4)}" || true
+  agsbx_kv_set DEPLOY_STG_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261220.5)}" || true
   agsbx_kv_set DEPLOY_STG_VER 'contract_version' "${AGSBX_CONTRACT_VERSION:-2.0.0}" || true
   [ -z "$xray_ver" ] || agsbx_kv_set DEPLOY_STG_VER 'xray_version' "$xray_ver" || true
   [ -z "$sb_ver" ] || agsbx_kv_set DEPLOY_STG_VER 'singbox_version' "$sb_ver" || true
+  [ -z "$mita_ver" ] || agsbx_kv_set DEPLOY_STG_VER 'mita_version' "$mita_ver" || true
+  [ -z "$cf_ver" ] || agsbx_kv_set DEPLOY_STG_VER 'cloudflared_version' "$cf_ver" || true
   agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/version.kv" DEPLOY_STG_VER 'versions' 1 0600 || {
     _agsbx_deploy_fail_abort 'stage_version_kv_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
     return "$rc"
   }
 
-  if [ "$has_sub_uri" = 'yes' ] && [ "$cert_class_b" != 'yes' ]; then
+  if [ "$need_argo" = 'yes' ] && [ "$argo_mode" = 'fixed' ]; then
+    agsbx_argo_write_state "${AGSBX_TX_STAGING_DIR}/argo.kv" 'fixed' "$argo_target" "$argo_origin_core" "$argo_origin_port" "$argo_domain" || {
+      _agsbx_deploy_fail_abort 'stage_argo_kv_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
+      return "$rc"
+    }
+  fi
+
+  if [ "$dummy_active" = 'yes' ] || [ "$need_mita" = 'yes' ] || [ "$argo_mode" = 'temporary' ]; then
+    defer_jh='yes'
+  fi
+  if [ "$has_sub_uri" = 'yes' ] && [ "$defer_jh" = 'no' ]; then
     local stg_sb_cfg=''
     [ "$need_singbox" = 'yes' ] && stg_sb_cfg="${AGSBX_TX_STAGING_DIR}/sing-box.json"
     agsbx_export_render_jh_file "${AGSBX_TX_STAGING_DIR}/jh.txt" "$server_addr" "$node_name" "$stage_sec" \
@@ -1174,35 +1426,41 @@ EOF_DEPLOY_CONFLICTS
   }
 
   local d
-  for d in "${AGSBX_DIR_BIN}" "${AGSBX_DIR_CONFIG}" "${AGSBX_DIR_SECRETS}" "${AGSBX_DIR_SECRETS}/xray-profiles" \
-           "${AGSBX_DIR_CERTS}" "${AGSBX_DIR_STATE}" "${AGSBX_DIR_EXPORT}" "${AGSBX_DIR_LOGS}" "${AGSBX_DIR_PIDS}"; do
+  local ensure_dirs=(
+    "${AGSBX_DIR_BIN}" "${AGSBX_DIR_CONFIG}" "${AGSBX_DIR_SECRETS}"
+    "${AGSBX_DIR_STATE}" "${AGSBX_DIR_EXPORT}" "${AGSBX_DIR_LOGS}" "${AGSBX_DIR_PIDS}"
+  )
+  [ -z "$xr_prof_list" ] || ensure_dirs+=( "${AGSBX_DIR_SECRETS}/xray-profiles" )
+  [ "$need_tls" != 'yes' ] && [ "$need_caddy" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_CERTS}" )
+  [ "$need_caddy" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_CERT_CADDY}" )
+  [ "$has_secondary" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_STATE_SECONDARY}" )
+  [ "$need_mita" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_MITA_PKG_CACHE}" )
+  for d in "${ensure_dirs[@]}"; do
     agsbx_fs_ensure_dir "$d" 0700 "${AGSBX_ROOT}" || {
-      _agsbx_deploy_fail_abort "ensure_dir_failed" 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
+      _agsbx_deploy_fail_abort 'ensure_dir_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
       return "$rc"
     }
   done
 
   if [ "$need_xray" = 'yes' ] || [ "$retire_xray" = 'yes' ]; then
-    unit_xr_path=$(agsbx_svc_unit_path 'xray') || {
-      _agsbx_deploy_fail_abort 'unit_xray_path_failed' 3 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
-      return "$rc"
-    }
+    unit_xr_path=$(agsbx_svc_unit_path 'xray') || { _agsbx_deploy_fail_abort 'unit_xray_path_failed' 3 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
   fi
   if [ "$need_singbox" = 'yes' ] || [ "$retire_singbox" = 'yes' ]; then
-    unit_sb_path=$(agsbx_svc_unit_path 'singbox') || {
-      _agsbx_deploy_fail_abort 'unit_sb_path_failed' 3 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
-      return "$rc"
-    }
+    unit_sb_path=$(agsbx_svc_unit_path 'singbox') || { _agsbx_deploy_fail_abort 'unit_sb_path_failed' 3 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+  fi
+  if { [ "$need_caddy" = 'yes' ] && [ "$caddy_preserved" != 'yes' ]; } || [ "$retire_caddy" = 'yes' ]; then
+    unit_caddy_path=$(agsbx_svc_unit_path 'caddy') || { _agsbx_deploy_fail_abort 'unit_caddy_path_failed' 3 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+  fi
+  if [ "$need_argo" = 'yes' ] || [ "$retire_argo" = 'yes' ]; then
+    unit_argo_path=$(agsbx_svc_unit_path 'cloudflared') || { _agsbx_deploy_fail_abort 'unit_argo_path_failed' 3 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
   fi
 
-  # Snapshot every file & service that Stage 4 may create, update, stop, or remove
   local snap_ok=1
-  if [ "$need_install_xr" = 'yes' ]; then
-    agsbx_tx_snapshot_file 'xray_bin' "${AGSBX_DIR_BIN}/xray" || snap_ok=0
-  fi
-  if [ "$need_install_sb" = 'yes' ]; then
-    agsbx_tx_snapshot_file 'singbox_bin' "${AGSBX_DIR_BIN}/sing-box" || snap_ok=0
-  fi
+  [ "$need_install_xr" != 'yes' ]    || agsbx_tx_snapshot_file 'xray_bin' "${AGSBX_DIR_BIN}/xray" || snap_ok=0
+  [ "$need_install_sb" != 'yes' ]    || agsbx_tx_snapshot_file 'singbox_bin' "${AGSBX_DIR_BIN}/sing-box" || snap_ok=0
+  [ "$need_install_caddy" != 'yes' ] || agsbx_tx_snapshot_file 'caddy_bin' "${AGSBX_DIR_BIN}/caddy" || snap_ok=0
+  [ "$need_install_cf" != 'yes' ]    || agsbx_tx_snapshot_file 'cf_bin' "${AGSBX_DIR_BIN}/cloudflared" || snap_ok=0
+
   [ "$need_uuid" != 'yes' ]     || agsbx_tx_snapshot_file 'sec_uuid' "${AGSBX_DIR_SECRETS}/uuid" || snap_ok=0
   [ "$need_re_xr" != 'yes' ]    || agsbx_tx_snapshot_file 'sec_reality_xray' "${AGSBX_DIR_SECRETS}/reality-xray.kv" || snap_ok=0
   [ "$need_re_sb" != 'yes' ]    || agsbx_tx_snapshot_file 'sec_reality_sb' "${AGSBX_DIR_SECRETS}/reality-singbox.kv" || snap_ok=0
@@ -1210,42 +1468,70 @@ EOF_DEPLOY_CONFLICTS
   [ "$need_obfs" != 'yes' ]     || agsbx_tx_snapshot_file 'sec_obfs_pass' "${AGSBX_DIR_SECRETS}/obfs_pass" || snap_ok=0
   [ "$need_ss" != 'yes' ]       || agsbx_tx_snapshot_file 'sec_ss2022' "${AGSBX_DIR_SECRETS}/ss2022.kv" || snap_ok=0
   [ "$need_socks" != 'yes' ]    || agsbx_tx_snapshot_file 'sec_socks' "${AGSBX_DIR_SECRETS}/socks.kv" || snap_ok=0
-  [ "$need_tpaths" != 'yes' ]   || agsbx_tx_snapshot_file 'state_tpaths' "${AGSBX_FILE_STATE_PATHS}" || snap_ok=0
-  [ "$need_tls" != 'yes' ]      || agsbx_tx_snapshot_file 'certs_active' "${AGSBX_FILE_CERT_ACTIVE}" || snap_ok=0
+  [ -z "$warp_rule" ]           || agsbx_tx_snapshot_file 'sec_warp' "${AGSBX_FILE_SECRET_WARP}" || snap_ok=0
+  if [ "$need_caddy" = 'yes' ] && [ "$caddy_preserved" != 'yes' ]; then
+    agsbx_tx_snapshot_file 'sec_naive' "${AGSBX_FILE_SECRET_NAIVE}" || snap_ok=0
+  fi
+  [ "$need_mita" != 'yes' ]     || agsbx_tx_snapshot_file 'sec_mieru' "${AGSBX_FILE_SECRET_MIERU}" || snap_ok=0
+  if [ "$need_argo" = 'yes' ] && [ "$argo_mode" = 'fixed' ]; then
+    agsbx_tx_snapshot_file 'sec_argo_tok' "${AGSBX_FILE_SECRET_ARGO_TOKEN}" || snap_ok=0
+  fi
+
+  # Snapshot secondary state & bridge credentials whenever present previously or newly staged
+  if [ "$has_secondary" = 'yes' ] || [ -n "$old_sec_groups" ] || [ -f "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ]; then
+    agsbx_tx_snapshot_file 'state_sec_idx' "${AGSBX_DIR_STATE_SECONDARY}/index.kv" || snap_ok=0
+    agsbx_tx_snapshot_file 'sec_bridges' "${AGSBX_FILE_SECRET_SEC_BRIDGES}" || snap_ok=0
+    agsbx_tx_snapshot_file 'sec_naive_sc' "${AGSBX_FILE_SECRET_NAIVE_SIDECAR}" || snap_ok=0
+    local sg=''
+    idx=1
+    while [ "$idx" -le 16 ]; do
+      sg="b${idx}"
+      if [ -f "${stage_sec_state}/${sg}.kv" ] || [ -f "${AGSBX_DIR_STATE_SECONDARY}/${sg}.kv" ]; then
+        agsbx_tx_snapshot_file "state_sec_${sg}" "${AGSBX_DIR_STATE_SECONDARY}/${sg}.kv" || snap_ok=0
+      fi
+      idx=$(( idx + 1 ))
+    done
+  fi
+
+  [ "$need_tpaths" != 'yes' ] || agsbx_tx_snapshot_file 'state_tpaths' "${AGSBX_FILE_STATE_PATHS}" || snap_ok=0
+  [ "$need_tls" != 'yes' ]    || agsbx_tx_snapshot_file 'certs_active' "${AGSBX_FILE_CERT_ACTIVE}" || snap_ok=0
   if [ -n "$stage_ext_src" ]; then
     agsbx_fs_ensure_dir "${AGSBX_DIR_CERT_EXTERNAL}" 0700 "${AGSBX_ROOT}" || snap_ok=0
     agsbx_tx_snapshot_file 'certs_ext_src' "${AGSBX_FILE_CERT_EXTERNAL_KV}" || snap_ok=0
   fi
+
   if [ -n "$hop_specs" ]; then
-    if command -v crontab >/dev/null 2>&1; then
-      need_hop_cron='yes'
-    else
-      agsbx_log_warn "crontab not found; hop NAT rules will apply now but require crontab for @reboot persistence"
+    if command -v crontab >/dev/null 2>&1; then need_hop_cron='yes'
+    else agsbx_log_warn "crontab not found; hop NAT rules will apply now but require crontab for @reboot persistence"
     fi
   elif [ "$prev_hop_managed" = 'yes' ] && command -v crontab >/dev/null 2>&1; then
     remove_hop_cron='yes'
   fi
 
-  if [ "$cert_need_cron" = 'yes' ] || [ "$need_hop_cron" = 'yes' ] || [ "$remove_hop_cron" = 'yes' ]; then
+  if [ "$need_argo" = 'yes' ] && [ "$argo_mode" = 'temporary' ]; then
+    if command -v crontab >/dev/null 2>&1; then need_argo_cron='yes'; fi
+  elif [ -f "${AGSBX_FILE_STATE_ARGO}" ] && command -v crontab >/dev/null 2>&1; then
+    remove_argo_cron='yes'
+  fi
+
+  if [ "$cert_need_cron" = 'yes' ] || [ "$need_hop_cron" = 'yes' ] || [ "$remove_hop_cron" = 'yes' ] \
+    || [ "$need_argo_cron" = 'yes' ] || [ "$remove_argo_cron" = 'yes' ]; then
     local cron_snap_rc=0
     agsbx_tx_snapshot_cron 'cron_managed' || cron_snap_rc=$?
     if [ "$cron_snap_rc" -eq 6 ]; then
-      if [ "$cert_need_cron" = 'yes' ]; then
+      if [ "$cert_need_cron" = 'yes' ] && [ "$cert_source" != 'caddy' ]; then
         _agsbx_deploy_fail_abort 'missing_crontab_for_acme' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
         return "$rc"
       fi
-      need_hop_cron='no'
-      remove_hop_cron='no'
+      cert_need_cron='no'; need_hop_cron='no'; remove_hop_cron='no'; need_argo_cron='no'; remove_argo_cron='no'
     elif [ "$cron_snap_rc" -ne 0 ]; then
       snap_ok=0
     fi
   fi
-  if [ "$need_fw_hops" = 'yes' ]; then
-    agsbx_tx_snapshot_custom 'fw_hops' 'firewall_hop' || snap_ok=0
-  fi
-  if [ "$ipv_act" = 'apply' ]; then
-    agsbx_tx_snapshot_custom 'ip_policy' 'ip_policy' || snap_ok=0
-  fi
+
+  [ "$need_fw_hops" != 'yes' ] || agsbx_tx_snapshot_custom 'fw_hops' 'firewall_hop' || snap_ok=0
+  [ "$ipv_act" != 'apply' ]    || agsbx_tx_snapshot_custom 'ip_policy' 'ip_policy' || snap_ok=0
+  [ "$need_ufw_mieru" != 'yes' ] || agsbx_tx_snapshot_custom 'ufw_mieru' 'ufw_slot' 'mieru' || snap_ok=0
 
   for p in $xr_prof_list; do
     agsbx_tx_snapshot_file "prof_${p}" "${AGSBX_DIR_SECRETS}/xray-profiles/${p}.kv" || snap_ok=0
@@ -1260,6 +1546,33 @@ EOF_DEPLOY_CONFLICTS
     agsbx_tx_snapshot_file 'cfg_singbox' "${AGSBX_DIR_CONFIG}/sing-box.json" || snap_ok=0
     agsbx_tx_snapshot_file 'unit_singbox' "$unit_sb_path" || snap_ok=0
     agsbx_tx_snapshot_service 'svc_singbox' 'singbox' || snap_ok=0
+  fi
+  if { [ "$need_caddy" = 'yes' ] && [ "$caddy_preserved" != 'yes' ]; } || [ "$retire_caddy" = 'yes' ]; then
+    agsbx_tx_snapshot_file 'cfg_caddy' "${AGSBX_DIR_CONFIG}/Caddyfile" || snap_ok=0
+    agsbx_tx_snapshot_file 'unit_caddy' "$unit_caddy_path" || snap_ok=0
+    agsbx_tx_snapshot_service 'svc_caddy' 'caddy' || snap_ok=0
+  fi
+  if [ "$need_mita" = 'yes' ] || [ "$retire_mita" = 'yes' ]; then
+    local retire_rb_pkg=''
+    if [ "$retire_mita" = 'yes' ] && [ -f "${AGSBX_FILE_STATE_MITA}" ]; then
+      local r_ver='' r_fmt=''
+      if agsbx_kv_load "${AGSBX_FILE_STATE_MITA}" DEPLOY_RET_MS 'mita_state' 1 2>/dev/null; then
+        r_ver=$(agsbx_kv_get DEPLOY_RET_MS 'installed_ver' 2>/dev/null) || r_ver=''
+        r_fmt=$(agsbx_kv_get DEPLOY_RET_MS 'pkg_fmt' 2>/dev/null) || r_fmt=''
+        [ -n "$r_ver" ] && [ -n "$r_fmt" ] && retire_rb_pkg=$(agsbx_core_mita_find_verified_cached_pkg "$r_ver" "$r_fmt" 2>/dev/null) || retire_rb_pkg=''
+      fi
+    fi
+    agsbx_tx_snapshot_file 'cfg_mita' "${AGSBX_DIR_CONFIG}/mita.json" || snap_ok=0
+    agsbx_tx_snapshot_file 'state_mita' "${AGSBX_FILE_STATE_MITA}" || snap_ok=0
+    agsbx_tx_snapshot_custom 'mita_dep' 'mita_dep' || snap_ok=0
+    agsbx_tx_snapshot_custom 'mita_pkg' 'mita_pkg' "$retire_rb_pkg" || snap_ok=0
+  fi
+  if [ "$need_argo" = 'yes' ] || [ "$retire_argo" = 'yes' ] || [ -f "${AGSBX_FILE_STATE_ARGO}" ]; then
+    agsbx_tx_snapshot_file 'state_argo' "${AGSBX_FILE_STATE_ARGO}" || snap_ok=0
+    if [ "$need_argo" = 'yes' ] || [ "$retire_argo" = 'yes' ]; then
+      agsbx_tx_snapshot_file 'unit_argo' "$unit_argo_path" || snap_ok=0
+      agsbx_tx_snapshot_service 'svc_argo' 'cloudflared' || snap_ok=0
+    fi
   fi
 
   agsbx_tx_snapshot_file 'state_ports' "${AGSBX_FILE_STATE_PORTS}" || snap_ok=0
@@ -1287,10 +1600,22 @@ EOF_DEPLOY_CONFLICTS
     fi
     [ "$prev_sb_active" = 'active' ] && sb_svc_act='restart' || sb_svc_act='start'
   fi
+  if [ "$need_caddy" = 'yes' ] && [ "$caddy_preserved" != 'yes' ]; then
+    if agsbx_kv_load "${AGSBX_TX_SNAPSHOT_DIR}/svc/svc_caddy.kv" DEPLOY_SNAP_CD 'svc_snapshot' 1 2>/dev/null; then
+      prev_caddy_active=$(agsbx_kv_get DEPLOY_SNAP_CD 'active_state' 2>/dev/null) || prev_caddy_active='not-found'
+    fi
+    [ "$prev_caddy_active" = 'active' ] && caddy_svc_act='restart' || caddy_svc_act='start'
+  fi
+  if [ "$need_argo" = 'yes' ]; then
+    if agsbx_kv_load "${AGSBX_TX_SNAPSHOT_DIR}/svc/svc_argo.kv" DEPLOY_SNAP_AR 'svc_snapshot' 1 2>/dev/null; then
+      prev_argo_active=$(agsbx_kv_get DEPLOY_SNAP_AR 'active_state' 2>/dev/null) || prev_argo_active='not-found'
+    fi
+    [ "$prev_argo_active" = 'active' ] && argo_svc_act='restart' || argo_svc_act='start'
+  fi
 
   _agsbx_deploy_abort_if_signaled "$we_acquired_lock" "$created_cert_gen_dir" || return $?
 
-  # === STAGE 4: Minimal-Downtime Cutover (INTENT -> ACT -> DONE) ===
+  # === STAGE 4: Dependency-Ordered Cutover (INTENT -> ACT -> DONE) ===
   agsbx_tx_advance_stage 'STAGE_4_CUTOVER' || {
     rc=$?
     _agsbx_deploy_fail_abort 'stage4_advance_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
@@ -1298,12 +1623,11 @@ EOF_DEPLOY_CONFLICTS
   }
 
   local cut_ok=1
-  if [ "$need_install_xr" = 'yes' ]; then
-    agsbx_tx_apply_file 'xray_bin' "$cand_xray_bin" "${AGSBX_DIR_BIN}/xray" 0700 || cut_ok=0
-  fi
-  if [ "$need_install_sb" = 'yes' ]; then
-    agsbx_tx_apply_file 'singbox_bin' "$cand_sb_bin" "${AGSBX_DIR_BIN}/sing-box" 0700 || cut_ok=0
-  fi
+  [ "$need_install_xr" != 'yes' ]    || agsbx_tx_apply_file 'xray_bin' "$cand_xray_bin" "${AGSBX_DIR_BIN}/xray" 0700 || cut_ok=0
+  [ "$cut_ok" -ne 1 ] || [ "$need_install_sb" != 'yes' ]    || agsbx_tx_apply_file 'singbox_bin' "$cand_sb_bin" "${AGSBX_DIR_BIN}/sing-box" 0700 || cut_ok=0
+  [ "$cut_ok" -ne 1 ] || [ "$need_install_caddy" != 'yes' ] || agsbx_tx_apply_file 'caddy_bin' "$cand_caddy_bin" "${AGSBX_DIR_BIN}/caddy" 0700 || cut_ok=0
+  [ "$cut_ok" -ne 1 ] || [ "$need_install_cf" != 'yes' ]    || agsbx_tx_apply_file 'cf_bin' "$cand_cf_bin" "${AGSBX_DIR_BIN}/cloudflared" 0700 || cut_ok=0
+
   [ "$cut_ok" -ne 1 ] || [ "$need_uuid" != 'yes' ]     || agsbx_tx_apply_file 'sec_uuid' "${stage_sec}/uuid" "${AGSBX_DIR_SECRETS}/uuid" 0600 || cut_ok=0
   [ "$cut_ok" -ne 1 ] || [ "$need_re_xr" != 'yes' ]    || agsbx_tx_apply_file 'sec_reality_xray' "${stage_sec}/reality-xray.kv" "${AGSBX_DIR_SECRETS}/reality-xray.kv" 0600 || cut_ok=0
   [ "$cut_ok" -ne 1 ] || [ "$need_re_sb" != 'yes' ]    || agsbx_tx_apply_file 'sec_reality_sb' "${stage_sec}/reality-singbox.kv" "${AGSBX_DIR_SECRETS}/reality-singbox.kv" 0600 || cut_ok=0
@@ -1311,9 +1635,149 @@ EOF_DEPLOY_CONFLICTS
   [ "$cut_ok" -ne 1 ] || [ "$need_obfs" != 'yes' ]     || agsbx_tx_apply_file 'sec_obfs_pass' "${stage_sec}/obfs_pass" "${AGSBX_DIR_SECRETS}/obfs_pass" 0600 || cut_ok=0
   [ "$cut_ok" -ne 1 ] || [ "$need_ss" != 'yes' ]       || agsbx_tx_apply_file 'sec_ss2022' "${stage_sec}/ss2022.kv" "${AGSBX_DIR_SECRETS}/ss2022.kv" 0600 || cut_ok=0
   [ "$cut_ok" -ne 1 ] || [ "$need_socks" != 'yes' ]    || agsbx_tx_apply_file 'sec_socks' "${stage_sec}/socks.kv" "${AGSBX_DIR_SECRETS}/socks.kv" 0600 || cut_ok=0
+  [ "$cut_ok" -ne 1 ] || [ -z "$warp_rule" ]           || agsbx_tx_apply_file 'sec_warp' "${stage_sec}/warp.kv" "${AGSBX_FILE_SECRET_WARP}" 0600 || cut_ok=0
+  if [ "$cut_ok" -eq 1 ] && [ "$need_caddy" = 'yes' ] && [ "$caddy_preserved" != 'yes' ]; then
+    agsbx_tx_apply_file 'sec_naive' "${stage_sec}/naive.kv" "${AGSBX_FILE_SECRET_NAIVE}" 0600 || cut_ok=0
+  fi
+  [ "$cut_ok" -ne 1 ] || [ "$need_mita" != 'yes' ]     || agsbx_tx_apply_file 'sec_mieru' "${stage_sec}/mieru.kv" "${AGSBX_FILE_SECRET_MIERU}" 0600 || cut_ok=0
+  if [ "$cut_ok" -eq 1 ] && [ "$need_argo" = 'yes' ] && [ "$argo_mode" = 'fixed' ]; then
+    agsbx_tx_apply_file 'sec_argo_tok' "${stage_sec}/argo.token" "${AGSBX_FILE_SECRET_ARGO_TOKEN}" 0600 || cut_ok=0
+  fi
   [ "$cut_ok" -ne 1 ] || [ "$need_tpaths" != 'yes' ]   || agsbx_tx_apply_file 'state_tpaths' "$stage_tpaths" "${AGSBX_FILE_STATE_PATHS}" 0600 || cut_ok=0
-  # Class B ACME issuance: stop managed services holding renewal port 80/443, issue real cert,
-  # then re-render and re-validate real configs + jh.txt pointing at the real immutable generation.
+
+  # Apply or remove secondary state & bridge credentials
+  if [ "$cut_ok" -eq 1 ]; then
+    if [ "$has_secondary" = 'yes' ] && [ -f "${stage_sec_state}/index.kv" ]; then
+      agsbx_tx_apply_file 'state_sec_idx' "${stage_sec_state}/index.kv" "${AGSBX_DIR_STATE_SECONDARY}/index.kv" 0600 || cut_ok=0
+      idx=1
+      while [ "$cut_ok" -eq 1 ] && [ "$idx" -le 16 ]; do
+        local sg="b${idx}"
+        if [ -f "${stage_sec_state}/${sg}.kv" ]; then
+          agsbx_tx_apply_file "state_sec_${sg}" "${stage_sec_state}/${sg}.kv" "${AGSBX_DIR_STATE_SECONDARY}/${sg}.kv" 0600 || cut_ok=0
+        elif [ -f "${AGSBX_DIR_STATE_SECONDARY}/${sg}.kv" ]; then
+          agsbx_tx_remove_file "state_sec_${sg}" "${AGSBX_DIR_STATE_SECONDARY}/${sg}.kv" || cut_ok=0
+        fi
+        idx=$(( idx + 1 ))
+      done
+      if [ "$cut_ok" -eq 1 ]; then
+        if [ -f "${stage_sec}/secondary-bridges.kv" ]; then
+          agsbx_tx_apply_file 'sec_bridges' "${stage_sec}/secondary-bridges.kv" "${AGSBX_FILE_SECRET_SEC_BRIDGES}" 0600 || cut_ok=0
+        elif [ -f "${AGSBX_FILE_SECRET_SEC_BRIDGES}" ]; then
+          agsbx_tx_remove_file 'sec_bridges' "${AGSBX_FILE_SECRET_SEC_BRIDGES}" || cut_ok=0
+        fi
+      fi
+      if [ "$cut_ok" -eq 1 ]; then
+        if [ -f "${stage_sec}/naive-sidecar.kv" ]; then
+          agsbx_tx_apply_file 'sec_naive_sc' "${stage_sec}/naive-sidecar.kv" "${AGSBX_FILE_SECRET_NAIVE_SIDECAR}" 0600 || cut_ok=0
+        elif [ -f "${AGSBX_FILE_SECRET_NAIVE_SIDECAR}" ]; then
+          agsbx_tx_remove_file 'sec_naive_sc' "${AGSBX_FILE_SECRET_NAIVE_SIDECAR}" || cut_ok=0
+        fi
+      fi
+    elif [ -n "$old_sec_groups" ] || [ -f "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ]; then
+      [ ! -f "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ] || agsbx_tx_remove_file 'state_sec_idx' "${AGSBX_DIR_STATE_SECONDARY}/index.kv" || cut_ok=0
+      idx=1
+      while [ "$cut_ok" -eq 1 ] && [ "$idx" -le 16 ]; do
+        local rsg="b${idx}"
+        if [ -f "${AGSBX_DIR_STATE_SECONDARY}/${rsg}.kv" ]; then
+          agsbx_tx_remove_file "state_sec_${rsg}" "${AGSBX_DIR_STATE_SECONDARY}/${rsg}.kv" || cut_ok=0
+        fi
+        idx=$(( idx + 1 ))
+      done
+      [ "$cut_ok" -ne 1 ] || [ ! -f "${AGSBX_FILE_SECRET_SEC_BRIDGES}" ] || agsbx_tx_remove_file 'sec_bridges' "${AGSBX_FILE_SECRET_SEC_BRIDGES}" || cut_ok=0
+      [ "$cut_ok" -ne 1 ] || [ ! -f "${AGSBX_FILE_SECRET_NAIVE_SIDECAR}" ] || agsbx_tx_remove_file 'sec_naive_sc' "${AGSBX_FILE_SECRET_NAIVE_SIDECAR}" || cut_ok=0
+    fi
+  fi
+
+  # Stop retired cores before starting new ones (NEVER stops preserved Caddy!)
+  if [ "$cut_ok" -eq 1 ] && [ "$retire_argo" = 'yes' ]; then
+    agsbx_tx_apply_service_action 'svc_argo' 'cloudflared' 'stop' \
+      && agsbx_tx_apply_service_action 'svc_argo' 'cloudflared' 'disable' || cut_ok=0
+  fi
+  if [ "$cut_ok" -eq 1 ] && [ "$retire_xray" = 'yes' ]; then
+    agsbx_tx_apply_service_action 'svc_xray' 'xray' 'stop' \
+      && agsbx_tx_apply_service_action 'svc_xray' 'xray' 'disable' || cut_ok=0
+  fi
+  if [ "$cut_ok" -eq 1 ] && [ "$retire_singbox" = 'yes' ]; then
+    agsbx_tx_apply_service_action 'svc_singbox' 'singbox' 'stop' \
+      && agsbx_tx_apply_service_action 'svc_singbox' 'singbox' 'disable' || cut_ok=0
+  fi
+  if [ "$cut_ok" -eq 1 ] && [ "$retire_caddy" = 'yes' ]; then
+    agsbx_tx_apply_service_action 'svc_caddy' 'caddy' 'stop' \
+      && agsbx_tx_apply_service_action 'svc_caddy' 'caddy' 'disable' || cut_ok=0
+  fi
+  if [ "$cut_ok" -eq 1 ] && [ "$retire_mita" = 'yes' ]; then
+    agsbx_tx_apply_custom 'mita_dep' 'mita_dep' 'off' \
+      && agsbx_tx_apply_custom 'mita_pkg' 'mita_pkg' 'uninstall_pkg' \
+      && agsbx_tx_remove_file 'state_mita' "${AGSBX_FILE_STATE_MITA}" \
+      && agsbx_tx_remove_file 'cfg_mita' "${AGSBX_DIR_CONFIG}/mita.json" || cut_ok=0
+  fi
+
+  # Apply host IP policy BEFORE starting services (#06)
+  if [ "$cut_ok" -eq 1 ] && [ "$ipv_act" = 'apply' ]; then
+    agsbx_tx_apply_custom 'ip_policy' 'ip_policy' "$ipv_val" || cut_ok=0
+  fi
+
+  # Step 4A: Start Sing-box FIRST if any bridge/sidecar is needed (and not deferred by Class B/Caddy cert)
+  local sb_started_early='no'
+  if [ "$cut_ok" -eq 1 ] && [ "$sec_any_bridge" = 'yes' ] && [ "$dummy_active" = 'no' ]; then
+    agsbx_tx_apply_file 'cfg_singbox' "${AGSBX_TX_STAGING_DIR}/sing-box.json" "${AGSBX_DIR_CONFIG}/sing-box.json" 0600 \
+      && agsbx_tx_apply_service_unit 'unit_singbox' 'singbox' 'Airgosbx Sing-box Core Service' \
+        "${AGSBX_DIR_BIN}/sing-box run -c ${AGSBX_DIR_CONFIG}/sing-box.json" '' '' \
+      && agsbx_svc_daemon_reload_if_needed 'no' \
+      && agsbx_tx_apply_service_action 'svc_singbox' 'singbox' 'enable' \
+      && agsbx_tx_apply_service_action 'svc_singbox' 'singbox' "$sb_svc_act" || cut_ok=0
+    if [ "$cut_ok" -eq 1 ]; then
+      agsbx_sec_wait_bridge_ready any "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_SECRETS}" || cut_ok=0
+      sb_started_early='yes'
+    fi
+  fi
+
+  # Step 4B: Start Caddy (if enabled and NOT preserved) — runs BEFORE dependent TLS cores when cert_deferred_caddy=yes!
+  local caddy_extra_u='' caddy_extra_s=''
+  if [ "$cut_ok" -eq 1 ] && [ "$need_caddy" = 'yes' ] && [ "$caddy_preserved" != 'yes' ]; then
+    if [ "$sec_naive_sidecar" = 'yes' ]; then
+      caddy_extra_u=$(printf 'Wants=agsbx-singbox.service\nAfter=agsbx-singbox.service')
+    fi
+    caddy_extra_s=$(printf 'Type=notify\nExecReload=%s reload --config %s --adapter caddyfile --force\nAmbientCapabilities=CAP_NET_BIND_SERVICE' \
+      "${AGSBX_DIR_BIN}/caddy" "${AGSBX_DIR_CONFIG}/Caddyfile")
+    agsbx_tx_apply_file 'cfg_caddy' "${AGSBX_TX_STAGING_DIR}/Caddyfile" "${AGSBX_DIR_CONFIG}/Caddyfile" 0600 \
+      && agsbx_tx_apply_service_unit 'unit_caddy' 'caddy' 'Airgosbx Caddy NaiveProxy Service' \
+        "${AGSBX_DIR_BIN}/caddy run --environ --config ${AGSBX_DIR_CONFIG}/Caddyfile --adapter caddyfile" \
+        "$caddy_extra_u" "$caddy_extra_s" \
+      && agsbx_svc_daemon_reload_if_needed 'no' \
+      && agsbx_tx_apply_service_action 'svc_caddy' 'caddy' 'enable' \
+      && agsbx_tx_apply_service_action 'svc_caddy' 'caddy' "$caddy_svc_act" || cut_ok=0
+  fi
+
+  # Deferred Caddy shared cert import: wait for Caddy to issue cert, import immutable generation, re-render dependent cores
+  if [ "$cut_ok" -eq 1 ] && [ "$cert_deferred_caddy" = 'yes' ]; then
+    agsbx_core_caddy_wait_and_import_cert "$naive_domain" "${AGSBX_DIR_CERTS}" DEPLOY_CERT "$cert_prev_gen" "${AGSBX_DIR_CERT_CADDY}" \
+      && agsbx_cert_write_active_kv "$stage_cert_active" DEPLOY_CERT || cut_ok=0
+    if [ "$cut_ok" -eq 1 ]; then
+      if [ "$(agsbx_kv_get DEPLOY_CERT 'created_gen' 2>/dev/null)" = 'yes' ]; then
+        created_gen_id=$(agsbx_kv_get DEPLOY_CERT 'generation' 2>/dev/null) || created_gen_id=''
+        [ -z "$created_gen_id" ] || created_cert_gen_dir="${AGSBX_DIR_CERT_RELEASES}/${created_gen_id}"
+      fi
+      cert_cur_gen=$(agsbx_kv_get DEPLOY_CERT 'generation' 2>/dev/null) || cert_cur_gen=''
+      cert_prev_gen=$(agsbx_kv_get DEPLOY_CERT 'previous_generation' 2>/dev/null) || cert_prev_gen=''
+      cert_sni=$(agsbx_kv_get DEPLOY_CERT 'sni' 2>/dev/null) || cert_sni="$naive_domain"
+      cert_sha=$(agsbx_kv_get DEPLOY_CERT 'sha256' 2>/dev/null) || cert_sha=''
+      cert_path=$(agsbx_kv_get DEPLOY_CERT 'cert_path' 2>/dev/null) || cert_path=''
+      key_path=$(agsbx_kv_get DEPLOY_CERT 'key_path' 2>/dev/null) || key_path=''
+      if [ "$need_xray" = 'yes' ]; then
+        "$xr_render" "${AGSBX_TX_STAGING_DIR}/xray.json" "$stage_sec" '' '' "$cand_xray_bin" \
+          "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" "$stage_xdrive_json" "$stage_sec_state" "${stage_sec}/warp.kv" \
+          && "$xr_validate" "${AGSBX_TX_STAGING_DIR}/xray.json" "$cand_xray_bin" || cut_ok=0
+      fi
+      if [ "$cut_ok" -eq 1 ] && [ "$need_singbox" = 'yes' ]; then
+        "$sb_render" "${AGSBX_TX_STAGING_DIR}/sing-box.json" "$stage_sec" '' '' "$cand_sb_bin" \
+          "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" "$stage_sec_state" "${stage_sec}/warp.kv" \
+          && "$sb_validate" "${AGSBX_TX_STAGING_DIR}/sing-box.json" "$cand_sb_bin" "$stage_sec" || cut_ok=0
+      fi
+    fi
+  fi
+
+  # Step 4C: Class B ACME issuance (stop conflicting managed services, issue real cert, re-render)
   if [ "$cut_ok" -eq 1 ] && [ "$cert_class_b" = 'yes' ]; then
     if [ "$prev_xr_active" = 'active' ] || [ "$retire_xray" = 'yes' ]; then
       agsbx_tx_apply_service_action 'svc_xray' 'xray' 'stop' || cut_ok=0
@@ -1338,24 +1802,18 @@ EOF_DEPLOY_CONFLICTS
     fi
     if [ "$cut_ok" -eq 1 ] && [ "$need_xray" = 'yes' ]; then
       "$xr_render" "${AGSBX_TX_STAGING_DIR}/xray.json" "$stage_sec" '' '' "$cand_xray_bin" \
-        "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" "$stage_xdrive_json" \
+        "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" "$stage_xdrive_json" "$stage_sec_state" "${stage_sec}/warp.kv" \
         && "$xr_validate" "${AGSBX_TX_STAGING_DIR}/xray.json" "$cand_xray_bin" || cut_ok=0
     fi
     if [ "$cut_ok" -eq 1 ] && [ "$need_singbox" = 'yes' ]; then
       "$sb_render" "${AGSBX_TX_STAGING_DIR}/sing-box.json" "$stage_sec" '' '' "$cand_sb_bin" \
-        "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" \
+        "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" "$stage_sec_state" "${stage_sec}/warp.kv" \
         && "$sb_validate" "${AGSBX_TX_STAGING_DIR}/sing-box.json" "$cand_sb_bin" "$stage_sec" || cut_ok=0
-    fi
-    if [ "$cut_ok" -eq 1 ] && [ "$has_sub_uri" = 'yes' ]; then
-      local stg_sb_b=''
-      [ "$need_singbox" = 'yes' ] && stg_sb_b="${AGSBX_TX_STAGING_DIR}/sing-box.json"
-      agsbx_export_render_jh_file "${AGSBX_TX_STAGING_DIR}/jh.txt" "$server_addr" "$node_name" "$stage_sec" \
-        PLAN "$protos" "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" DEPLOY_STG_DEP "$stg_sb_b" || cut_ok=0
     fi
   fi
 
-  [ "$cut_ok" -ne 1 ] || [ "$need_tls" != 'yes' ]      || agsbx_tx_apply_file 'certs_active' "$stage_cert_active" "${AGSBX_FILE_CERT_ACTIVE}" 0600 || cut_ok=0
-  [ "$cut_ok" -ne 1 ] || [ -z "$stage_ext_src" ]       || agsbx_tx_apply_file 'certs_ext_src' "$stage_ext_src" "${AGSBX_FILE_CERT_EXTERNAL_KV}" 0600 || cut_ok=0
+  [ "$cut_ok" -ne 1 ] || [ "$need_tls" != 'yes' ] || agsbx_tx_apply_file 'certs_active' "$stage_cert_active" "${AGSBX_FILE_CERT_ACTIVE}" 0600 || cut_ok=0
+  [ "$cut_ok" -ne 1 ] || [ -z "$stage_ext_src" ]  || agsbx_tx_apply_file 'certs_ext_src' "$stage_ext_src" "${AGSBX_FILE_CERT_EXTERNAL_KV}" 0600 || cut_ok=0
 
   if [ "$cut_ok" -eq 1 ]; then
     for p in $xr_prof_list; do
@@ -1363,11 +1821,129 @@ EOF_DEPLOY_CONFLICTS
     done
   fi
 
-  if [ "$cut_ok" -eq 1 ] && [ "$need_xray" = 'yes' ]; then
-    agsbx_tx_apply_file 'cfg_xray' "${AGSBX_TX_STAGING_DIR}/xray.json" "${AGSBX_DIR_CONFIG}/xray.json" 0600 || cut_ok=0
+  # Step 4D: Apply configs, units, and start remaining cores (Sing-box -> Xray -> Mita)
+  if [ "$cut_ok" -eq 1 ] && [ "$need_singbox" = 'yes' ] && [ "$sb_started_early" != 'yes' ]; then
+    agsbx_tx_apply_file 'cfg_singbox' "${AGSBX_TX_STAGING_DIR}/sing-box.json" "${AGSBX_DIR_CONFIG}/sing-box.json" 0600 \
+      && agsbx_tx_apply_service_unit 'unit_singbox' 'singbox' 'Airgosbx Sing-box Core Service' \
+        "${AGSBX_DIR_BIN}/sing-box run -c ${AGSBX_DIR_CONFIG}/sing-box.json" '' '' \
+      && agsbx_svc_daemon_reload_if_needed 'no' \
+      && agsbx_tx_apply_service_action 'svc_singbox' 'singbox' 'enable' \
+      && agsbx_tx_apply_service_action 'svc_singbox' 'singbox' "$sb_svc_act" || cut_ok=0
+    if [ "$cut_ok" -eq 1 ] && [ "$sec_any_bridge" = 'yes' ]; then
+      agsbx_sec_wait_bridge_ready any "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_SECRETS}" || cut_ok=0
+    fi
   fi
-  if [ "$cut_ok" -eq 1 ] && [ "$need_singbox" = 'yes' ]; then
-    agsbx_tx_apply_file 'cfg_singbox' "${AGSBX_TX_STAGING_DIR}/sing-box.json" "${AGSBX_DIR_CONFIG}/sing-box.json" 0600 || cut_ok=0
+
+  if [ "$cut_ok" -eq 1 ] && [ "$need_xray" = 'yes' ]; then
+    local xr_extra_u=''
+    if [ "$sec_xr_bridge" = 'yes' ]; then
+      xr_extra_u=$(printf 'Wants=agsbx-singbox.service\nAfter=agsbx-singbox.service')
+    fi
+    agsbx_tx_apply_file 'cfg_xray' "${AGSBX_TX_STAGING_DIR}/xray.json" "${AGSBX_DIR_CONFIG}/xray.json" 0600 \
+      && agsbx_tx_apply_service_unit 'unit_xray' 'xray' 'Airgosbx Xray Core Service' \
+        "${AGSBX_DIR_BIN}/xray run -c ${AGSBX_DIR_CONFIG}/xray.json" "$xr_extra_u" '' \
+      && agsbx_svc_daemon_reload_if_needed 'no' \
+      && agsbx_tx_apply_service_action 'svc_xray' 'xray' 'enable' \
+      && agsbx_tx_apply_service_action 'svc_xray' 'xray' "$xr_svc_act" || cut_ok=0
+  fi
+
+  if [ "$cut_ok" -eq 1 ] && [ "$need_mita" = 'yes' ]; then
+    local mita_dep_mode='off' mita_pkg_op='config_only' mita_pat='' mita_cu='no' mita_cg='no'
+    local had_u_snap='no' had_g_snap='no' cached_pkg_base=''
+    [ "$sec_mita_bridge" = 'yes' ] && mita_dep_mode='bridge'
+    [ "$need_install_mita" = 'yes' ] && mita_pkg_op='install_pkg'
+    agsbx_tx_apply_file 'cfg_mita' "${AGSBX_TX_STAGING_DIR}/mita.json" "${AGSBX_DIR_CONFIG}/mita.json" 0600 \
+      && agsbx_tx_apply_custom 'mita_dep' 'mita_dep' "$mita_dep_mode" \
+      && agsbx_svc_daemon_reload_if_needed 'no' \
+      && agsbx_tx_apply_custom 'mita_pkg' 'mita_pkg' "$mita_pkg_op" "$cand_mita_pkg" "$mita_pkg_fmt" "${AGSBX_DIR_CONFIG}/mita.json" \
+      && agsbx_tx_apply_custom 'ufw_mieru' 'ufw_slot' 'mieru' "$mieru_ufw_rule" 'Airgosbx-Mieru' || cut_ok=0
+    if [ "$cut_ok" -eq 1 ]; then
+      mita_pat=$(agsbx_core_mita_export_traffic_pattern) || cut_ok=0
+    fi
+    if [ "$cut_ok" -eq 1 ]; then
+      if [ "$need_install_mita" = 'yes' ] && [ -f "$cand_mita_pkg" ]; then
+        agsbx_core_mita_cache_pkg "$cand_mita_pkg" "$mita_ver" "$mita_pkg_fmt" >/dev/null || true
+        cached_pkg_base="mita_${mita_ver}.${mita_pkg_fmt}"
+      fi
+      if agsbx_kv_load "${AGSBX_TX_SNAPSHOT_DIR}/custom/mita_pkg/pkg.kv" DEPLOY_MITA_PS 'mita_pkg_snapshot' 1 2>/dev/null; then
+        _agsbx_kv_get_into DEPLOY_MITA_PS 'had_user' had_u_snap || had_u_snap='yes'
+        _agsbx_kv_get_into DEPLOY_MITA_PS 'had_group' had_g_snap || had_g_snap='yes'
+      fi
+      if [ "$had_u_snap" = 'no' ] && _agsbx_mita_user_exists; then mita_cu='yes'; fi
+      if [ "$had_g_snap" = 'no' ] && _agsbx_mita_group_exists; then mita_cg='yes'; fi
+      if [ "$op" = 'rep' ] && [ -f "${AGSBX_FILE_STATE_MITA}" ]; then
+        if agsbx_kv_load "${AGSBX_FILE_STATE_MITA}" DEPLOY_OLD_MS 'mita_state' 1 2>/dev/null; then
+          [ "$had_u_snap" = 'no' ] || _agsbx_kv_get_into DEPLOY_OLD_MS 'created_user' mita_cu || mita_cu='no'
+          [ "$had_g_snap" = 'no' ] || _agsbx_kv_get_into DEPLOY_OLD_MS 'created_group' mita_cg || mita_cg='no'
+        fi
+      fi
+      local seed_val=''
+      agsbx_core_mita_load_creds "${stage_sec}/mieru.kv" DEPLOY_MCRED || cut_ok=0
+      _agsbx_kv_get_into DEPLOY_MCRED 'traffic_seed' seed_val || seed_val='1'
+      agsbx_kv_clear DEPLOY_STG_MITA \
+        && agsbx_kv_set DEPLOY_STG_MITA 'cleanup_pending' 'no' \
+        && agsbx_kv_set DEPLOY_STG_MITA 'created_group' "$mita_cg" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'created_user' "$mita_cu" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'handshake' "$mieru_hs" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'hint' "$mieru_hint" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'idle' "$mieru_idle" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'installed_ver' "$mita_ver" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'managed' 'yes' \
+        && agsbx_kv_set DEPLOY_STG_MITA 'mtu' "$mieru_mtu" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'mux' "$mieru_mux" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'pkg_cache_file' "$cached_pkg_base" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'pkg_fmt' "$mita_pkg_fmt" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'port' "$mieru_port" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'port_range' "$mieru_range" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'protocol' "$mieru_proto" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'traffic_pattern' "$mita_pat" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'traffic_seed' "$seed_val" \
+        && agsbx_kv_set DEPLOY_STG_MITA 'unlock' "$mieru_unlock" \
+        && agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/mita.kv" DEPLOY_STG_MITA 'mita_state' 1 0600 \
+        && agsbx_tx_apply_file 'state_mita' "${AGSBX_TX_STAGING_DIR}/mita.kv" "${AGSBX_FILE_STATE_MITA}" 0600 || cut_ok=0
+    fi
+  elif [ "$cut_ok" -eq 1 ] && [ "$retire_mita" = 'yes' ]; then
+    agsbx_tx_apply_custom 'ufw_mieru' 'ufw_slot' 'mieru' '' 'Airgosbx-Mieru' || cut_ok=0
+  fi
+
+  # Step 4E: Start Cloudflared (Argo) AFTER origin core is active; wait for temp domain if temporary (R3-19)
+  if [ "$cut_ok" -eq 1 ] && [ "$need_argo" = 'yes' ]; then
+    local argo_exec='' argo_extra_u=''
+    argo_exec=$(agsbx_argo_build_exec_start "$argo_mode" "$argo_origin_port" "${AGSBX_DIR_BIN}/cloudflared" "${AGSBX_FILE_SECRET_ARGO_TOKEN}") || cut_ok=0
+    if [ "$argo_origin_core" = 'xray' ]; then
+      argo_extra_u='After=agsbx-xray.service'
+    elif [ "$argo_origin_core" = 'singbox' ]; then
+      argo_extra_u='After=agsbx-singbox.service'
+    fi
+    if [ "$cut_ok" -eq 1 ]; then
+      [ "$argo_mode" != 'temporary' ] || : > "${AGSBX_DIR_LOGS}/cloudflared.log"
+      agsbx_tx_apply_service_unit 'unit_argo' 'cloudflared' 'Airgosbx Cloudflare Argo Tunnel Service' \
+        "$argo_exec" "$argo_extra_u" '' \
+        && agsbx_svc_daemon_reload_if_needed 'no' \
+        && agsbx_tx_apply_service_action 'svc_argo' 'cloudflared' 'enable' \
+        && agsbx_tx_apply_service_action 'svc_argo' 'cloudflared' "$argo_svc_act" || cut_ok=0
+    fi
+    if [ "$cut_ok" -eq 1 ] && [ "$argo_mode" = 'temporary' ]; then
+      argo_domain=$(agsbx_argo_wait_temp_domain "${AGSBX_DIR_LOGS}/cloudflared.log") || cut_ok=0
+      if [ "$cut_ok" -eq 1 ]; then
+        agsbx_argo_write_state "${AGSBX_TX_STAGING_DIR}/argo.kv" 'temporary' "$argo_target" "$argo_origin_core" "$argo_origin_port" "$argo_domain" \
+          && agsbx_kv_set DEPLOY_STG_DEP 'argo_domain' "$argo_domain" \
+          && agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/deployment.kv" DEPLOY_STG_DEP 'deployment' 1 0600 || cut_ok=0
+      fi
+    fi
+    if [ "$cut_ok" -eq 1 ]; then
+      agsbx_tx_apply_file 'state_argo' "${AGSBX_TX_STAGING_DIR}/argo.kv" "${AGSBX_FILE_STATE_ARGO}" 0600 || cut_ok=0
+    fi
+  elif [ "$cut_ok" -eq 1 ] && [ -f "${AGSBX_FILE_STATE_ARGO}" ]; then
+    agsbx_tx_remove_file 'state_argo' "${AGSBX_FILE_STATE_ARGO}" || cut_ok=0
+  fi
+
+  # Step 4F: Render deferred jh.txt (now that real certs, Mieru traffic-pattern, and Argo domain exist) & apply state/exports
+  if [ "$cut_ok" -eq 1 ] && [ "$has_sub_uri" = 'yes' ] && [ "$defer_jh" = 'yes' ]; then
+    local stg_sb_b=''
+    [ "$need_singbox" = 'yes' ] && stg_sb_b="${AGSBX_DIR_CONFIG}/sing-box.json"
+    agsbx_export_render_jh_file "${AGSBX_TX_STAGING_DIR}/jh.txt" "$server_addr" "$node_name" "$stage_sec" \
+      PLAN "$protos" "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" DEPLOY_STG_DEP "$stg_sb_b" "${AGSBX_FILE_STATE_MITA}" || cut_ok=0
   fi
 
   if [ "$cut_ok" -eq 1 ]; then
@@ -1405,41 +1981,6 @@ EOF_DEPLOY_CONFLICTS
     fi
   fi
 
-  # Stop retired cores before starting new ones (frees any reclaimed ports cleanly)
-  if [ "$cut_ok" -eq 1 ] && [ "$retire_xray" = 'yes' ]; then
-    agsbx_tx_apply_service_action 'svc_xray' 'xray' 'stop' \
-      && agsbx_tx_apply_service_action 'svc_xray' 'xray' 'disable' || cut_ok=0
-  fi
-  if [ "$cut_ok" -eq 1 ] && [ "$retire_singbox" = 'yes' ]; then
-    agsbx_tx_apply_service_action 'svc_singbox' 'singbox' 'stop' \
-      && agsbx_tx_apply_service_action 'svc_singbox' 'singbox' 'disable' || cut_ok=0
-  fi
-
-  # Apply host IP policy BEFORE starting services so listeners bind cleanly to active stack (#06)
-  if [ "$cut_ok" -eq 1 ] && [ "$ipv_act" = 'apply' ]; then
-    agsbx_tx_apply_custom 'ip_policy' 'ip_policy' "$ipv_val" || cut_ok=0
-  fi
-
-  # Install/update managed service units, single conditional daemon-reload (#08), and start/restart active cores
-  if [ "$cut_ok" -eq 1 ] && [ "$need_xray" = 'yes' ]; then
-    agsbx_tx_apply_service_unit 'unit_xray' 'xray' 'Airgosbx Xray Core Service' \
-      "${AGSBX_DIR_BIN}/xray run -c ${AGSBX_DIR_CONFIG}/xray.json" '' '' || cut_ok=0
-  fi
-  if [ "$cut_ok" -eq 1 ] && [ "$need_singbox" = 'yes' ]; then
-    agsbx_tx_apply_service_unit 'unit_singbox' 'singbox' 'Airgosbx Sing-box Core Service' \
-      "${AGSBX_DIR_BIN}/sing-box run -c ${AGSBX_DIR_CONFIG}/sing-box.json" '' '' || cut_ok=0
-  fi
-  if [ "$cut_ok" -eq 1 ]; then
-    agsbx_svc_daemon_reload_if_needed 'no' || cut_ok=0
-  fi
-  if [ "$cut_ok" -eq 1 ] && [ "$need_xray" = 'yes' ]; then
-    agsbx_tx_apply_service_action 'svc_xray' 'xray' 'enable' \
-      && agsbx_tx_apply_service_action 'svc_xray' 'xray' "$xr_svc_act" || cut_ok=0
-  fi
-  if [ "$cut_ok" -eq 1 ] && [ "$need_singbox" = 'yes' ]; then
-    agsbx_tx_apply_service_action 'svc_singbox' 'singbox' 'enable' \
-      && agsbx_tx_apply_service_action 'svc_singbox' 'singbox' "$sb_svc_act" || cut_ok=0
-  fi
   if [ "$cut_ok" -eq 1 ] && [ "$need_fw_hops" = 'yes' ]; then
     agsbx_tx_apply_custom 'fw_hops' 'firewall_hop' "$hop_specs" "$has_v6" || cut_ok=0
   fi
@@ -1453,6 +1994,12 @@ EOF_DEPLOY_CONFLICTS
   elif [ "$cut_ok" -eq 1 ] && [ "$remove_hop_cron" = 'yes' ]; then
     agsbx_tx_apply_cron_remove 'cron_managed' 'hop_restore' || cut_ok=0
   fi
+  if [ "$cut_ok" -eq 1 ] && [ "$need_argo_cron" = 'yes' ]; then
+    agsbx_tx_apply_cron_upsert 'cron_managed' 'argo_temp_sync' '@reboot' \
+      "${AGSBX_LAUNCHER_PATH} __sync_argo_temp >> ${AGSBX_DIR_LOGS}/argo_sync.log 2>&1" || cut_ok=0
+  elif [ "$cut_ok" -eq 1 ] && [ "$remove_argo_cron" = 'yes' ]; then
+    agsbx_tx_apply_cron_remove 'cron_managed' 'argo_temp_sync' || cut_ok=0
+  fi
 
   if [ "$cut_ok" -ne 1 ]; then
     _agsbx_deploy_fail_abort 'stage4_cutover_failed' 4 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
@@ -1461,7 +2008,7 @@ EOF_DEPLOY_CONFLICTS
 
   _agsbx_deploy_abort_if_signaled "$we_acquired_lock" "$created_cert_gen_dir" || return $?
 
-  # === STAGE 5: Health Verification Matrix ===
+  # === STAGE 5: Full Multi-Core Health Verification Matrix ===
   agsbx_tx_advance_stage 'STAGE_5_VERIFY' || {
     rc=$?
     _agsbx_deploy_fail_abort 'stage5_advance_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
@@ -1474,11 +2021,20 @@ EOF_DEPLOY_CONFLICTS
   while [ "$retries" -lt "$max_retries" ]; do
     retries=$(( retries + 1 ))
     health_rc=0
-    if [ "$need_xray" = 'yes' ]; then
+    if [ "$need_singbox" = 'yes' ]; then
+      "$sb_health" PLAN "$protos" || health_rc=$?
+    fi
+    if [ "$health_rc" -eq 0 ] && [ "$need_xray" = 'yes' ]; then
       "$xr_health" PLAN "$protos" || health_rc=$?
     fi
-    if [ "$health_rc" -eq 0 ] && [ "$need_singbox" = 'yes' ]; then
-      "$sb_health" PLAN "$protos" || health_rc=$?
+    if [ "$health_rc" -eq 0 ] && [ "$need_caddy" = 'yes' ]; then
+      "$caddy_health" PLAN || health_rc=$?
+    fi
+    if [ "$health_rc" -eq 0 ] && [ "$need_mita" = 'yes' ]; then
+      "$mita_health" "${AGSBX_DIR_CONFIG}/mita.json" || health_rc=$?
+    fi
+    if [ "$health_rc" -eq 0 ] && [ "$need_argo" = 'yes' ]; then
+      agsbx_argo_health "${AGSBX_FILE_STATE_ARGO}" || health_rc=$?
     fi
     if [ "$health_rc" -eq 0 ] && [ "$need_tls" = 'yes' ]; then
       agsbx_cert_configs_match_paths "$cores" "$cert_path" "$key_path" || health_rc=$?
@@ -1496,27 +2052,18 @@ EOF_DEPLOY_CONFLICTS
     fi
   done
 
-  # Verify committed export files match enabled protocol categories
   local exp_ok='yes'
   if [ "$has_sub_uri" = 'yes' ]; then
-    if [ ! -s "${AGSBX_DIR_EXPORT}/jh.txt" ] || [ -L "${AGSBX_DIR_EXPORT}/jh.txt" ]; then
-      exp_ok='no'
-    fi
+    [ -s "${AGSBX_DIR_EXPORT}/jh.txt" ] && [ ! -L "${AGSBX_DIR_EXPORT}/jh.txt" ] || exp_ok='no'
   fi
   if [ "$has_xdns" = 'yes' ]; then
-    if [ ! -s "${AGSBX_DIR_EXPORT}/xdns-client.json" ] || [ -L "${AGSBX_DIR_EXPORT}/xdns-client.json" ]; then
-      exp_ok='no'
-    fi
+    [ -s "${AGSBX_DIR_EXPORT}/xdns-client.json" ] && [ ! -L "${AGSBX_DIR_EXPORT}/xdns-client.json" ] || exp_ok='no'
   fi
   if [ "$has_xicmp" = 'yes' ]; then
-    if [ ! -s "${AGSBX_DIR_EXPORT}/xicmp-client.json" ] || [ -L "${AGSBX_DIR_EXPORT}/xicmp-client.json" ]; then
-      exp_ok='no'
-    fi
+    [ -s "${AGSBX_DIR_EXPORT}/xicmp-client.json" ] && [ ! -L "${AGSBX_DIR_EXPORT}/xicmp-client.json" ] || exp_ok='no'
   fi
   if [ "$has_xdrive" = 'yes' ]; then
-    if [ ! -s "${AGSBX_DIR_EXPORT}/xdrive-client.json" ] || [ -L "${AGSBX_DIR_EXPORT}/xdrive-client.json" ]; then
-      exp_ok='no'
-    fi
+    [ -s "${AGSBX_DIR_EXPORT}/xdrive-client.json" ] && [ ! -L "${AGSBX_DIR_EXPORT}/xdrive-client.json" ] || exp_ok='no'
   fi
 
   if [ "$health_ok" != 'yes' ] || [ "$exp_ok" != 'yes' ]; then
@@ -1563,7 +2110,8 @@ agsbx_engine_service_ctl() {
   local action="${1:-}"
   local target="${2:-all}"
   local we_acquired_lock='no' lock_rc=0 takeover_st=''
-  local deployed_cores='' targets='' core act_rc=0 fail_rc=0 val_fn=''
+  local deployed_cores='' targets='' ordered='' core act_rc=0 fail_rc=0 val_fn='' br_rc=0
+  local argo_restarted='no'
 
   case "$action" in
     start|stop|restart|reload) ;;
@@ -1616,30 +2164,96 @@ agsbx_engine_service_ctl() {
     esac
   fi
 
-  for core in $targets; do
+  # Order multi-core start/restart so singbox bridge comes up first and cloudflared comes up last
+  if [ "$action" = 'stop' ]; then
+    for core in cloudflared xray caddy mita sub_httpd singbox; do
+      case " ${targets} " in *" ${core} "*) ordered="${ordered}${ordered:+ }${core}" ;; esac
+    done
+  else
+    for core in singbox xray caddy mita sub_httpd cloudflared; do
+      case " ${targets} " in *" ${core} "*) ordered="${ordered}${ordered:+ }${core}" ;; esac
+    done
+  fi
+  [ -n "$ordered" ] || ordered="$targets"
+
+  for core in $ordered; do
     act_rc=0
+
+    # #36 fail-closed bridge dependency check before starting/restarting dependent cores
+    if [ "$action" = 'start' ] || [ "$action" = 'restart' ]; then
+      if declare -F agsbx_sec_check_bridge_state >/dev/null 2>&1; then
+        case "$core" in
+          xray|mita|caddy)
+            local sec_src="$core"
+            [ "$core" = 'caddy' ] && sec_src='naive'
+            br_rc=0
+            agsbx_sec_check_bridge_state "$sec_src" "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_SECRETS}" || br_rc=$?
+            if [ "$br_rc" -eq 2 ]; then
+              agsbx_log_err "refusing to ${action} ${core}: required secondary Sing-box bridge is corrupt or down (#36)"
+              fail_rc="${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+              continue
+            fi
+            ;;
+        esac
+      fi
+    fi
+
     case "$action" in
-      start)   agsbx_svc_start "$core"   || act_rc=$? ;;
-      stop)    agsbx_svc_stop "$core"    || act_rc=$? ;;
-      restart) agsbx_svc_restart "$core" || act_rc=$? ;;
-      reload)
-        if val_fn=$(agsbx_core_get_hook "$core" 'validate' 2>/dev/null); then
-          local cfg_rel bin_name
-          cfg_rel=$(agsbx_core_config_relpath "$core" 2>/dev/null) || cfg_rel=''
-          bin_name=$(agsbx_core_binary_name "$core" 2>/dev/null) || bin_name=''
-          if [ -n "$cfg_rel" ] && [ -n "$bin_name" ]; then
-            if [ "$core" = 'singbox' ]; then
-              "$val_fn" "${AGSBX_ROOT}/${cfg_rel}" "${AGSBX_DIR_BIN}/${bin_name}" "${AGSBX_DIR_SECRETS}" || act_rc=$?
-            else
-              "$val_fn" "${AGSBX_ROOT}/${cfg_rel}" "${AGSBX_DIR_BIN}/${bin_name}" || act_rc=$?
+      start)
+        if [ "$core" = 'mita' ]; then
+          agsbx_svc_start mita && agsbx_http_run_clean_env mita start >/dev/null 2>&1 8>&- 9>&- || act_rc=$?
+        else
+          agsbx_svc_start "$core" || act_rc=$?
+        fi
+        [ "$core" != 'cloudflared' ] || [ "$act_rc" -ne 0 ] || argo_restarted='yes'
+        ;;
+      stop)
+        if [ "$core" = 'mita' ]; then
+          agsbx_http_run_clean_env mita stop >/dev/null 2>&1 8>&- 9>&- || true
+          agsbx_svc_stop mita || act_rc=$?
+        else
+          agsbx_svc_stop "$core" || act_rc=$?
+        fi
+        ;;
+      restart)
+        if [ "$core" = 'mita' ]; then
+          agsbx_http_run_clean_env mita stop >/dev/null 2>&1 8>&- 9>&- || true
+          agsbx_svc_restart mita && agsbx_http_run_clean_env mita start >/dev/null 2>&1 8>&- 9>&- || act_rc=$?
+        else
+          if [ "$core" = 'cloudflared' ] && [ -f "${AGSBX_FILE_STATE_ARGO:-}" ] && [ ! -L "${AGSBX_FILE_STATE_ARGO:-}" ]; then
+            if agsbx_kv_load "${AGSBX_FILE_STATE_ARGO}" SVC_ARGO_CHK 'argo_state' 1 2>/dev/null \
+              && [ "$(agsbx_kv_get SVC_ARGO_CHK 'mode' 2>/dev/null)" = 'temporary' ] \
+              && [ ! -L "${AGSBX_DIR_LOGS}/cloudflared.log" ]; then
+              : > "${AGSBX_DIR_LOGS}/cloudflared.log"
             fi
           fi
+          agsbx_svc_restart "$core" || act_rc=$?
         fi
-        if [ "$act_rc" -eq 0 ]; then
-          if [ "$core" = 'xray' ] || [ "$core" = 'singbox' ]; then
-            agsbx_svc_restart "$core" || act_rc=$?
-          else
-            agsbx_svc_reload "$core" || act_rc=$?
+        [ "$core" != 'cloudflared' ] || [ "$act_rc" -ne 0 ] || argo_restarted='yes'
+        ;;
+      reload)
+        if [ "$core" = 'mita' ]; then
+          agsbx_core_mita_reload "${AGSBX_DIR_CONFIG}/mita.json" || act_rc=$?
+        else
+          if val_fn=$(agsbx_core_get_hook "$core" 'validate' 2>/dev/null); then
+            local cfg_rel bin_name
+            cfg_rel=$(agsbx_core_config_relpath "$core" 2>/dev/null) || cfg_rel=''
+            bin_name=$(agsbx_core_binary_name "$core" 2>/dev/null) || bin_name=''
+            if [ -n "$cfg_rel" ] && [ -n "$bin_name" ]; then
+              if [ "$core" = 'singbox' ]; then
+                "$val_fn" "${AGSBX_ROOT}/${cfg_rel}" "${AGSBX_DIR_BIN}/${bin_name}" "${AGSBX_DIR_SECRETS}" || act_rc=$?
+              else
+                "$val_fn" "${AGSBX_ROOT}/${cfg_rel}" "${AGSBX_DIR_BIN}/${bin_name}" || act_rc=$?
+              fi
+            fi
+          fi
+          if [ "$act_rc" -eq 0 ]; then
+            if [ "$core" = 'xray' ] || [ "$core" = 'singbox' ] || [ "$core" = 'cloudflared' ]; then
+              agsbx_svc_restart "$core" || act_rc=$?
+              [ "$core" != 'cloudflared' ] || [ "$act_rc" -ne 0 ] || argo_restarted='yes'
+            else
+              agsbx_svc_reload "$core" || act_rc=$?
+            fi
           fi
         fi
         ;;
@@ -1649,6 +2263,16 @@ agsbx_engine_service_ctl() {
       agsbx_log_err "service ${action} failed for ${core} (rc=${act_rc})"
     fi
   done
+
+  # R3-19: Refresh persisted temporary Argo trycloudflare domain & jh.txt after cloudflared start/restart
+  if [ "$argo_restarted" = 'yes' ] && declare -F agsbx_argo_sync_temp_domain >/dev/null 2>&1; then
+    local sync_rc=0
+    agsbx_argo_sync_temp_domain || sync_rc=$?
+    if [ "$sync_rc" -ne 0 ]; then
+      agsbx_log_err "temporary Argo domain sync failed after ${action} (rc=${sync_rc}) (R3-19)"
+      [ "$fail_rc" -ne 0 ] || fail_rc="$sync_rc"
+    fi
+  fi
 
   agsbx_summary_print_redacted "${action}:${target}" || true
 

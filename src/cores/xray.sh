@@ -456,7 +456,7 @@ _agsbx_xray_load_render_profile() {
 # Args:
 #   $1=dest_json, $2=secrets_dir(opt), $3=listen_override(opt), $4=strategy_override(opt),
 #   $5=xray_bin(opt for R3-17/XDRIVE), $6=tpaths_kv(opt), $7=certs_dir(opt),
-#   $8=certs_active_kv(opt), $9=xdrive_client_out(opt)
+#   $8=certs_active_kv(opt), $9=xdrive_client_out(opt), $10=sec_state_dir(opt), $11=warp_kv(opt)
 agsbx_core_xray_render() {
   local IFS=$' \t\n'
   local dest_json="${1:-}"
@@ -468,6 +468,8 @@ agsbx_core_xray_render() {
   local certs_dir="${7:-${AGSBX_DIR_CERTS:-}}"
   local certs_active_kv="${8:-}"
   local xdrive_client_out="${9:-}"
+  local sec_state_dir="${10:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local warp_kv="${11:-${secrets_dir}/warp.kv}"
 
   local selected p resolved xray_protos='' unsupported=''
   local need_uuid='no' need_reality='no' need_vlessenc='no' need_socks='no'
@@ -1150,6 +1152,88 @@ ${ib}"
     fi
   done
 
+  # P4: Resolve optional secondary proxy & WARP outbounds / routing rules
+  local sec_out_json='' sec_rules_json='' warp_rule='' xr_warp_used='no'
+  local xr_w_pri='direct' xr_w_fb='direct' xr_w_cidr='"::/0", "0.0.0.0/0"' xr_w_strat='ForceIPv6v4'
+  local warp_out_json='' extra_outs='' rules_json=''
+  if [ -n "$sec_state_dir" ] && [ -f "${sec_state_dir}/index.kv" ] && declare -F agsbx_sec_render_xray_outbounds >/dev/null 2>&1; then
+    sec_out_json=$(agsbx_sec_render_xray_outbounds "$sec_state_dir" "$secrets_dir") || return $?
+    sec_rules_json=$(agsbx_sec_render_xray_rules "$sec_state_dir") || return $?
+  fi
+
+  warp_rule=$(agsbx_kv_get SPEC 'warp.rule' 2>/dev/null) || warp_rule=''
+  if [ -n "$warp_rule" ] && declare -F agsbx_warp_resolve_rule >/dev/null 2>&1; then
+    agsbx_warp_resolve_rule "$warp_rule" XRAY_RENDER_WARP || return $?
+    _agsbx_kv_get_into XRAY_RENDER_WARP 'xr_used' xr_warp_used || xr_warp_used='no'
+    _agsbx_kv_get_into XRAY_RENDER_WARP 'xr_primary' xr_w_pri || xr_w_pri='direct'
+    _agsbx_kv_get_into XRAY_RENDER_WARP 'xr_fallback' xr_w_fb || xr_w_fb='direct'
+    _agsbx_kv_get_into XRAY_RENDER_WARP 'xr_cidr_json' xr_w_cidr || xr_w_cidr='"::/0", "0.0.0.0/0"'
+    _agsbx_kv_get_into XRAY_RENDER_WARP 'xr_warp_strategy' xr_w_strat || xr_w_strat='ForceIPv6v4'
+    if [ "$xr_warp_used" = 'yes' ]; then
+      warp_out_json=$(agsbx_warp_render_xray_outbounds "$warp_kv" "$xr_w_strat") || return $?
+    fi
+  fi
+
+  if [ "$has_sopt" = 'yes' ]; then
+    extra_outs="    {\"protocol\": \"blackhole\", \"tag\": \"landing-reject\"}"
+    if [ "$xr_w_pri" = 'direct' ] || [ "$xr_w_fb" = 'direct' ]; then
+      extra_outs="${extra_outs},
+    {\"protocol\": \"loopback\", \"tag\": \"landing-resolve-direct\", \"targetStrategy\": \"${e_strat}\", \"settings\": {\"inboundTag\": \"landing-resolved-direct\"}}"
+    fi
+    if [ "$xr_w_pri" = 'warp-out' ] || [ "$xr_w_fb" = 'warp-out' ]; then
+      local e_wstrat=''
+      e_wstrat=$(agsbx_json_escape_str "$xr_w_strat") || return 1
+      extra_outs="${extra_outs},
+    {\"protocol\": \"loopback\", \"tag\": \"landing-resolve-warp-out\", \"targetStrategy\": \"${e_wstrat}\", \"settings\": {\"inboundTag\": \"landing-resolved-warp-out\"}}"
+    fi
+  fi
+  if [ -n "$warp_out_json" ]; then
+    extra_outs="${extra_outs}${extra_outs:+,
+}${warp_out_json}"
+  fi
+  if [ -n "$sec_out_json" ]; then
+    extra_outs="${extra_outs}${extra_outs:+,
+}${sec_out_json}"
+  fi
+
+  if [ -n "$sec_rules_json" ]; then
+    rules_json="$sec_rules_json"
+  fi
+  if [ "$has_sopt" = 'yes' ]; then
+    local lr_tags='"landing-resolved-direct"'
+    if [ "$xr_warp_used" = 'yes' ]; then
+      lr_tags='"landing-resolved-direct", "landing-resolved-warp-out"'
+    fi
+    rules_json="${rules_json}${rules_json:+,
+}      {\"type\": \"field\", \"inboundTag\": [${lr_tags}], \"ip\": [${landing_private_ips}], \"outboundTag\": \"landing-reject\"}"
+    if [ "$xr_w_pri" = 'direct' ] || [ "$xr_w_fb" = 'direct' ]; then
+      rules_json="${rules_json},
+      {\"type\": \"field\", \"inboundTag\": [\"landing-resolved-direct\"], \"outboundTag\": \"direct\"}"
+    fi
+    if [ "$xr_w_pri" = 'warp-out' ] || [ "$xr_w_fb" = 'warp-out' ]; then
+      rules_json="${rules_json},
+      {\"type\": \"field\", \"inboundTag\": [\"landing-resolved-warp-out\"], \"outboundTag\": \"warp-out\"}"
+    fi
+    if [ "$xr_warp_used" = 'yes' ] && [ "$xr_w_pri" != "$xr_w_fb" ]; then
+      rules_json="${rules_json},
+      {\"type\": \"field\", \"inboundTag\": [\"socks5-xr\"], \"ip\": [${xr_w_cidr}], \"network\": \"tcp,udp\", \"outboundTag\": \"landing-resolve-${xr_w_pri}\"},
+      {\"type\": \"field\", \"inboundTag\": [\"socks5-xr\"], \"network\": \"tcp,udp\", \"outboundTag\": \"landing-resolve-${xr_w_fb}\"}"
+    else
+      rules_json="${rules_json},
+      {\"type\": \"field\", \"inboundTag\": [\"socks5-xr\"], \"network\": \"tcp,udp\", \"outboundTag\": \"landing-resolve-${xr_w_pri}\"}"
+    fi
+  fi
+  if [ "$xr_warp_used" = 'yes' ]; then
+    if [ "$xr_w_pri" != "$xr_w_fb" ]; then
+      rules_json="${rules_json}${rules_json:+,
+}      {\"type\": \"field\", \"ip\": [${xr_w_cidr}], \"network\": \"tcp,udp\", \"outboundTag\": \"${xr_w_pri}\"},
+      {\"type\": \"field\", \"network\": \"tcp,udp\", \"outboundTag\": \"${xr_w_fb}\"}"
+    else
+      rules_json="${rules_json}${rules_json:+,
+}      {\"type\": \"field\", \"network\": \"tcp,udp\", \"outboundTag\": \"${xr_w_pri}\"}"
+    fi
+  fi
+
   {
     printf '{\n'
     printf '  "log": {\n'
@@ -1174,45 +1258,17 @@ ${ib}"
     printf '        "domainStrategy": "%s"\n' "$e_strat"
     printf '      }\n'
     printf '    }'
-    if [ "$has_sopt" = 'yes' ]; then
-      printf ',\n'
-      printf '    {\n'
-      printf '      "protocol": "blackhole",\n'
-      printf '      "tag": "landing-reject"\n'
-      printf '    },\n'
-      printf '    {\n'
-      printf '      "protocol": "loopback",\n'
-      printf '      "tag": "landing-resolve-direct",\n'
-      printf '      "targetStrategy": "%s",\n' "$e_strat"
-      printf '      "settings": {\n'
-      printf '        "inboundTag": "landing-resolved-direct"\n'
-      printf '      }\n'
-      printf '    }\n'
+    if [ -n "$extra_outs" ]; then
+      printf ',\n%s\n' "$extra_outs"
     else
       printf '\n'
     fi
     printf '  ],\n'
     printf '  "routing": {\n'
     printf '    "domainStrategy": "IPOnDemand",\n'
-    if [ "$has_sopt" = 'yes' ]; then
+    if [ -n "$rules_json" ]; then
       printf '    "rules": [\n'
-      printf '      {\n'
-      printf '        "type": "field",\n'
-      printf '        "inboundTag": ["landing-resolved-direct"],\n'
-      printf '        "ip": [%s],\n' "$landing_private_ips"
-      printf '        "outboundTag": "landing-reject"\n'
-      printf '      },\n'
-      printf '      {\n'
-      printf '        "type": "field",\n'
-      printf '        "inboundTag": ["landing-resolved-direct"],\n'
-      printf '        "outboundTag": "direct"\n'
-      printf '      },\n'
-      printf '      {\n'
-      printf '        "type": "field",\n'
-      printf '        "inboundTag": ["socks5-xr"],\n'
-      printf '        "network": "tcp,udp",\n'
-      printf '        "outboundTag": "landing-resolve-direct"\n'
-      printf '      }\n'
+      printf '%s\n' "$rules_json"
       printf '    ]\n'
     else
       printf '    "rules": []\n'
@@ -1320,12 +1376,14 @@ agsbx_core_xray_validate() {
 
 # --- 4. Hook 3: health ---
 # Verifies active service + live MainPID + protocol-specific listeners (tcp, udp, tcp+udp for sopt, none for xicmp/xdrive)
-# Args: $1=plan_ns(opt, default PLAN), $2=selected_protos_override(opt)
+# Args: $1=plan_ns(opt, default PLAN), $2=selected_protos_override(opt), $3=sec_state_dir(opt), $4=sec_dir(opt)
 agsbx_core_xray_health() {
   local IFS=$' \t\n'
   local plan_ns="${1:-PLAN}"
   local protos="${2:-}"
-  local insp_rc=0 active_st main_pid starttime p resolved lcheck port listen_rc=0
+  local sec_state_dir="${3:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local sec_dir="${4:-${AGSBX_DIR_SECRETS:-}}"
+  local insp_rc=0 active_st main_pid starttime p resolved lcheck port listen_rc=0 br_rc=0
 
   agsbx_svc_inspect xray XRAY_HEALTH_SVC || insp_rc=$?
   if [ "$insp_rc" -ne 0 ]; then
@@ -1400,6 +1458,16 @@ agsbx_core_xray_health() {
         ;;
     esac
   done
+
+  # #36: Fail closed if Xray depends on a Sing-box secondary bridge that is corrupt or down
+  if [ -n "$sec_state_dir" ] && declare -F agsbx_sec_check_bridge_state >/dev/null 2>&1; then
+    br_rc=0
+    agsbx_sec_check_bridge_state xray "$sec_state_dir" "$sec_dir" || br_rc=$?
+    if [ "$br_rc" -eq 2 ]; then
+      agsbx_log_err "xray health check failed: secondary Sing-box bridge missing, corrupt, or down (#36)"
+      return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+    fi
+  fi
   return 0
 }
 
@@ -1463,10 +1531,10 @@ agsbx_core_xray_export() {
   local certs_active_kv="${8:-}"
   local deploy_ns="${9:-}"
 
-  local port uuid pub sid sni enkey tpath cdnym='' argo_dom='' hop_range=''
+  local port uuid pub sid sni enkey tpath cdnym='' argo_dom='' argo_target='' hop_range=''
   local cert_mode='' cert_sni='' cert_hash='' socks_user='' socks_pass=''
   local prof_file='' cmode='auto' has_fm='no' ex_uri='' fm_uri='' opt_qs=''
-  local bracketed_host q_uuid q_enc q_sni q_pbk q_sid q_path q_name q_host q_user q_pass q_cdn_name
+  local bracketed_host q_uuid q_enc q_sni q_pbk q_sid q_path q_name q_host q_user q_pass q_cdn_name q_argo_name
   local mport_qs='' b64_vm endpoint cert_rc=0
 
   if ! agsbx_valid_host_or_ip "$host_addr"; then
@@ -1492,10 +1560,12 @@ agsbx_core_xray_export() {
   if [ -n "$deploy_ns" ]; then
     cdnym=$(agsbx_kv_get "$deploy_ns" 'cdn_domain' 2>/dev/null) || cdnym=''
     argo_dom=$(agsbx_kv_get "$deploy_ns" 'argo_domain' 2>/dev/null) || argo_dom=''
+    argo_target=$(agsbx_kv_get "$deploy_ns" 'argo_target' 2>/dev/null) || argo_target=''
     hop_range=$(agsbx_kv_get "$deploy_ns" 'hop_xhypt' 2>/dev/null) || hop_range=''
   else
     cdnym=$(agsbx_kv_get SPEC 'cdn.domain' 2>/dev/null) || cdnym=''
     argo_dom=$(agsbx_kv_get SPEC 'argo.domain' 2>/dev/null) || argo_dom=''
+    argo_target=$(agsbx_kv_get SPEC 'argo.target' 2>/dev/null) || argo_target=''
     hop_range=$(agsbx_kv_get SPEC 'hop.xhypt.range' 2>/dev/null) || hop_range=''
   fi
 
@@ -1604,6 +1674,12 @@ agsbx_core_xray_export() {
         printf 'vless://%s@icook.hk:%s?encryption=%s&flow=xtls-rprx-vision&type=ws&host=%s&path=%s#%s\n' \
           "$q_uuid" "$port" "$q_enc" "$q_host" "$q_path" "$q_cdn_name"
       fi
+      if [ "$argo_target" = 'vwpt' ] && [ "$has_fm" != 'yes' ] && [ -n "$argo_dom" ] && agsbx_valid_domain "$argo_dom"; then
+        q_host=$(agsbx_enc_uri_component "$argo_dom") || return 1
+        q_argo_name=$(agsbx_enc_uri_component "${node_name}-argo-443") || return 1
+        printf 'vless://%s@icook.hk:443?encryption=%s&flow=xtls-rprx-vision&security=tls&sni=%s&type=ws&host=%s&path=%s#%s\n' \
+          "$q_uuid" "$q_enc" "$q_host" "$q_host" "$q_path" "$q_argo_name"
+      fi
       return 0
       ;;
     xvcdnpt)
@@ -1653,6 +1729,12 @@ agsbx_core_xray_export() {
         printf 'vmess://%s\n' "$b64_vm"
         if [ -n "$cdnym" ] && agsbx_valid_domain "$cdnym"; then
           b64_vm=$(_agsbx_xray_vmess_b64_payload "${node_name}-cdn" 'icook.hk' "$port" "$uuid" "$cdnym" "$tpath" '' '') || return 3
+          printf 'vmess://%s\n' "$b64_vm"
+        fi
+        if [ "$argo_target" = 'vmpt' ] && [ -n "$argo_dom" ] && agsbx_valid_domain "$argo_dom"; then
+          b64_vm=$(_agsbx_xray_vmess_b64_payload "${node_name}-argo-443" 'icook.hk' '443' "$uuid" "$argo_dom" "$tpath" 'tls' "$argo_dom") || return 3
+          printf 'vmess://%s\n' "$b64_vm"
+          b64_vm=$(_agsbx_xray_vmess_b64_payload "${node_name}-argo-80" 'icook.hk' '80' "$uuid" "$argo_dom" "$tpath" '' '') || return 3
           printf 'vmess://%s\n' "$b64_vm"
         fi
       fi

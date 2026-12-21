@@ -132,3 +132,71 @@ agsbx_enc_uri_component() {
     }
   '
 }
+
+# Portable RFC 3986 percent-decoder (rejects malformed %XX and %00 NUL; mawk/gawk/BusyBox safe)
+agsbx_dec_uri_component() {
+  local raw="${1:-}"
+  printf '%sx' "$raw" | LC_ALL=C awk '
+    BEGIN {
+      hex_l = "0123456789abcdef"
+      hex_u = "0123456789ABCDEF"
+      for (i = 0; i < 16; i++) {
+        hv[substr(hex_l, i + 1, 1)] = i
+        hv[substr(hex_u, i + 1, 1)] = i
+      }
+    }
+    {
+      if (NR > 1) s = s "\n"
+      s = s $0
+    }
+    END {
+      s = substr(s, 1, length(s) - 1)
+      n = length(s)
+      out = ""
+      i = 1
+      while (i <= n) {
+        c = substr(s, i, 1)
+        if (c == "%") {
+          if (i + 2 > n) exit 1
+          h1 = substr(s, i + 1, 1)
+          h2 = substr(s, i + 2, 1)
+          if (!(h1 in hv) || !(h2 in hv)) exit 1
+          code = hv[h1] * 16 + hv[h2]
+          if (code == 0) exit 1
+          out = out sprintf("%c", code)
+          i += 3
+        } else {
+          out = out c
+          i += 1
+        }
+      }
+      printf "%s", out
+    }
+  '
+}
+
+# Lossless Base64 / Base64URL decoder (reads $1 when given, else stdin; auto-pads '=' and normalizes -/_ -> +/)
+agsbx_dec_b64_compat() {
+  local raw='' cleaned='' rem=0
+  local re='^[A-Za-z0-9+/]*={0,2}$'
+  _agsbx_probe_base64_dec_flag || return 1
+  if [ "$#" -ge 1 ]; then
+    cleaned=$(printf '%s' "${1:-}" | LC_ALL=C tr -d ' \t\r\n' | LC_ALL=C tr '_-' '/+') || return 1
+  else
+    cleaned=$(LC_ALL=C tr -d ' \t\r\n' | LC_ALL=C tr '_-' '/+') || return 1
+  fi
+  if [ -z "$cleaned" ]; then
+    return 0
+  fi
+  rem=$(( ${#cleaned} % 4 ))
+  case "$rem" in
+    0) ;;
+    2) cleaned="${cleaned}==" ;;
+    3) cleaned="${cleaned}=" ;;
+    *) return 1 ;;
+  esac
+  if ! [[ "$cleaned" =~ $re ]]; then
+    return 1
+  fi
+  printf '%s' "$cleaned" | base64 "$_AGSBX_BASE64_DEC_FLAG"
+}

@@ -242,7 +242,7 @@ _agsbx_singbox_validate_hy2_obfs() {
 # Args:
 #   $1=dest_json, $2=secrets_dir(opt), $3=listen_override(opt), $4=strategy_override(opt),
 #   $5=sb_bin(opt for version-aware DNS syntax), $6=tpaths_kv(opt), $7=certs_dir(opt),
-#   $8=certs_active_kv(opt)
+#   $8=certs_active_kv(opt), $9=sec_state_dir(opt), $10=warp_kv(opt)
 agsbx_core_singbox_render() {
   local IFS=$' \t\n'
   local dest_json="${1:-}"
@@ -253,6 +253,8 @@ agsbx_core_singbox_render() {
   local tpaths_kv="${6:-${AGSBX_FILE_STATE_PATHS:-}}"
   local certs_dir="${7:-${AGSBX_DIR_CERTS:-}}"
   local certs_active_kv="${8:-}"
+  local sec_state_dir="${9:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local warp_kv="${10:-${secrets_dir}/warp.kv}"
 
   local selected p resolved sb_protos='' unsupported=''
   local need_uuid='no' need_obfs='no' need_reality='no' need_ss='no' need_socks='no'
@@ -307,8 +309,13 @@ agsbx_core_singbox_render() {
     agsbx_log_err "unsupported sing-box protocol(s): ${unsupported}"
     return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
   fi
-  if [ -z "$sb_protos" ]; then
-    agsbx_log_err "no enabled sing-box protocols in SPEC to render"
+
+  local sec_ib_json='' sec_out_json='' sec_ep_json='' sec_rules_json='' sec_needs_dns='no'
+  if [ -n "$sec_state_dir" ] && [ -f "${sec_state_dir}/index.kv" ] && declare -F agsbx_sec_render_singbox_inbounds >/dev/null 2>&1; then
+    sec_ib_json=$(agsbx_sec_render_singbox_inbounds "$sec_state_dir" "$secrets_dir") || return $?
+  fi
+  if [ -z "$sb_protos" ] && [ -z "$sec_ib_json" ]; then
+    agsbx_log_err "no enabled sing-box protocols or secondary bridges in SPEC to render"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
 
@@ -618,6 +625,48 @@ ${ib}"
     fi
   done
 
+  if [ -n "$sec_ib_json" ]; then
+    if [ "$first_ib" -eq 1 ]; then
+      inbounds_json="$sec_ib_json"
+      first_ib=0
+    else
+      inbounds_json="${inbounds_json},
+${sec_ib_json}"
+    fi
+  fi
+
+  # P4: Resolve optional secondary proxy outbounds/endpoints/rules & WARP endpoint/rules
+  local warp_rule='' sb_warp_used='no' sb_w_pri='direct' sb_w_fb='direct' sb_w_cidr='"::/0", "0.0.0.0/0"'
+  local warp_ep_json='' endpoints_json=''
+  if [ -n "$sec_state_dir" ] && [ -f "${sec_state_dir}/index.kv" ] && declare -F agsbx_sec_render_singbox_outbounds >/dev/null 2>&1; then
+    sec_out_json=$(agsbx_sec_render_singbox_outbounds "$sec_state_dir" "$domain_strategy") || return $?
+    sec_ep_json=$(agsbx_sec_render_singbox_endpoints "$sec_state_dir" "$domain_strategy") || return $?
+    sec_rules_json=$(agsbx_sec_render_singbox_rules "$sec_state_dir" "$domain_strategy") || return $?
+    if agsbx_sec_singbox_needs_dns "$sec_state_dir"; then
+      sec_needs_dns='yes'
+    fi
+  fi
+
+  warp_rule=$(agsbx_kv_get SPEC 'warp.rule' 2>/dev/null) || warp_rule=''
+  if [ -n "$warp_rule" ] && declare -F agsbx_warp_resolve_rule >/dev/null 2>&1; then
+    agsbx_warp_resolve_rule "$warp_rule" SB_RENDER_WARP || return $?
+    _agsbx_kv_get_into SB_RENDER_WARP 'sb_used' sb_warp_used || sb_warp_used='no'
+    _agsbx_kv_get_into SB_RENDER_WARP 'sb_primary' sb_w_pri || sb_w_pri='direct'
+    _agsbx_kv_get_into SB_RENDER_WARP 'sb_fallback' sb_w_fb || sb_w_fb='direct'
+    _agsbx_kv_get_into SB_RENDER_WARP 'sb_cidr_json' sb_w_cidr || sb_w_cidr='"::/0", "0.0.0.0/0"'
+    if [ "$sb_warp_used" = 'yes' ]; then
+      warp_ep_json=$(agsbx_warp_render_singbox_endpoint "$warp_kv") || return $?
+    fi
+  fi
+
+  if [ -n "$warp_ep_json" ]; then
+    endpoints_json="$warp_ep_json"
+  fi
+  if [ -n "$sec_ep_json" ]; then
+    endpoints_json="${endpoints_json}${endpoints_json:+,
+}${sec_ep_json}"
+  fi
+
   {
     printf '{\n'
     printf '  "log": {\n'
@@ -632,8 +681,18 @@ ${ib}"
     printf '    {\n'
     printf '      "type": "direct",\n'
     printf '      "tag": "direct"\n'
-    printf '    }\n'
+    printf '    }'
+    if [ -n "$sec_out_json" ]; then
+      printf ',\n%s\n' "$sec_out_json"
+    else
+      printf '\n'
+    fi
     printf '  ],\n'
+    if [ -n "$endpoints_json" ]; then
+      printf '  "endpoints": [\n'
+      printf '%s\n' "$endpoints_json"
+      printf '  ],\n'
+    fi
     if [ -n "$landing_tags" ]; then
       printf '  "dns": {\n'
       printf '    "servers": [\n'
@@ -651,18 +710,33 @@ ${ib}"
       printf '    ],\n'
       printf '    "final": "local-dns"%s\n' "$dns_cache_fields"
       printf '  },\n'
+    elif [ "$sec_needs_dns" = 'yes' ]; then
+      printf '  "dns": {\n'
+      printf '    "servers": [\n'
+      printf '      {"type": "local", "tag": "local-dns"}\n'
+      printf '    ],\n'
+      printf '    "final": "local-dns"%s\n' "$dns_cache_fields"
+      printf '  },\n'
     fi
     printf '  "route": {\n'
-    if [ -n "$landing_tags" ]; then
+    if [ -n "$landing_tags" ] || [ "$sec_needs_dns" = 'yes' ]; then
       printf '    "default_domain_resolver": "local-dns",\n'
     fi
     printf '    "rules": [\n'
     printf '      {"action": "sniff"},\n'
+    if [ -n "$sec_rules_json" ]; then
+      printf '%s,\n' "$sec_rules_json"
+    fi
     printf '      {"action": "resolve", "strategy": "%s"},\n' "$e_strat"
     if [ -n "$landing_tags" ]; then
       printf '      {"inbound": [%s], "ip_cidr": [%s], "action": "reject"},\n' "$landing_tags" "$landing_private_ips"
     fi
-    printf '      {"action": "route", "outbound": "direct"}\n'
+    if [ "$sb_warp_used" = 'yes' ] && [ "$sb_w_pri" != "$sb_w_fb" ]; then
+      printf '      {"ip_cidr": [%s], "action": "route", "outbound": "%s"},\n' "$sb_w_cidr" "$sb_w_pri"
+      printf '      {"action": "route", "outbound": "%s"}\n' "$sb_w_fb"
+    else
+      printf '      {"action": "route", "outbound": "%s"}\n' "$sb_w_pri"
+    fi
     printf '    ]\n'
     printf '  }\n'
     printf '}\n'
@@ -734,12 +808,14 @@ agsbx_core_singbox_validate() {
 # --- 4. Hook 3: health ---
 # Verifies active service + live MainPID + protocol-specific listeners:
 # udp (shypt/tupt), tcp (anpt/arpt/vmpt), tcp+udp (sspt), TCP-only on sing-box (sopt).
-# Args: $1=plan_ns(opt, default PLAN), $2=selected_protos_override(opt)
+# Args: $1=plan_ns(opt, default PLAN), $2=selected_protos_override(opt), $3=sec_state_dir(opt), $4=sec_dir(opt)
 agsbx_core_singbox_health() {
   local IFS=$' \t\n'
   local plan_ns="${1:-PLAN}"
   local protos="${2:-}"
-  local insp_rc=0 active_st main_pid starttime p resolved lcheck port listen_rc=0
+  local sec_state_dir="${3:-${AGSBX_DIR_STATE_SECONDARY:-}}"
+  local sec_dir="${4:-${AGSBX_DIR_SECRETS:-}}"
+  local insp_rc=0 active_st main_pid starttime p resolved lcheck port listen_rc=0 br_rc=0 br_ports='' bp=''
 
   agsbx_svc_inspect singbox SB_HEALTH_SVC || insp_rc=$?
   if [ "$insp_rc" -ne 0 ]; then
@@ -807,6 +883,26 @@ agsbx_core_singbox_health() {
         ;;
     esac
   done
+
+  # Verify all active loopback secondary bridge/sidecar TCP ports owned by Sing-box (#36)
+  if [ -n "$sec_state_dir" ] && declare -F agsbx_sec_bridge_requirement >/dev/null 2>&1; then
+    br_rc=0
+    agsbx_sec_bridge_requirement any "$sec_state_dir" "$sec_dir" || br_rc=$?
+    if [ "$br_rc" -eq 2 ]; then
+      agsbx_log_err "singbox health check failed: corrupt secondary bridge state (#36)"
+      return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+    elif [ "$br_rc" -eq 0 ]; then
+      br_ports=$(agsbx_sec_list_bridge_ports any "$sec_state_dir") || return 1
+      for bp in $br_ports; do
+        listen_rc=0
+        agsbx_sys_pid_listens_port "$main_pid" tcp "$bp" || listen_rc=$?
+        if [ "$listen_rc" -ne 0 ]; then
+          agsbx_log_err "singbox health check failed: PID ${main_pid} not listening on bridge tcp/${bp} (#36)"
+          return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+        fi
+      done
+    fi
+  fi
   return 0
 }
 
@@ -870,7 +966,7 @@ agsbx_core_singbox_export() {
   local deploy_ns="${9:-}"
   local cfg_file="${10:-${AGSBX_DIR_CONFIG:-}/sing-box.json}"
 
-  local port uuid pub sid sni tpath cdnym='' hop_range=''
+  local port uuid pub sid sni tpath cdnym='' argo_dom='' argo_target='' hop_range=''
   local cert_mode='' cert_sni='' cert_hash='' cert_rc=0
   local obfs_pass='' obfs_qs='' eff_obfs_type='' eff_obfs_pass=''
   local tu_uuid='' tu_pass='' cfg_flat='' cfg_idx='' res jtype jval
@@ -893,9 +989,13 @@ agsbx_core_singbox_export() {
 
   if [ -n "$deploy_ns" ]; then
     cdnym=$(agsbx_kv_get "$deploy_ns" 'cdn_domain' 2>/dev/null) || cdnym=''
+    argo_dom=$(agsbx_kv_get "$deploy_ns" 'argo_domain' 2>/dev/null) || argo_dom=''
+    argo_target=$(agsbx_kv_get "$deploy_ns" 'argo_target' 2>/dev/null) || argo_target=''
     hop_range=$(agsbx_kv_get "$deploy_ns" 'hop_shypt' 2>/dev/null) || hop_range=''
   else
     cdnym=$(agsbx_kv_get SPEC 'cdn.domain' 2>/dev/null) || cdnym=''
+    argo_dom=$(agsbx_kv_get SPEC 'argo.domain' 2>/dev/null) || argo_dom=''
+    argo_target=$(agsbx_kv_get SPEC 'argo.target' 2>/dev/null) || argo_target=''
     hop_range=$(agsbx_kv_get SPEC 'hop.shypt.range' 2>/dev/null) || hop_range=''
   fi
 
@@ -1042,6 +1142,12 @@ agsbx_core_singbox_export() {
       printf 'vmess://%s\n' "$b64_vm"
       if [ -n "$cdnym" ] && agsbx_valid_domain "$cdnym"; then
         b64_vm=$(_agsbx_singbox_vmess_b64_payload "${node_name}-cdn" 'icook.hk' "$port" "$uuid" "$cdnym" "$tpath" '' '') || return 3
+        printf 'vmess://%s\n' "$b64_vm"
+      fi
+      if [ "$argo_target" = 'vmpt' ] && [ -n "$argo_dom" ] && agsbx_valid_domain "$argo_dom"; then
+        b64_vm=$(_agsbx_singbox_vmess_b64_payload "${node_name}-argo-443" 'icook.hk' '443' "$uuid" "$argo_dom" "$tpath" 'tls' "$argo_dom") || return 3
+        printf 'vmess://%s\n' "$b64_vm"
+        b64_vm=$(_agsbx_singbox_vmess_b64_payload "${node_name}-argo-80" 'icook.hk' '80' "$uuid" "$argo_dom" "$tpath" '' '') || return 3
         printf 'vmess://%s\n' "$b64_vm"
       fi
       return 0

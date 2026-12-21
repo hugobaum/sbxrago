@@ -492,3 +492,175 @@ agsbx_http_fetch_json() {
   local max_time="${4:-30}"
   agsbx_http_fetch_file "$url" "$dest" "$allow_csv" "$max_time" 'application/vnd.github+json'
 }
+
+# Hardened HTTPS JSON POST helper with strict host allowlist, HTTP 2xx enforcement,
+# clean environment (#12), and curl/wget fallback (used by WARP registration in S4.4).
+# Args: $1=url, $2=json_payload, $3=dest_abs_path, $4=allowed_hosts_csv, $5=max_time(opt), $6=user_agent(opt)
+# Returns: 0=HTTP 2xx, 1=4xx/write err, 2=bad input, 3=host/TLS blocked, 6=no client, 7=transient/5xx
+agsbx_http_post_json() {
+  local url="${1:-}"
+  local payload="${2:-}"
+  local dest="${3:-}"
+  local allow_csv="${4:-}"
+  local max_time="${5:-20}"
+  local ua="${6:-airgosbx-dev2/${AGSBX_SEMVER:-2.0.0}}"
+  local connect_t="${AGSBX_HTTP_CONNECT_TIMEOUT:-15}"
+  local re_pos='^[1-9][0-9]*$'
+  local re_code='^[0-9]{3}$'
+  local chk_rc=0 client parent tmp_out payload_file hdr_file http_code='' post_rc=0
+  local curl_args wget_args wget_help is_gnu='no'
+
+  AGSBX_HTTP_LAST_STATUS=''
+  AGSBX_HTTP_LAST_URL="$url"
+
+  if [ -z "$url" ] || [ -z "$payload" ] || [ -z "$dest" ] || [ -z "$allow_csv" ] || ! [[ "$max_time" =~ $re_pos ]]; then
+    return "${AGSBX_EXIT_INPUT_ERR:-2}"
+  fi
+  if ! agsbx_fs_is_safe_abs_path "$dest"; then
+    return "${AGSBX_EXIT_INPUT_ERR:-2}"
+  fi
+  case "$dest" in
+    */) return "${AGSBX_EXIT_INPUT_ERR:-2}" ;;
+  esac
+  if [ -L "$dest" ] || [ -d "$dest" ]; then
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+  parent="${dest%/*}"
+  [ -n "$parent" ] || parent='/'
+  if [ ! -d "$parent" ] || [ -L "$parent" ]; then
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  agsbx_http_check_url_allowed "$url" "$allow_csv" || chk_rc=$?
+  if [ "$chk_rc" -ne 0 ]; then
+    agsbx_log_err "rejected HTTPS POST URL (${chk_rc}): $(agsbx_redact_url "$url")"
+    return "$chk_rc"
+  fi
+
+  client=$(agsbx_http_detect_client) || {
+    agsbx_log_err "missing required HTTP client: curl or wget (D-3: install manually)"
+    return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+  }
+
+  tmp_out=$(mktemp "${parent}/.agsbx-post.XXXXXX") || return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+  payload_file=$(mktemp "${parent}/.agsbx-body.XXXXXX") || { rm -f -- "$tmp_out"; return "${AGSBX_EXIT_RUNTIME_ERR:-1}"; }
+  hdr_file=$(mktemp "${parent}/.agsbx-hdr.XXXXXX") || { rm -f -- "$tmp_out" "$payload_file"; return "${AGSBX_EXIT_RUNTIME_ERR:-1}"; }
+  if ! chmod 0600 -- "$tmp_out" "$payload_file" "$hdr_file" || ! printf '%s' "$payload" > "$payload_file"; then
+    rm -f -- "$tmp_out" "$payload_file" "$hdr_file"
+    return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+  fi
+
+  if [ "$client" = 'curl' ]; then
+    curl_args=(
+      curl -sS
+      --proto '=https'
+      --max-redirs 0
+      --connect-timeout "$connect_t"
+      --max-time "$max_time"
+      -A "$ua"
+      -H 'Content-Type: application/json'
+      --data-binary "@${payload_file}"
+      -D "$hdr_file"
+      -o "$tmp_out"
+      -w '%{http_code}'
+      -- "$url"
+    )
+    http_code=$(agsbx_http_run_clean_env "${curl_args[@]}" 2>/dev/null) || post_rc=$?
+    AGSBX_HTTP_LAST_STATUS="$http_code"
+    if [ "$post_rc" -ne 0 ]; then
+      rm -f -- "$tmp_out" "$payload_file" "$hdr_file"
+      if [ "$post_rc" -eq 60 ] || [ "$post_rc" -eq 51 ] || [ "$post_rc" -eq 77 ]; then
+        agsbx_log_err "HTTPS POST TLS verification failed (curl exit ${post_rc}): $(agsbx_redact_url "$url")"
+        return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+      fi
+      agsbx_log_err "HTTPS POST failed (curl exit ${post_rc}): $(agsbx_redact_url "$url")"
+      return "${AGSBX_EXIT_TEMPFAIL:-7}"
+    fi
+  else
+    wget_help=$(agsbx_http_run_clean_env wget --help 2>&1) || true
+    case "$wget_help" in
+      *'--https-only'*'post-file'*|*'post-file'*'--https-only'*) is_gnu='yes' ;;
+      *'--https-only'*)
+        case "$wget_help" in
+          *'--post-file'*|*'--post-data'*) is_gnu='yes' ;;
+        esac
+        ;;
+    esac
+    if [ "$is_gnu" = 'yes' ]; then
+      wget_args=(
+        wget -q -S
+        --https-only
+        --max-redirect=0
+        --timeout="$max_time"
+        --tries=1
+        -U "$ua"
+        --header='Content-Type: application/json'
+        --post-file="$payload_file"
+        -O "$tmp_out"
+        -- "$url"
+      )
+      agsbx_http_run_clean_env "${wget_args[@]}" 2>"$hdr_file" || post_rc=$?
+      http_code=$(LC_ALL=C awk '
+        /^[[:space:]]*HTTP\/[0-9.]+[[:space:]]+[0-9][0-9][0-9]/ { c = $2 }
+        END { if (c != "") print c }
+      ' "$hdr_file")
+      AGSBX_HTTP_LAST_STATUS="$http_code"
+    else
+      wget_args=(
+        wget -q -S -T "$max_time" -U "$ua"
+        --header='Content-Type: application/json'
+        --post-data="$payload"
+        -O "$tmp_out"
+        -- "$url"
+      )
+      if declare -F agsbx_proc_timeout_probe >/dev/null 2>&1 && agsbx_proc_timeout_probe; then
+        case "${_AGSBX_TIMEOUT_STYLE:-}" in
+          gnu_k)     wget_args=( timeout -k 3 "$max_time" "${wget_args[@]}" ) ;;
+          posix)     wget_args=( timeout "$max_time" "${wget_args[@]}" ) ;;
+          busybox_t) wget_args=( timeout -t "$max_time" "${wget_args[@]}" ) ;;
+        esac
+      fi
+      agsbx_http_run_clean_env "${wget_args[@]}" 2>"$hdr_file" || post_rc=$?
+      http_code=$(LC_ALL=C awk '
+        /^[[:space:]]*HTTP\/[0-9.]+[[:space:]]+[0-9][0-9][0-9]/ { c = $2 }
+        END { if (c != "") print c }
+      ' "$hdr_file")
+      if [ -z "$http_code" ] && [ "$post_rc" -eq 0 ]; then
+        http_code='200'
+      fi
+      AGSBX_HTTP_LAST_STATUS="$http_code"
+    fi
+  fi
+
+  rm -f -- "$payload_file" "$hdr_file"
+
+  if ! [[ "$http_code" =~ $re_code ]]; then
+    rm -f -- "$tmp_out"
+    agsbx_log_err "HTTPS POST returned invalid HTTP status (${http_code:-empty}): $(agsbx_redact_url "$url")"
+    return "${AGSBX_EXIT_TEMPFAIL:-7}"
+  fi
+
+  case "$http_code" in
+    2[0-9][0-9])
+      if [ "$post_rc" -ne 0 ]; then
+        rm -f -- "$tmp_out"
+        return "${AGSBX_EXIT_TEMPFAIL:-7}"
+      fi
+      if ! mv -f -- "$tmp_out" "$dest"; then
+        rm -f -- "$tmp_out"
+        return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+      fi
+      return 0
+      ;;
+    429|5[0-9][0-9])
+      rm -f -- "$tmp_out"
+      agsbx_log_err "HTTPS POST transient HTTP ${http_code}: $(agsbx_redact_url "$url")"
+      return "${AGSBX_EXIT_TEMPFAIL:-7}"
+      ;;
+    *)
+      rm -f -- "$tmp_out"
+      agsbx_log_err "HTTPS POST rejected with HTTP ${http_code}: $(agsbx_redact_url "$url")"
+      return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+      ;;
+  esac
+}

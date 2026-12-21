@@ -45,9 +45,9 @@ agsbx_export_resolve_host_addr() {
   local ippz_pref="${2:-}"
   local addr='' v4='' v6=''
 
-  addr=$(agsbx_kv_get "$deploy_ns" 'server_addr' 2>/dev/null) || addr=''
-  v4=$(agsbx_kv_get "$deploy_ns" 'server_ipv4' 2>/dev/null) || v4=''
-  v6=$(agsbx_kv_get "$deploy_ns" 'server_ipv6' 2>/dev/null) || v6=''
+  _agsbx_kv_get_into "$deploy_ns" 'server_addr' addr || addr=''
+  _agsbx_kv_get_into "$deploy_ns" 'server_ipv4' v4 || v4=''
+  _agsbx_kv_get_into "$deploy_ns" 'server_ipv6' v6 || v6=''
 
   case "$ippz_pref" in
     '')
@@ -120,7 +120,8 @@ agsbx_export_load_persisted() {
 # Args:
 #   $1=host_addr, $2=node_name, $3=secrets_dir, $4=ports_ns, $5=protos,
 #   $6=tpaths_kv(opt), $7=certs_dir(opt), $8=certs_active_kv(opt),
-#   $9=deploy_ns(opt), $10=sb_cfg_file(opt), $11=filter_mode(all|subscription, default all)
+#   $9=deploy_ns(opt), $10=sb_cfg_file(opt), $11=filter_mode(all|subscription, default all),
+#   $12=mita_state_kv(opt)
 agsbx_export_collect_nodes() {
   local IFS=$' \t\n'
   local host_addr="${1:-}"
@@ -134,6 +135,7 @@ agsbx_export_collect_nodes() {
   local deploy_ns="${9:-}"
   local sb_cfg_file="${10:-${AGSBX_DIR_CONFIG:-}/sing-box.json}"
   local filter_mode="${11:-all}"
+  local mita_state_kv="${12:-${AGSBX_FILE_STATE_MITA:-}}"
 
   local p core exp_fn exp_fmt is_sub port label uris_out uri_line row_idx row_label rc=0
 
@@ -155,11 +157,27 @@ agsbx_export_collect_nodes() {
       agsbx_log_err "export hook not registered for core '${core}'"
       return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
     }
-    port=$(agsbx_kv_get "$ports_ns" "port.${p}" 2>/dev/null) || port=''
+    _agsbx_kv_get_into "$ports_ns" "port.${p}" port || port=''
+    if [ -z "$port" ] && [ "$p" = 'mieru' ]; then
+      _agsbx_kv_get_into "$ports_ns" 'range.mieru' port || port=''
+    fi
+    if [ -z "$port" ] && [ "$p" = 'naive' ]; then
+      port='443'
+    fi
     label="${node_name}-${p}"
     rc=0
-    uris_out=$("$exp_fn" "$host_addr" "$label" "$secrets_dir" "$ports_ns" "$p" \
-      "$tpaths_kv" "$certs_dir" "$certs_active_kv" "$deploy_ns" "$sb_cfg_file") || rc=$?
+    case "$core" in
+      caddy)
+        uris_out=$("$exp_fn" "$host_addr" "$label" "$secrets_dir") || rc=$?
+        ;;
+      mita)
+        uris_out=$("$exp_fn" "$host_addr" "$label" "$secrets_dir" "$mita_state_kv") || rc=$?
+        ;;
+      *)
+        uris_out=$("$exp_fn" "$host_addr" "$label" "$secrets_dir" "$ports_ns" "$p" \
+          "$tpaths_kv" "$certs_dir" "$certs_active_kv" "$deploy_ns" "$sb_cfg_file") || rc=$?
+        ;;
+    esac
     if [ "$rc" -ne 0 ] || [ -z "$uris_out" ]; then
       agsbx_log_err "failed exporting node for protocol '${p}' (core=${core}, rc=${rc})"
       return "${rc:-1}"
@@ -169,10 +187,21 @@ agsbx_export_collect_nodes() {
     while IFS= read -r uri_line; do
       [ -n "$uri_line" ] || continue
       row_idx=$(( row_idx + 1 ))
-      if [ "$row_idx" -eq 1 ]; then
+      if [ "$p" = 'naive' ]; then
+        case "$row_idx" in
+          1) row_label="${label}-h2" ;;
+          2) row_label="${label}-h3" ;;
+          3) row_label="${label}-sr-h2" ;;
+          4) row_label="${label}-sr-h3" ;;
+          *) row_label="${label}-${row_idx}" ;;
+        esac
+      elif [ "$row_idx" -eq 1 ]; then
         row_label="$label"
       else
-        row_label="${label}-cdn"
+        case "$uri_line" in
+          *-argo-*) row_label="${label}-argo" ;;
+          *)        row_label="${label}-cdn" ;;
+        esac
       fi
       printf '%s\t%s\t%s\t%s\t%s\n' "$p" "$core" "${port:-0}" "$row_label" "$uri_line"
     done <<EOF_CORE_URIS
@@ -197,11 +226,12 @@ agsbx_export_render_jh_file() {
   local certs_active_kv="${9:-}"
   local deploy_ns="${10:-}"
   local sb_cfg_file="${11:-${AGSBX_DIR_CONFIG:-}/sing-box.json}"
+  local mita_state_kv="${12:-${AGSBX_FILE_STATE_MITA:-}}"
   local nodes p core port label uri uris=''
 
   [ -n "$dest_file" ] || return "${AGSBX_EXIT_INPUT_ERR:-2}"
   nodes=$(agsbx_export_collect_nodes "$host_addr" "$node_name" "$secrets_dir" "$ports_ns" "$protos" \
-    "$tpaths_kv" "$certs_dir" "$certs_active_kv" "$deploy_ns" "$sb_cfg_file" 'subscription') || return $?
+    "$tpaths_kv" "$certs_dir" "$certs_active_kv" "$deploy_ns" "$sb_cfg_file" 'subscription' "$mita_state_kv") || return $?
 
   while IFS=$'\t' read -r p core port label uri; do
     [ -n "$uri" ] || continue
@@ -222,6 +252,23 @@ EOF_JH_NODES
   printf '%s\n' "$uris" | agsbx_fs_atomic_write_file "$dest_file" 0600
 }
 
+# Re-render committed export/jh.txt from committed state files (used by R3-19 Argo temp domain sync)
+agsbx_export_refresh_committed() {
+  local host_addr='' node_name='' protos=''
+  agsbx_export_load_persisted EXP_REF_INST EXP_REF_DEPLOY EXP_REF_PORTS || return $?
+  host_addr=$(agsbx_export_resolve_host_addr EXP_REF_DEPLOY '') || return $?
+  _agsbx_kv_get_into EXP_REF_DEPLOY 'node_name' node_name || node_name='Airgosbx'
+  _agsbx_kv_get_into EXP_REF_DEPLOY 'protocols' protos || protos=''
+  if agsbx_export_has_subscription_protos "$protos"; then
+    agsbx_export_render_jh_file "${AGSBX_DIR_EXPORT:?}/jh.txt" "$host_addr" "$node_name" \
+      "${AGSBX_DIR_SECRETS:?}" EXP_REF_PORTS "$protos" "${AGSBX_FILE_STATE_PATHS:-}" \
+      "${AGSBX_DIR_CERTS:-}" '' EXP_REF_DEPLOY "${AGSBX_DIR_CONFIG:-}/sing-box.json" \
+      "${AGSBX_FILE_STATE_MITA:-}"
+    return $?
+  fi
+  return 0
+}
+
 # Render xdns-client.json / xicmp-client.json atomically (0600) into <out_dir>.
 # Args: $1=out_dir, $2=host_addr, $3=secrets_dir, $4=protos, $5=deploy_ns(opt)
 agsbx_export_render_special_jsons() {
@@ -239,11 +286,11 @@ agsbx_export_render_special_jsons() {
     case "$p" in
       xdns)
         if [ -n "$deploy_ns" ]; then
-          xdns_dom=$(agsbx_kv_get "$deploy_ns" 'xdns_domain' 2>/dev/null) || xdns_dom=''
-          xdns_res=$(agsbx_kv_get "$deploy_ns" 'xdns_resolver' 2>/dev/null) || xdns_res=''
+          _agsbx_kv_get_into "$deploy_ns" 'xdns_domain' xdns_dom || xdns_dom=''
+          _agsbx_kv_get_into "$deploy_ns" 'xdns_resolver' xdns_res || xdns_res=''
         fi
-        [ -n "$xdns_dom" ] || xdns_dom=$(agsbx_kv_get SPEC 'xdns.domain' 2>/dev/null) || xdns_dom=''
-        [ -n "$xdns_res" ] || xdns_res=$(agsbx_kv_get SPEC 'xdns.resolver' 2>/dev/null) || xdns_res='8.8.8.8:53'
+        [ -n "$xdns_dom" ] || _agsbx_kv_get_into SPEC 'xdns.domain' xdns_dom || xdns_dom=''
+        [ -n "$xdns_res" ] || _agsbx_kv_get_into SPEC 'xdns.resolver' xdns_res || xdns_res='8.8.8.8:53'
         json_txt=$(agsbx_core_xray_render_special_client 'xdns' "$host_addr" "$secrets_dir" "$xdns_dom" "$xdns_res") || return $?
         dest="${out_dir}/xdns-client.json"
         printf '%s\n' "$json_txt" | agsbx_fs_atomic_write_file "$dest" 0600 || return 1
@@ -321,10 +368,10 @@ agsbx_export_list_run() {
     [ "$own_lock" -eq 1 ] && agsbx_lock_release
     return "$load_rc"
   }
-  node_name=$(agsbx_kv_get EXP_LIST_DEPLOY 'node_name' 2>/dev/null) || node_name='Airgosbx'
-  protos=$(agsbx_kv_get EXP_LIST_DEPLOY 'protocols' 2>/dev/null) || protos=''
-  ver_str=$(agsbx_kv_get EXP_LIST_INST 'agsbx_version' 2>/dev/null) || ver_str="${AGSBX_VERSION:-v2.0.0}"
-  last_tx=$(agsbx_kv_get EXP_LIST_INST 'last_tx_id' 2>/dev/null) || last_tx=''
+  _agsbx_kv_get_into EXP_LIST_DEPLOY 'node_name' node_name || node_name='Airgosbx'
+  _agsbx_kv_get_into EXP_LIST_DEPLOY 'protocols' protos || protos=''
+  _agsbx_kv_get_into EXP_LIST_INST 'agsbx_version' ver_str || ver_str="${AGSBX_VERSION:-v2.0.0}"
+  _agsbx_kv_get_into EXP_LIST_INST 'last_tx_id' last_tx || last_tx=''
 
   nodes=$(agsbx_export_collect_nodes "$host_addr" "$node_name" "${AGSBX_DIR_SECRETS:?}" EXP_LIST_PORTS "$protos" \
     "${AGSBX_FILE_STATE_PATHS:-}" "${AGSBX_DIR_CERTS:-}" '' EXP_LIST_DEPLOY "${AGSBX_DIR_CONFIG:-}/sing-box.json" 'all') || {
@@ -333,22 +380,25 @@ agsbx_export_list_run() {
     return "$load_rc"
   }
 
-  if [ -f "${AGSBX_DIR_SECRETS}/reality-xray.kv" ] && [ ! -L "${AGSBX_DIR_SECRETS}/reality-xray.kv" ]; then
-    if agsbx_kv_load "${AGSBX_DIR_SECRETS}/reality-xray.kv" EXP_LIST_RE_XR 'reality_keypair' 1 2>/dev/null; then
-      sni_xr=$(agsbx_kv_get EXP_LIST_RE_XR 'sni' 2>/dev/null) || sni_xr=''
+  # On-demand SNI reads: only needed for --format=json or `list full` (skip 3 disk KV loads on `list basic`/`net`)
+  if [ "$fmt" = 'json' ] || [ "$mode" = 'full' ]; then
+    if [ -f "${AGSBX_DIR_SECRETS}/reality-xray.kv" ] && [ ! -L "${AGSBX_DIR_SECRETS}/reality-xray.kv" ]; then
+      if agsbx_kv_load "${AGSBX_DIR_SECRETS}/reality-xray.kv" EXP_LIST_RE_XR 'reality_keypair' 1 2>/dev/null; then
+        _agsbx_kv_get_into EXP_LIST_RE_XR 'sni' sni_xr || sni_xr=''
+      fi
     fi
-  fi
-  if [ -f "${AGSBX_DIR_SECRETS}/reality-singbox.kv" ] && [ ! -L "${AGSBX_DIR_SECRETS}/reality-singbox.kv" ]; then
-    if agsbx_kv_load "${AGSBX_DIR_SECRETS}/reality-singbox.kv" EXP_LIST_RE_SB 'reality_keypair' 1 2>/dev/null; then
-      sni_sb=$(agsbx_kv_get EXP_LIST_RE_SB 'sni' 2>/dev/null) || sni_sb=''
+    if [ -f "${AGSBX_DIR_SECRETS}/reality-singbox.kv" ] && [ ! -L "${AGSBX_DIR_SECRETS}/reality-singbox.kv" ]; then
+      if agsbx_kv_load "${AGSBX_DIR_SECRETS}/reality-singbox.kv" EXP_LIST_RE_SB 'reality_keypair' 1 2>/dev/null; then
+        _agsbx_kv_get_into EXP_LIST_RE_SB 'sni' sni_sb || sni_sb=''
+      fi
     fi
-  fi
-  if [ -f "${AGSBX_FILE_CERT_ACTIVE:-}" ] && [ ! -L "${AGSBX_FILE_CERT_ACTIVE:-}" ]; then
-    if agsbx_kv_load "${AGSBX_FILE_CERT_ACTIVE}" EXP_LIST_CERT 'cert_active' 1 2>/dev/null; then
-      sni_tls=$(agsbx_kv_get EXP_LIST_CERT 'sni' 2>/dev/null) || sni_tls=''
+    if [ -f "${AGSBX_FILE_CERT_ACTIVE:-}" ] && [ ! -L "${AGSBX_FILE_CERT_ACTIVE:-}" ]; then
+      if agsbx_kv_load "${AGSBX_FILE_CERT_ACTIVE}" EXP_LIST_CERT 'cert_active' 1 2>/dev/null; then
+        _agsbx_kv_get_into EXP_LIST_CERT 'sni' sni_tls || sni_tls=''
+      fi
     fi
+    sni_val="${sni_xr:-${sni_sb:-${sni_tls}}}"
   fi
-  sni_val="${sni_xr:-${sni_sb:-${sni_tls}}}"
 
   if [ "$fmt" = 'json' ]; then
     q_mode=$(agsbx_json_quote "$mode") || { [ "$own_lock" -eq 1 ] && agsbx_lock_release; return 1; }
@@ -375,8 +425,13 @@ agsbx_export_list_run() {
         printf ',\n'
       fi
       first=0
+      local q_port=''
+      case "${port:-0}" in
+        *[!0-9]*) q_port=$(agsbx_json_quote "$port") || { [ "$own_lock" -eq 1 ] && agsbx_lock_release; return 1; } ;;
+        *)        q_port="${port:-0}" ;;
+      esac
       printf '    {"protocol": %s, "core": %s, "port": %s, "name": %s, "sni": %s, "uri": %s}' \
-        "$q_proto" "$q_core" "${port:-0}" "$q_label" "$q_sni" "$q_uri"
+        "$q_proto" "$q_core" "$q_port" "$q_label" "$q_sni" "$q_uri"
     done <<EOF_JSON_NODES
 $nodes
 EOF_JSON_NODES
@@ -385,7 +440,7 @@ EOF_JSON_NODES
     for p in $protos; do
       case "$p" in
         xdns|xicmp|xdrive)
-          port=$(agsbx_kv_get EXP_LIST_PORTS "port.${p}" 2>/dev/null) || port='0'
+          _agsbx_kv_get_into EXP_LIST_PORTS "port.${p}" port || port='0'
           cjson_path="${AGSBX_DIR_EXPORT:?}/${p}-client.json"
           q_proto=$(agsbx_json_quote "$p") || { [ "$own_lock" -eq 1 ] && agsbx_lock_release; return 1; }
           q_core=$(agsbx_json_quote 'xray') || { [ "$own_lock" -eq 1 ] && agsbx_lock_release; return 1; }
@@ -440,7 +495,7 @@ EOF_TEXT_NODES
     for p in $protos; do
       case "$p" in
         xdns|xicmp|xdrive)
-          port=$(agsbx_kv_get EXP_LIST_PORTS "port.${p}" 2>/dev/null) || port='0'
+          _agsbx_kv_get_into EXP_LIST_PORTS "port.${p}" port || port='0'
           cjson_path="${AGSBX_DIR_EXPORT:?}/${p}-client.json"
           if [ "$p" = 'xdrive' ]; then
             printf '[%s-%s] client_json=%s (mode 0600; path only - use '\''agsbx export --format=json --include-storage-secrets'\'' to inspect)\n' \
@@ -517,8 +572,8 @@ agsbx_export_files_run() {
     [ "$own_lock" -eq 1 ] && agsbx_lock_release
     return "$load_rc"
   }
-  node_name=$(agsbx_kv_get EXP_OUT_DEPLOY 'node_name' 2>/dev/null) || node_name='Airgosbx'
-  protos=$(agsbx_kv_get EXP_OUT_DEPLOY 'protocols' 2>/dev/null) || protos=''
+  _agsbx_kv_get_into EXP_OUT_DEPLOY 'node_name' node_name || node_name='Airgosbx'
+  _agsbx_kv_get_into EXP_OUT_DEPLOY 'protocols' protos || protos=''
 
   # 1. URI export (--format=uri or --format=all)
   if [ "$fmt" = 'uri' ] || [ "$fmt" = 'all' ]; then
@@ -593,8 +648,8 @@ EOF_EXP_STDOUT
       for p in $protos; do
         case "$p" in
           xdns)
-            xdns_dom=$(agsbx_kv_get EXP_OUT_DEPLOY 'xdns_domain' 2>/dev/null) || xdns_dom=''
-            xdns_res=$(agsbx_kv_get EXP_OUT_DEPLOY 'xdns_resolver' 2>/dev/null) || xdns_res='8.8.8.8:53'
+            _agsbx_kv_get_into EXP_OUT_DEPLOY 'xdns_domain' xdns_dom || xdns_dom=''
+            _agsbx_kv_get_into EXP_OUT_DEPLOY 'xdns_resolver' xdns_res || xdns_res='8.8.8.8:53'
             json_txt=$(agsbx_core_xray_render_special_client 'xdns' "$host_addr" "${AGSBX_DIR_SECRETS:?}" "$xdns_dom" "$xdns_res") || {
               load_rc=$?
               [ "$own_lock" -eq 1 ] && agsbx_lock_release

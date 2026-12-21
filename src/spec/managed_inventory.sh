@@ -58,6 +58,7 @@ secrets/reality-xray.kv	file	0600	shared_data	no	no
 secrets/reality-singbox.kv	file	0600	shared_data	no	no
 secrets/vlessenc-xray.kv	file	0600	shared_data	no	no
 secrets/secondary-bridges.kv	file	0600	shared_data	no	no
+secrets/warp.kv	file	0600	shared_data	no	no
 secrets/xray-profiles	dir	0700	shared_data	no	no
 certs	dir	0700	shared_data	no	no
 certs/releases	dir	0700	shared_data	no	no
@@ -78,7 +79,9 @@ state/secondary/index.kv	file	0600	shared_data	no	no
 state/ip-policy	dir	0700	shared_data	no	no
 state/firewall.kv	file	0600	shared_data	no	no
 state/mita.kv	file	0600	shared_data	no	no
+state/mita-pkg	dir	0700	shared_data	no	yes
 state/caddy.kv	file	0600	shared_data	no	no
+state/argo.kv	file	0600	shared_data	no	no
 state/sys-tuning	dir	0700	shared_data	yes	yes
 state/sys-tuning/state.kv	file	0600	shared_data	yes	yes
 state/pkg-bootstrap.kv	file	0600	shared_data	no	yes
@@ -139,6 +142,7 @@ agsbx_inv_classify_path() {
   local re_sub_plain='^sub/plain/[A-Za-z0-9_-]{16,128}(/(jh\.txt|clmi\.yaml))?$'
   local re_tuning='^state/sys-tuning/[a-z0-9_.-]+\.(kv|conf)$'
   local re_ippol='^state/ip-policy/[a-z0-9_.-]+\.(kv|conf|bak)$'
+  local re_mita_pkg='^state/mita-pkg/mita[_-][0-9A-Za-z._-]+\.(deb|rpm|sha256)$'
 
   agsbx_fs_is_safe_abs_path "$abs_path" || return 1
   while [ "${#abs_path}" -gt 1 ] && [ "${abs_path%/}" != "$abs_path" ]; do
@@ -211,6 +215,9 @@ EOF_INV_LOOKUP
   fi
   if [[ "$rel" =~ $re_ippol ]]; then
     printf 'file\tshared_data\tno\tno\n'; return 0
+  fi
+  if [[ "$rel" =~ $re_mita_pkg ]]; then
+    printf 'file\tshared_data\tno\tyes\n'; return 0
   fi
   case "$rel" in
     certs/acme/*|certs/caddy/*)

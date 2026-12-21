@@ -214,6 +214,17 @@ agsbx_svc_render_systemd_unit() {
   _agsbx_svc_valid_extra_directives "$extra_unit" || return "${AGSBX_EXIT_INPUT_ERR:-2}"
   _agsbx_svc_valid_extra_directives "$extra_svc" || return "${AGSBX_EXIT_INPUT_ERR:-2}"
 
+  local has_custom_type='no' svc_line=''
+  if [ -n "$extra_svc" ]; then
+    while IFS= read -r svc_line; do
+      case "$svc_line" in
+        Type=*) has_custom_type='yes'; break ;;
+      esac
+    done <<EOF_SVC_TYPE
+$extra_svc
+EOF_SVC_TYPE
+  fi
+
   printf '# AIRGOSBX_MANAGED_UNIT_V2 component=%s\n' "$comp"
   printf '[Unit]\n'
   printf 'Description=%s\n' "$description"
@@ -224,7 +235,9 @@ agsbx_svc_render_systemd_unit() {
     printf '%s\n' "$extra_unit"
   fi
   printf '\n[Service]\n'
-  printf 'Type=simple\n'
+  if [ "$has_custom_type" = 'no' ]; then
+    printf 'Type=simple\n'
+  fi
   printf 'NoNewPrivileges=yes\n'
   printf 'PrivateTmp=true\n'
   printf 'ProtectSystem=full\n'
@@ -252,7 +265,9 @@ agsbx_svc_render_openrc_unit() {
   local description="${2:-}"
   local exec_start="${3:-}"
   local extra_unit="${4:-}"
+  local extra_svc="${5:-}"
   local pkg_rc=0 unit='' pid_file='' log_file='' cmd_bin='' cmd_args='' dep_line=''
+  local dep_sb='no' dep_xr='no' caddy_cfg=''
 
   agsbx_svc_is_package_unit "$comp" || pkg_rc=$?
   if [ "$pkg_rc" -ne 1 ]; then
@@ -281,6 +296,15 @@ agsbx_svc_render_openrc_unit() {
   printf 'pidfile="%s"\n' "$pid_file"
   printf 'output_log="%s"\n' "$log_file"
   printf 'error_log="%s"\n' "$log_file"
+  if [ "$comp" = 'caddy' ] && [ -n "${AGSBX_DIR_CONFIG:-}" ]; then
+    caddy_cfg="${AGSBX_DIR_CONFIG}/Caddyfile"
+    if _agsbx_svc_safe_shell_value "$caddy_cfg"; then
+      printf 'extra_started_commands="reload"\n'
+      printf 'reload() {\n'
+      printf '  "%s" reload --config "%s" --adapter caddyfile\n' "$cmd_bin" "$caddy_cfg"
+      printf '}\n'
+    fi
+  fi
   printf 'start_pre() {\n'
   printf '  unset GODEBUG\n'
   printf '}\n'
@@ -289,11 +313,19 @@ agsbx_svc_render_openrc_unit() {
   if [ -n "$extra_unit" ]; then
     while IFS= read -r dep_line; do
       case "$dep_line" in
-        After=*singbox*|Wants=*singbox*) printf '  use agsbx-singbox\n' ;;
+        After=*singbox*|Wants=*singbox*) dep_sb='yes' ;;
+        After=*xray*|Wants=*xray*)       dep_xr='yes' ;;
       esac
     done <<EOF_ORC_DEP
 $extra_unit
 EOF_ORC_DEP
+  fi
+  if [ "$dep_sb" = 'yes' ]; then
+    printf '  use agsbx-singbox\n'
+    printf '  after agsbx-singbox\n'
+  fi
+  if [ "$dep_xr" = 'yes' ]; then
+    printf '  after agsbx-xray\n'
   fi
   printf '}\n'
   return 0
@@ -337,7 +369,7 @@ agsbx_svc_render_unit() {
   be=$(agsbx_svc_backend) || return $?
   case "$be" in
     systemd) agsbx_svc_render_systemd_unit "$comp" "$description" "$exec_start" "$extra_unit" "$extra_svc" ;;
-    openrc)  agsbx_svc_render_openrc_unit "$comp" "$description" "$exec_start" "$extra_unit" ;;
+    openrc)  agsbx_svc_render_openrc_unit "$comp" "$description" "$exec_start" "$extra_unit" "$extra_svc" ;;
     noinit)  agsbx_svc_render_noinit_unit "$comp" "$description" "$exec_start" ;;
     *)       return "${AGSBX_EXIT_PLATFORM_ERR:-6}" ;;
   esac
@@ -773,7 +805,7 @@ EOF_SHOW_OUT
         agsbx_kv_set "$out_ns" 'starttime' '' || return 2
         return 2
       fi
-      if [ "$managed_str" = 'no' ]; then
+      if [ "$managed_str" = 'no' ] || [ "$managed_str" = 'pkg' ]; then
         load_st='not-found'
         active_st='not-found'
         sub_st='dead'
@@ -820,7 +852,7 @@ EOF_SHOW_OUT
       ;;
 
     noinit)
-      if [ "$managed_str" = 'no' ]; then
+      if [ "$managed_str" = 'no' ] || [ "$managed_str" = 'pkg' ]; then
         load_st='not-found'
         active_st='not-found'
         sub_st='dead'
@@ -896,13 +928,18 @@ agsbx_svc_status() {
 _agsbx_svc_action() {
   local action="${1:-}"
   local comp="${2:-}"
-  local be unit
+  local be unit pkg_rc=0
 
   case "$action" in
     start|stop|restart|reload|enable|disable) ;;
     *) return "${AGSBX_EXIT_INPUT_ERR:-2}" ;;
   esac
   be=$(agsbx_svc_backend) || return $?
+  agsbx_svc_is_package_unit "$comp" || pkg_rc=$?
+  if [ "$pkg_rc" -eq 0 ] && [ "$be" != 'systemd' ]; then
+    agsbx_log_err "package-managed service '${comp}' requires systemd (current backend: ${be})"
+    return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+  fi
   unit=$(agsbx_svc_unit_name "$comp") || return $?
   _agsbx_svc_require_backend || return $?
 

@@ -4,7 +4,7 @@
 # - `agsbx upx/downx/ups/downs [ver]`: R3-12 direction guard (before download), pre-cutover config validation
 #   with candidate binary, transactional binary/version/service switch & rollback, redacted summary (#24).
 # - `agsbx upacme`: decoupled official acme.sh client pinning & update (zero proxy/cert mutation).
-# (`upm` Mita package upgrade is scheduled for P4/S4.3 and fails closed with exit 6 here.)
+# (`upm` Mita package upgrade is enabled in P4/S4.3 with R3-11/R3-12 and Boundary #12 rollback-package gates.)
 
 [ -n "${_AGSBX_MOD_ENGINE_UPGRADE_LOADED:-}" ] && return 0
 _AGSBX_MOD_ENGINE_UPGRADE_LOADED=1
@@ -848,8 +848,8 @@ agsbx_engine_upgrade_core() {
       fi
       ;;
     upm)
-      agsbx_log_err "Mita/Mieru package upgrade (upm) is scheduled for P4/S4.3 (no host changes made)"
-      return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+      agsbx_engine_upgrade_mita "$req_ver"
+      return $?
       ;;
     *)
       agsbx_log_err "unknown core upgrade command: ${cmd}"
@@ -1046,7 +1046,7 @@ agsbx_engine_upgrade_core() {
   if [ -f "${AGSBX_FILE_VERSION_KV}" ] && [ ! -L "${AGSBX_FILE_VERSION_KV}" ]; then
     agsbx_kv_load "${AGSBX_FILE_VERSION_KV}" UPCORE_VER 'versions' 1 2>/dev/null || true
   fi
-  agsbx_kv_set UPCORE_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261220.4)}" || true
+  agsbx_kv_set UPCORE_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261220.5)}" || true
   agsbx_kv_set UPCORE_VER 'contract_version' "${AGSBX_CONTRACT_VERSION:-2.0.0}" || true
   agsbx_kv_set UPCORE_VER "$ver_key" "$cand_ver" || true
   agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/version.kv" UPCORE_VER 'versions' 1 0600 || {
@@ -1155,6 +1155,277 @@ agsbx_engine_upgrade_core() {
 
   agsbx_log_ok "${cmd} succeeded: ${core} ${installed_ver} -> ${cand_ver}"
   agsbx_summary_print_redacted "$cmd" || true
+  [ "$we_lock" = 'yes' ] && agsbx_lock_release
+  return 0
+}
+
+# --- 4.5 Transactional Mita System Package Upgrade (`agsbx upm [ver]`; P4/S4.3, Boundary #12, R3-11/R3-12) ---
+
+agsbx_engine_upgrade_mita() {
+  local req_ver="${1:-latest}"
+  local we_lock='no' lock_rc=0 tx_rc=0 rc=0 dir_rc=0 sc_rc=0 rpc_rc=0
+  local fmt='' arch='' installed_ver='' rpc_st='' rb_pkg='' cand_pkg='' cand_ver=''
+  local sc_dir='' rb_stage_dir='' live_cfg="${AGSBX_DIR_CONFIG:-}/mita.json"
+  local snap_ok=1 cut_ok=1 health_ok='no' health_rc=0 retries=0 max_retries retry_interval
+  local re_pos='^[1-9][0-9]*$'
+
+  [ -n "$req_ver" ] || req_ver='latest'
+  if [ "$req_ver" != 'latest' ] && ! agsbx_semver_valid "$req_ver"; then
+    agsbx_log_err "invalid SemVer version '${req_ver}' for upm"
+    return "${AGSBX_EXIT_INPUT_ERR:-2}"
+  fi
+
+  agsbx_sys_require_linux || return $?
+  agsbx_sys_require_root || return $?
+  agsbx_sys_require_tools '@core' || return $?
+  agsbx_core_mita_require_platform || return $?
+
+  fmt=$(agsbx_core_mita_detect_pkg_fmt) || return $?
+  arch=$(agsbx_sys_detect_arch) || return $?
+
+  if ! agsbx_lock_is_held exclusive; then
+    agsbx_lock_acquire exclusive || lock_rc=$?
+    [ "$lock_rc" -eq 0 ] || return "$lock_rc"
+    we_lock='yes'
+  fi
+
+  # Pre-cutover gate 1: Zero unresolved deployment transactions
+  agsbx_tx_scan_leftovers >/dev/null || tx_rc=$?
+  if [ "$tx_rc" -ne 0 ]; then
+    agsbx_log_err "unfinished transaction(s) under ${AGSBX_DIR_TX}; run 'agsbx tx recover' before upm"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  # Pre-cutover gate 2: Committed deployment & Airgosbx-managed Mita installation
+  if ! agsbx_install_json_read UPM_INST >/dev/null 2>&1 \
+    || ! agsbx_core_mita_is_managed; then
+    agsbx_log_err "no Airgosbx-managed Mita deployment found; cannot run upm"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  installed_ver=$(agsbx_core_mita_installed_version "$fmt" 2>/dev/null) || installed_ver=''
+  if [ -z "$installed_ver" ] || ! agsbx_semver_valid "$installed_ver"; then
+    agsbx_log_err "unable to determine installed Mita SemVer"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  # R3-11: Query RPC status BEFORE touching live package; UNKNOWN MUST abort (never treated as IDLE!)
+  rpc_st=$(agsbx_core_mita_rpc_status) || rpc_rc=$?
+  if [ "$rpc_rc" -eq 2 ]; then
+    agsbx_log_err "Mita RPC status is UNKNOWN; refusing upm before cutover (R3-11)"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  # R3-12 pre-network direction guard when explicit version is supplied
+  if [ "$req_ver" != 'latest' ]; then
+    dir_rc=0
+    agsbx_sc_check_direction 'upgrade' "$installed_ver" "$req_ver" || dir_rc=$?
+    if [ "$dir_rc" -eq 3 ]; then
+      agsbx_log_ok "Mita is already at target version ${installed_ver} (no changes made)"
+      agsbx_summary_print_redacted 'upm' || true
+      [ "$we_lock" = 'yes' ] && agsbx_lock_release
+      return 0
+    elif [ "$dir_rc" -ne 0 ]; then
+      [ "$we_lock" = 'yes' ] && agsbx_lock_release
+      return "${AGSBX_EXIT_INPUT_ERR:-2}"
+    fi
+  fi
+
+  # Boundary #12: Ensure verified rollback package for currently installed version exists BEFORE cutover
+  rb_pkg=$(agsbx_core_mita_find_verified_cached_pkg "$installed_ver" "$fmt" 2>/dev/null) || rb_pkg=''
+  if [ -z "$rb_pkg" ]; then
+    agsbx_sys_require_tools '@download' || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return "${AGSBX_EXIT_PLATFORM_ERR:-6}"; }
+    rb_stage_dir=$(mktemp -d "${TMPDIR:-/tmp}/.agsbx-upm-rb.XXXXXX") || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 1; }
+    chmod 0700 -- "$rb_stage_dir" || { rm -rf -- "$rb_stage_dir"; [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 1; }
+    sc_rc=0
+    agsbx_sc_stage_candidate 'mita' "$installed_ver" "$rb_stage_dir" 'install' '' "$arch" "$fmt" || sc_rc=$?
+    local rb_staged_path=''
+    if [ "$sc_rc" -eq 0 ] && agsbx_kv_load "${rb_stage_dir}/candidate.kv" UPM_RB_CAND 'sc_candidate' 1 2>/dev/null; then
+      _agsbx_kv_get_into UPM_RB_CAND 'candidate_path' rb_staged_path || rb_staged_path=''
+    fi
+    if [ "$sc_rc" -ne 0 ] || [ -z "$rb_staged_path" ] || [ ! -f "$rb_staged_path" ] || [ -L "$rb_staged_path" ]; then
+      rm -rf -- "$rb_stage_dir"
+      agsbx_log_err "cannot obtain verified rollback package for installed Mita ${installed_ver}; refusing upm (Boundary #12)"
+      [ "$we_lock" = 'yes' ] && agsbx_lock_release
+      return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+    fi
+    rb_pkg=$(agsbx_core_mita_cache_pkg "$rb_staged_path" "$installed_ver" "$fmt") || {
+      rm -rf -- "$rb_stage_dir"
+      [ "$we_lock" = 'yes' ] && agsbx_lock_release
+      return 1
+    }
+    rm -rf -- "$rb_stage_dir"
+  fi
+
+  # Stage candidate Mita package via L2 supply_chain (enforces R3-12 + 2-digest cross-check)
+  agsbx_sys_require_tools '@download' || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return "${AGSBX_EXIT_PLATFORM_ERR:-6}"; }
+  sc_dir=$(mktemp -d "${TMPDIR:-/tmp}/.agsbx-upm-cand.XXXXXX") || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 1; }
+  chmod 0700 -- "$sc_dir" || { rm -rf -- "$sc_dir"; [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 1; }
+
+  sc_rc=0
+  agsbx_sc_stage_candidate 'mita' "$req_ver" "$sc_dir" 'upgrade' "$installed_ver" "$arch" "$fmt" || sc_rc=$?
+  if [ "$sc_rc" -eq 2 ] && [ "${AGSBX_SC_ALREADY_CURRENT:-no}" = 'yes' ]; then
+    rm -rf -- "$sc_dir"
+    agsbx_log_ok "Mita is already at latest version ${installed_ver} (no changes made)"
+    agsbx_summary_print_redacted 'upm' || true
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return 0
+  elif [ "$sc_rc" -ne 0 ]; then
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$sc_rc"
+  fi
+
+  agsbx_kv_load "${sc_dir}/candidate.kv" UPM_SC_CAND 'sc_candidate' 1 || {
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  }
+  _agsbx_kv_get_into UPM_SC_CAND 'version' cand_ver || cand_ver=''
+  _agsbx_kv_get_into UPM_SC_CAND 'candidate_path' cand_pkg || cand_pkg=''
+  if [ -z "$cand_pkg" ] || [ ! -f "$cand_pkg" ] || [ -L "$cand_pkg" ] || ! agsbx_semver_valid "$cand_ver"; then
+    rm -rf -- "$sc_dir"
+    agsbx_log_err "staged Mita candidate package or version invalid"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  if [ -f "$live_cfg" ] && [ ! -L "$live_cfg" ]; then
+    agsbx_core_mita_validate "$live_cfg" "$cand_ver" || {
+      rc=$?
+      rm -rf -- "$sc_dir"
+      [ "$we_lock" = 'yes' ] && agsbx_lock_release
+      return "$rc"
+    }
+  fi
+
+  # Begin Stage 0-6 transaction (`upm`)
+  agsbx_tx_begin 'upm' || {
+    rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  }
+  agsbx_tx_advance_stage 'STAGE_1_PREFLIGHT' || { rc=$?; agsbx_tx_abort 'upm_s1' "$rc" || rc=$?; rm -rf -- "$sc_dir"; [ "$we_lock" = 'yes' ] && agsbx_lock_release; return "$rc"; }
+  agsbx_tx_advance_stage 'STAGE_2_PREPARE' || { rc=$?; agsbx_tx_abort 'upm_s2' "$rc" || rc=$?; rm -rf -- "$sc_dir"; [ "$we_lock" = 'yes' ] && agsbx_lock_release; return "$rc"; }
+
+  # Prepare updated meta/version.kv & state/mita.kv in staging
+  if [ -f "${AGSBX_FILE_VERSION_KV}" ] && [ ! -L "${AGSBX_FILE_VERSION_KV}" ]; then
+    agsbx_kv_load "${AGSBX_FILE_VERSION_KV}" UPM_VER 'versions' 1 2>/dev/null || agsbx_kv_clear UPM_VER
+  else
+    agsbx_kv_clear UPM_VER
+  fi
+  agsbx_kv_set UPM_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261220.5)}" || true
+  agsbx_kv_set UPM_VER 'contract_version' "${AGSBX_CONTRACT_VERSION:-2.0.0}" || true
+  agsbx_kv_set UPM_VER 'mita_version' "$cand_ver" || true
+  agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/version.kv" UPM_VER 'versions' 1 0600 || {
+    agsbx_tx_abort 'upm_stage_ver' 1 || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${rc:-1}"
+  }
+
+  agsbx_kv_load "${AGSBX_FILE_STATE_MITA}" UPM_MST 'mita_state' 1 || {
+    agsbx_tx_abort 'upm_load_mita_state' 3 || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${rc:-3}"
+  }
+  agsbx_kv_set UPM_MST 'installed_ver' "$cand_ver" || true
+  agsbx_kv_set UPM_MST 'pkg_cache_file' "mita_${cand_ver}.${fmt}" || true
+  agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/mita.kv" UPM_MST 'mita_state' 1 0600 || {
+    agsbx_tx_abort 'upm_stage_mita_state' 1 || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${rc:-1}"
+  }
+
+  # Stage 3: Snapshot version.kv, state/mita.kv, and Mita package+config+RPC state
+  agsbx_tx_advance_stage 'STAGE_3_SNAPSHOT' || { rc=$?; agsbx_tx_abort 'upm_s3' "$rc" || rc=$?; rm -rf -- "$sc_dir"; [ "$we_lock" = 'yes' ] && agsbx_lock_release; return "$rc"; }
+  agsbx_tx_snapshot_file 'meta_ver' "${AGSBX_FILE_VERSION_KV}" || snap_ok=0
+  agsbx_tx_snapshot_file 'state_mita' "${AGSBX_FILE_STATE_MITA}" || snap_ok=0
+  agsbx_tx_snapshot_custom 'mita_pkg' 'mita_pkg' "$rb_pkg" || snap_ok=0
+  if [ "$snap_ok" -ne 1 ]; then
+    agsbx_tx_abort 'upm_snap_incomplete' 1 || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${rc:-1}"
+  fi
+
+  # Stage 4: Upgrade package and update metadata
+  agsbx_tx_advance_stage 'STAGE_4_CUTOVER' || { rc=$?; agsbx_tx_abort 'upm_s4' "$rc" || rc=$?; rm -rf -- "$sc_dir"; [ "$we_lock" = 'yes' ] && agsbx_lock_release; return "$rc"; }
+  agsbx_tx_apply_custom 'mita_pkg' 'mita_pkg' 'upgrade_pkg' "$cand_pkg" "$fmt" "$live_cfg" || cut_ok=0
+  [ "$cut_ok" -ne 1 ] || agsbx_tx_apply_file 'meta_ver' "${AGSBX_TX_STAGING_DIR}/version.kv" "${AGSBX_FILE_VERSION_KV}" 0600 || cut_ok=0
+  [ "$cut_ok" -ne 1 ] || agsbx_tx_apply_file 'state_mita' "${AGSBX_TX_STAGING_DIR}/mita.kv" "${AGSBX_FILE_STATE_MITA}" 0600 || cut_ok=0
+  if [ "$cut_ok" -ne 1 ]; then
+    rc=4
+    agsbx_tx_abort 'upm_cutover_failed' 4 || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  fi
+
+  # Stage 5: Verify target installed version AND live health (if previously RUNNING)
+  agsbx_tx_advance_stage 'STAGE_5_VERIFY' || { rc=$?; agsbx_tx_abort 'upm_s5' "$rc" || rc=$?; rm -rf -- "$sc_dir"; [ "$we_lock" = 'yes' ] && agsbx_lock_release; return "$rc"; }
+  local post_ver=''
+  post_ver=$(agsbx_core_mita_installed_version "$fmt" 2>/dev/null) || post_ver=''
+  if [ "$post_ver" != "$cand_ver" ]; then
+    agsbx_log_err "upm verification failed: installed Mita version '${post_ver:-unknown}' != expected '${cand_ver}'; rolling back"
+    rc=4
+    agsbx_tx_abort 'upm_ver_mismatch' 4 || rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  fi
+
+  if [ "$rpc_rc" -eq 0 ]; then
+    max_retries="${AGSBX_HEALTH_RETRY_MAX:-5}"
+    retry_interval="${AGSBX_HEALTH_RETRY_INTERVAL:-1}"
+    [[ "$max_retries" =~ $re_pos ]] || max_retries=5
+    [[ "$retry_interval" =~ $re_pos ]] || retry_interval=1
+    retries=0
+    while [ "$retries" -lt "$max_retries" ]; do
+      retries=$(( retries + 1 ))
+      health_rc=0
+      agsbx_core_mita_health "$live_cfg" || health_rc=$?
+      if [ "$health_rc" -eq 0 ]; then
+        health_ok='yes'
+        break
+      fi
+      [ "$retries" -lt "$max_retries" ] && { sleep "$retry_interval" 2>/dev/null || true; }
+    done
+    if [ "$health_ok" != 'yes' ]; then
+      agsbx_log_err "Mita health check failed after upm (${installed_ver} -> ${cand_ver}); rolling back to ${installed_ver}"
+      rc=4
+      agsbx_tx_abort 'upm_health_failed' 4 || rc=$?
+      rm -rf -- "$sc_dir"
+      [ "$we_lock" = 'yes' ] && agsbx_lock_release
+      return "$rc"
+    fi
+  fi
+
+  # Stage 6: Commit, cache new verified package for future rollbacks, and finalize!
+  agsbx_tx_commit || {
+    rc=$?
+    rm -rf -- "$sc_dir"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  }
+  agsbx_core_mita_cache_pkg "$cand_pkg" "$cand_ver" "$fmt" >/dev/null || true
+  rm -rf -- "$sc_dir"
+
+  agsbx_tx_finalize || {
+    rc=$?
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "$rc"
+  }
+
+  agsbx_log_ok "upm succeeded: Mita ${installed_ver} -> ${cand_ver}"
+  agsbx_summary_print_redacted 'upm' || true
   [ "$we_lock" = 'yes' ] && agsbx_lock_release
   return 0
 }

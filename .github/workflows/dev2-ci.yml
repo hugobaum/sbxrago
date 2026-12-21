@@ -15,7 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: dev2-ci-${{ github.ref }}
+  # Keep a manual full run independent of pushes to the same branch.
+  group: dev2-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -271,7 +272,30 @@ jobs:
         env:
           ARCHIVE_NAME: ${{ needs.reproducible-package.outputs.archive_name }}
           AWK_ENGINE: ${{ matrix.engine }}
+          BATS_SCOPE: ${{ (github.event_name == 'workflow_dispatch' || github.base_ref == 'main') && 'full' || 'daily' }}
         run: |
+          # Distribute integration suites across the existing isolated runners.
+          # JSON/SemVer, transaction recovery and unclassified suites run everywhere.
+          suites=()
+          for file in tests/unit/*.bats; do
+            [[ -f "$file" ]] || exit 1
+            case "${file##*/}" in
+              p1_core_spec.bats|p2_sys.bats|p2_update.bats) engines="mawk busybox" ;; # GNU and BusyBox tools
+              p2_deploy_e2e.bats|p2_xray_secrets.bats)     engines="mawk" ;;
+              p3_certs_upgrades.bats|p3_host_policies.bats) engines="gawk" ;;
+              p3_init_and_golden.bats|p3_protocols_dualcore.bats) engines="busybox" ;;
+              p4_secondary_and_warp_argo.bats) engines="mawk busybox" ;; # URI/b64/od GNU & BusyBox parity
+              p4_caddy_and_mita.bats)          engines="gawk" ;;
+              *) engines="mawk gawk busybox" ;;
+            esac
+            if [[ "$BATS_SCOPE" == full || " $engines " == *" $AWK_ENGINE "* ]]; then
+              suites+=("/work/$file")
+            fi
+          done
+          (( ${#suites[@]} > 0 )) || exit 1
+          printf 'BATS_PLAN scope=%s engine=%s files=%s\n' "$BATS_SCOPE" "$AWK_ENGINE" "${#suites[@]}"
+          printf '  %s\n' "${suites[@]}"
+
           docker run --rm \
             -v "${PWD}:/work:ro" \
             -v "${RUNNER_TEMP}/ci-bundle:/bundle:ro" \
@@ -302,10 +326,10 @@ jobs:
                 awk -W version 2>&1 | head -n 2 || awk --version 2>&1 | head -n 2
               fi
 
-              # 1. Run the full suite with per-test durations.
+              # 1. Run the selected files with per-test durations.
               report_phase_time
               phase=bats
-              bats --timing /work/tests/unit
+              bats --timing "$@"
 
               # 2. Verify out-of-repo unpacked bundle under this exact OS/AWK/tar/sha256sum toolchain
               report_phase_time
@@ -317,4 +341,4 @@ jobs:
               bash /tmp/ext-bundle/main.sh __selfcheck
               bash /tmp/ext-bundle/main.sh schema --json > /tmp/ext-schema.json
               cmp -s /bundle/cli-schema.json /tmp/ext-schema.json
-            '
+            ' dev2-bats "${suites[@]}"

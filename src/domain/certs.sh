@@ -410,6 +410,9 @@ agsbx_cert_decide_final_source() {
     req_rport='80'
   else
     # cert=auto with no explicit cert parameters
+    local naive_en='' naive_dom=''
+    naive_en=$(agsbx_kv_get SPEC 'proto.naive.enabled' 2>/dev/null) || naive_en=''
+    naive_dom=$(agsbx_kv_get SPEC 'naive.domain' 2>/dev/null) || naive_dom=''
     if [ "$has_existing" = 'yes' ]; then
       req_source="$cur_source"
       req_mode="$cur_mode"
@@ -421,6 +424,13 @@ agsbx_cert_decide_final_source() {
         acme-alpn)         req_rport='443' ;;
         *)                 req_rport='none' ;;
       esac
+    elif [ "$naive_en" = 'yes' ] && [ -n "$naive_dom" ]; then
+      # P4/S4.2: Share Caddy's ACME certificate across all TLS protocols (immutable generation copy)
+      req_source='caddy'
+      req_mode='caddy'
+      req_sni="$naive_dom"
+      req_idents="$naive_dom"
+      req_rport='none'
     else
       req_source='selfsigned'
       req_mode='selfsigned'
@@ -443,8 +453,8 @@ agsbx_cert_decide_final_source() {
   fi
 
   case "$req_source" in
-    acme-*) need_cron='yes' ;;
-    *)      need_cron='no' ;;
+    acme-*|caddy) need_cron='yes' ;;
+    *)            need_cron='no' ;;
   esac
 
   agsbx_kv_set "$out_ns" 'ca' "$cert_ca" || return 1
@@ -486,6 +496,51 @@ agsbx_cert_is_class_b() {
     fi
   done
   return 1
+}
+
+# Locate issued <domain>.crt and <domain>.key under Caddy storage directory (non-symlink regular files).
+# Prints "<crt_path>\t<key_path>" on stdout, returns 0 if found, 1 if absent.
+agsbx_cert_find_caddy_pair() {
+  local storage_dir="${1:-${AGSBX_DIR_CERT_CADDY:-}}"
+  local domain="${2:-}"
+  local certs_root='' cand='' key_cand='' list=''
+
+  [ -n "$storage_dir" ] && agsbx_valid_domain "$domain" || return 1
+  domain=$(agsbx_normalize_domain "$domain") || return 1
+  certs_root="${storage_dir}/certificates"
+  [ -d "$certs_root" ] && [ ! -L "$certs_root" ] || return 1
+
+  list=$(LC_ALL=C find "$certs_root" -mindepth 2 -maxdepth 4 -type f -name "${domain}.crt" 2>/dev/null | LC_ALL=C sort) || list=''
+  while IFS= read -r cand; do
+    [ -n "$cand" ] || continue
+    [ -f "$cand" ] && [ ! -L "$cand" ] && [ -s "$cand" ] || continue
+    key_cand="${cand%.crt}.key"
+    if [ -f "$key_cand" ] && [ ! -L "$key_cand" ] && [ -s "$key_cand" ]; then
+      printf '%s\t%s\n' "$cand" "$key_cand"
+      return 0
+    fi
+  done <<EOF_CADDY_FIND
+$list
+EOF_CADDY_FIND
+  return 1
+}
+
+# Import a Caddy-issued certificate into a new immutable certs/releases/<gen>/ generation (#20).
+# Args: $1=caddy_storage_dir, $2=domain, $3=certs_dir, $4=out_ns, $5=prev_gen(opt)
+agsbx_cert_import_from_caddy() {
+  local storage_dir="${1:-${AGSBX_DIR_CERT_CADDY:-}}"
+  local domain="${2:-}"
+  local certs_dir="${3:-${AGSBX_DIR_CERTS:-}}"
+  local out_ns="${4:-CERT_CADDY_GEN}"
+  local prev_gen="${5:-}"
+  local pair='' crt_p='' key_p=''
+
+  agsbx_valid_domain "$domain" || return "${AGSBX_EXIT_INPUT_ERR:-2}"
+  domain=$(agsbx_normalize_domain "$domain") || return 2
+  pair=$(agsbx_cert_find_caddy_pair "$storage_dir" "$domain") || return 1
+  crt_p="${pair%%	*}"
+  key_p="${pair#*	}"
+  agsbx_cert_create_generation "$certs_dir" "$crt_p" "$key_p" 'caddy' 'caddy' "$domain" "$domain" "$out_ns" "$prev_gen"
 }
 
 # Materialize staged certificate for deploy/rep according to CERT_PLAN.
@@ -534,8 +589,22 @@ agsbx_cert_prepare_for_deploy() {
       mode="${source#acme-}"
       agsbx_acme_issue "$mode" "$ca" "$idents" "$certs_dir" "$out_ns" "$prev_gen" || return $?
       ;;
+    caddy)
+      # If Caddy already holds a valid cert in certs/caddy/, import now; otherwise defer until Caddy starts
+      if agsbx_cert_import_from_caddy "${AGSBX_DIR_CERT_CADDY:-}" "$sni" "$certs_dir" "$out_ns" "$prev_gen" 2>/dev/null; then
+        agsbx_kv_set "$out_ns" 'deferred_until_caddy' 'no' || return 1
+      else
+        agsbx_kv_clear "$out_ns" || return 1
+        agsbx_kv_set "$out_ns" 'source' 'caddy' || return 1
+        agsbx_kv_set "$out_ns" 'mode' 'caddy' || return 1
+        agsbx_kv_set "$out_ns" 'sni' "$sni" || return 1
+        agsbx_kv_set "$out_ns" 'created_gen' 'no' || return 1
+        agsbx_kv_set "$out_ns" 'deferred_until_caddy' 'yes' || return 1
+        return 0
+      fi
+      ;;
     *)
-      agsbx_log_err "unsupported certificate source in S3.2: ${source}"
+      agsbx_log_err "unsupported certificate source: ${source}"
       return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
       ;;
   esac
@@ -690,12 +759,25 @@ _agsbx_cert_hydrate_spec_and_plan() {
   [ -z "$v" ] || agsbx_kv_set SPEC 'hop.shypt.range' "$v" || return 1
   v=$(agsbx_kv_get "$deploy_ns" 'hop_xhypt' 2>/dev/null) || v=''
   [ -z "$v" ] || agsbx_kv_set SPEC 'hop.xhypt.range' "$v" || return 1
+  v=$(agsbx_kv_get "$deploy_ns" 'warp_rule' 2>/dev/null) || v=''
+  [ -z "$v" ] || agsbx_kv_set SPEC 'warp.rule' "$v" || return 1
+  v=$(agsbx_kv_get "$deploy_ns" 'argo_target' 2>/dev/null) || v=''
+  [ -z "$v" ] || { agsbx_kv_set SPEC 'argo.enabled' 'yes' && agsbx_kv_set SPEC 'argo.target' "$v"; } || return 1
+  v=$(agsbx_kv_get "$deploy_ns" 'argo_mode' 2>/dev/null) || v=''
+  [ -z "$v" ] || agsbx_kv_set SPEC 'argo.mode' "$v" || return 1
+  v=$(agsbx_kv_get "$deploy_ns" 'naive_domain' 2>/dev/null) || v=''
+  [ -z "$v" ] || agsbx_kv_set SPEC 'naive.domain' "$v" || return 1
+  v=$(agsbx_kv_get "$deploy_ns" 'naive_site' 2>/dev/null) || v=''
+  [ -z "$v" ] || agsbx_kv_set SPEC 'naive.site' "$v" || return 1
 
   for p in $protos; do
     agsbx_kv_set SPEC "proto.${p}.enabled" 'yes' || return 1
     port=$(agsbx_kv_get "$ports_ns" "port.${p}" 2>/dev/null) || port=''
     if [ -n "$port" ]; then
       agsbx_kv_set PLAN "port.${p}" "$port" || return 1
+    elif [ "$p" = 'mieru' ]; then
+      port=$(agsbx_kv_get "$ports_ns" 'range.mieru' 2>/dev/null) || port=''
+      [ -z "$port" ] || agsbx_kv_set PLAN 'range.mieru' "$port" || return 1
     fi
     pf="${AGSBX_DIR_SECRETS:?}/xray-profiles/${p}.kv"
     if [ -f "$pf" ] && [ ! -L "$pf" ]; then
@@ -889,11 +971,11 @@ _agsbx_cert_apply_generation_tx() {
   if [ "$cut_ok" -eq 1 ] && [ "$has_sub" = 'yes' ]; then
     agsbx_tx_apply_file 'export_jh' "${AGSBX_TX_STAGING_DIR}/jh.txt" "${AGSBX_DIR_EXPORT}/jh.txt" 0600 || cut_ok=0
   fi
-  if [ "$cut_ok" -eq 1 ] && [ "$need_xr" = 'yes' ]; then
-    agsbx_tx_apply_service_action 'svc_xray' 'xray' 'restart' || cut_ok=0
-  fi
   if [ "$cut_ok" -eq 1 ] && [ "$need_sb" = 'yes' ]; then
     agsbx_tx_apply_service_action 'svc_singbox' 'singbox' 'restart' || cut_ok=0
+  fi
+  if [ "$cut_ok" -eq 1 ] && [ "$need_xr" = 'yes' ]; then
+    agsbx_tx_apply_service_action 'svc_xray' 'xray' 'restart' || cut_ok=0
   fi
   if [ "$cut_ok" -ne 1 ]; then
     rc=4
@@ -1181,9 +1263,11 @@ agsbx_engine_cert_run() {
           agsbx_acme_renew "$cur_src" "$cur_sni" "$cur_idents" "${AGSBX_DIR_CERTS}" CERT_CAND "$cur_gen" 'no' || cand_rc=$?
           ;;
         caddy)
-          agsbx_log_err "Caddy certificate maintenance is scheduled for P4/S4.2"
-          [ "$we_lock" = 'yes' ] && agsbx_lock_release
-          return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+          agsbx_cert_import_from_caddy "${AGSBX_DIR_CERT_CADDY}" "$cur_sni" "${AGSBX_DIR_CERTS}" CERT_CAND "$cur_gen" || cand_rc=$?
+          if [ "$cand_rc" -eq 1 ]; then
+            agsbx_log_err "no valid Caddy certificate found under ${AGSBX_DIR_CERT_CADDY} for ${cur_sni}"
+            cand_rc="${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+          fi
           ;;
       esac
 

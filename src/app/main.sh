@@ -169,6 +169,19 @@ _m_main() {
     return "$hop_rc"
   fi
 
+  if [ "${1:-}" = '__sync_argo_temp' ]; then
+    local argo_lock=0 argo_rc=0
+    agsbx_sys_require_linux || return $?
+    agsbx_sys_require_root || return $?
+    if ! agsbx_lock_is_held exclusive; then
+      agsbx_lock_acquire exclusive || return $?
+      argo_lock=1
+    fi
+    agsbx_argo_sync_temp_domain || argo_rc=$?
+    [ "$argo_lock" -eq 1 ] && agsbx_lock_release
+    return "$argo_rc"
+  fi
+
   # Capture user environment into tri-state store and clear secrets from env immediately (#12)
   agsbx_opt_snapshot_env || return 1
 

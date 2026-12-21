@@ -156,6 +156,7 @@
         "secrets/reality-singbox.kv",
         "secrets/vlessenc-xray.kv",
         "secrets/secondary-bridges.kv",
+        "secrets/warp.kv",
         "secrets/xray-profiles"
       ]
     },
@@ -204,7 +205,9 @@
         { "path": "state/ip-policy", "type": "dir", "mode": "0700", "optional": true },
         { "path": "state/firewall.kv", "type": "file", "mode": "0600", "optional": true },
         { "path": "state/mita.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "state/mita-pkg", "type": "dir", "mode": "0700", "optional": true },
         { "path": "state/caddy.kv", "type": "file", "mode": "0600", "optional": true },
+        { "path": "state/argo.kv", "type": "file", "mode": "0600", "optional": true },
         { "path": "state/sys-tuning", "type": "dir", "mode": "0700", "optional": true },
         { "path": "state/pkg-bootstrap.kv", "type": "file", "mode": "0600", "optional": true }
       ]

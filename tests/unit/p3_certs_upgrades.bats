@@ -810,9 +810,11 @@ EOF
   [[ "$output" == *'upcore_health_failed'* ]]
   [ "$(agsbx_core_singbox_binary_version "${AGSBX_DIR_BIN}/sing-box")" = '1.14.2' ]
 
-  # 4G. `upm` remains fail-closed exit 6 until P4/S4.3
-  run agsbx_engine_upgrade_core upm ''
+  # 4G. `upm` (enabled in P4/S4.3) fails closed with exit 6 on non-systemd and exit 3 when no managed Mita is deployed
+  AGSBX_SERVICE_BACKEND='noinit' run agsbx_engine_upgrade_core upm ''
   [ "$status" -eq 6 ]
+  AGSBX_MITA_PKG_FMT='deb' run agsbx_engine_upgrade_core upm ''
+  [ "$status" -eq 3 ]
 
   PATH="$saved_path"
 }

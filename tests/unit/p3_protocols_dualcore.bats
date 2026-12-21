@@ -711,7 +711,7 @@ EOF
   local saved_path="$PATH"
   PATH="${MOCK_BIN}:${PATH}"
 
-  # 4A. Verify fail-closed exit 6 gates for S3.3+ / P4 / P5 features BEFORE touching host
+  # 4A. Verify fail-closed exit 6 gates for remaining P5 features BEFORE touching host
   agsbx_opt_reset
   agsbx_opt_set shypt '22443'
   agsbx_opt_set cert 'interactive'
@@ -722,10 +722,11 @@ EOF
 
   agsbx_opt_reset
   agsbx_opt_set shypt '22443'
-  agsbx_opt_set warp 's'
+  agsbx_opt_set sub 'y'
   agsbx_spec_normalize install
   run agsbx_engine_deploy_run install
   [ "$status" -eq 6 ]
+  [ ! -e "${AGSBX_FILE_INSTALL_JSON}" ]
 
   # 4B. E2E Install Sing-box (shypt + tupt + arpt + sspt + vmpt + sopt)
   # Listeners appear only once agsbx-singbox.service transitions to active in Stage 4

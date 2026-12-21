@@ -45,7 +45,7 @@ agsbx_tx_valid_step_id() {
 
 agsbx_tx_valid_op() {
   case "${1:-}" in
-    install|rep|upgrade|upx|downx|ups|downs|cert_rotate|cert_rollback|clear_deploy|uninstall|custom)
+    install|rep|upgrade|upx|downx|ups|downs|upm|cert_rotate|cert_rollback|clear_deploy|uninstall|custom)
       return 0
       ;;
     *)
@@ -661,10 +661,11 @@ agsbx_tx_snapshot_cron() {
   agsbx_cron_snapshot "$snap_file"
 }
 
-# Stage 3: Snapshot allowlisted custom host-policy subsystem (`firewall_hop` or `ip_policy`; R3-20, #06)
+# Stage 3: Snapshot allowlisted custom host-policy subsystem (R3-20, #06, P4 UFW/Mita)
 agsbx_tx_snapshot_custom() {
   local step_id="${1:-}"
   local kind="${2:-}"
+  shift 2 || return "${AGSBX_EXIT_INPUT_ERR:-2}"
   local snap_dir
 
   [ "$AGSBX_TX_STAGE" = 'STAGE_3_SNAPSHOT' ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
@@ -680,6 +681,15 @@ agsbx_tx_snapshot_custom() {
       ;;
     ip_policy)
       agsbx_ip_policy_snapshot_tx "$snap_dir"
+      ;;
+    ufw_slot)
+      agsbx_fw_snapshot_ufw_slot "$snap_dir" "${1:-}"
+      ;;
+    mita_dep)
+      agsbx_core_mita_snapshot_dep "$snap_dir"
+      ;;
+    mita_pkg)
+      agsbx_core_mita_snapshot_pkg "$snap_dir" "${1:-}"
       ;;
     *)
       agsbx_log_err "unsupported custom snapshot kind: ${kind}"
@@ -891,6 +901,18 @@ agsbx_tx_apply_custom() {
       agsbx_tx_wal_append 'INTENT' "$step_id" 'custom_hook' 'ip_policy' "mode=${1:-}" || return 1
       agsbx_ip_policy_apply "${1:-}" || rc=$?
       ;;
+    ufw_slot)
+      agsbx_tx_wal_append 'INTENT' "$step_id" 'custom_hook' 'ufw_slot' "slot=${1:-}" || return 1
+      agsbx_fw_ufw_apply_slot "${1:-}" "${2:-}" "${3:-Airgosbx-Managed}" || rc=$?
+      ;;
+    mita_dep)
+      agsbx_tx_wal_append 'INTENT' "$step_id" 'custom_hook' 'mita_dep' "mode=${1:-off}" || return 1
+      agsbx_core_mita_apply_dep "${1:-off}" || rc=$?
+      ;;
+    mita_pkg)
+      agsbx_tx_wal_append 'INTENT' "$step_id" 'custom_hook' 'mita_pkg' "op=${1:-install}" || return 1
+      agsbx_core_mita_apply_pkg "${1:-}" "${2:-}" "${3:-}" "${4:-}" || rc=$?
+      ;;
     *)
       agsbx_log_err "unsupported custom cutover kind: ${kind}"
       return "${AGSBX_EXIT_INPUT_ERR:-2}"
@@ -1059,6 +1081,13 @@ _agsbx_tx_compensate_svc_step() {
       agsbx_svc_disable "$comp" || return 1
       ;;
   esac
+  if [ "$comp" = 'cloudflared' ] && [ -f "${AGSBX_FILE_STATE_ARGO:-}" ] && [ ! -L "${AGSBX_FILE_STATE_ARGO:-}" ]; then
+    if agsbx_kv_load "${AGSBX_FILE_STATE_ARGO}" TX_RB_ARGO 'argo_state' 1 2>/dev/null \
+      && [ "$(agsbx_kv_get TX_RB_ARGO 'mode' 2>/dev/null)" = 'temporary' ] \
+      && [ -n "${AGSBX_DIR_LOGS:-}" ] && [ ! -L "${AGSBX_DIR_LOGS}/cloudflared.log" ]; then
+      : > "${AGSBX_DIR_LOGS}/cloudflared.log"
+    fi
+  fi
   agsbx_svc_restart "$comp" || return 1
   return 0
 }
@@ -1197,6 +1226,15 @@ EOF_RB_R1
           ip_policy)
             agsbx_ip_policy_restore_tx_snapshot "${tx_dir}/snapshot/custom/${sid}" || step_rc=$?
             ;;
+          ufw_slot)
+            agsbx_fw_restore_ufw_slot "${tx_dir}/snapshot/custom/${sid}" || step_rc=$?
+            ;;
+          mita_dep)
+            agsbx_core_mita_restore_dep "${tx_dir}/snapshot/custom/${sid}" || step_rc=$?
+            ;;
+          mita_pkg)
+            agsbx_core_mita_restore_pkg "${tx_dir}/snapshot/custom/${sid}" || step_rc=$?
+            ;;
           *)
             agsbx_log_err "rollback: unsupported custom_hook target '${target}' for step ${sid}"
             step_rc=1
@@ -1226,27 +1264,45 @@ EOF_RB_R2
     agsbx_log_err "rollback: systemctl daemon-reload failed before service restart"
   fi
 
-  # Phase R3: Restart previously-active services against restored binaries, configs & units
+  # Phase R3: Restart previously-active services in dependency order (singbox -> cores -> cloudflared)
   if [ -n "$r3_restart_steps" ]; then
-    while IFS=$'\t' read -r sid tb64; do
-      [ -n "$sid" ] || continue
-      target=$(printf '%s' "$tb64" | agsbx_dec_b64_raw) || {
-        fail_count=$(( fail_count + 1 ))
-        continue
-      }
-      agsbx_tx_wal_append 'COMP_INTENT' "$sid" 'svc_state' "$target" 'phase=restart' "$journal" || true
-      step_rc=0
-      _agsbx_tx_compensate_svc_step "$tx_dir" "$sid" "$target" 'restart' || step_rc=$?
-      if [ "$step_rc" -eq 0 ]; then
-        agsbx_tx_wal_append 'COMP_DONE' "$sid" 'svc_state' "$target" 'ok_restarted' "$journal" || true
-      else
-        fail_count=$(( fail_count + 1 ))
-        agsbx_tx_wal_append 'COMP_FAIL' "$sid" 'svc_state' "$target" "phase=restart rc=${step_rc}" "$journal" || true
-        agsbx_log_err "rollback: step ${sid} (svc_state restart ${target}) failed (rc=${step_rc}); continuing independent steps"
-      fi
-    done <<EOF_RB_R3
+    local r3_tier r3_match
+    for r3_tier in 1 2 3; do
+      while IFS=$'\t' read -r sid tb64; do
+        [ -n "$sid" ] || continue
+        target=$(printf '%s' "$tb64" | agsbx_dec_b64_raw) || {
+          if [ "$r3_tier" -eq 1 ]; then
+            fail_count=$(( fail_count + 1 ))
+          fi
+          continue
+        }
+        r3_match='no'
+        case "$r3_tier:$target" in
+          1:singbox) r3_match='yes' ;;
+          3:cloudflared) r3_match='yes' ;;
+          2:singbox|2:cloudflared) r3_match='no' ;;
+          2:*) r3_match='yes' ;;
+        esac
+        [ "$r3_match" = 'yes' ] || continue
+        agsbx_tx_wal_append 'COMP_INTENT' "$sid" 'svc_state' "$target" 'phase=restart' "$journal" || true
+        step_rc=0
+        _agsbx_tx_compensate_svc_step "$tx_dir" "$sid" "$target" 'restart' || step_rc=$?
+        if [ "$step_rc" -eq 0 ]; then
+          agsbx_tx_wal_append 'COMP_DONE' "$sid" 'svc_state' "$target" 'ok_restarted' "$journal" || true
+        else
+          fail_count=$(( fail_count + 1 ))
+          agsbx_tx_wal_append 'COMP_FAIL' "$sid" 'svc_state' "$target" "phase=restart rc=${step_rc}" "$journal" || true
+          agsbx_log_err "rollback: step ${sid} (svc_state restart ${target}) failed (rc=${step_rc}); continuing independent steps"
+        fi
+      done <<EOF_RB_R3
 $r3_restart_steps
 EOF_RB_R3
+    done
+  fi
+
+  # R3-19: If rollback restarted a temporary Argo tunnel, refresh persisted domain and exports
+  if [ "$fail_count" -eq 0 ] && declare -F agsbx_argo_post_rollback_sync >/dev/null 2>&1; then
+    agsbx_argo_post_rollback_sync || agsbx_log_warn "rollback: temporary Argo domain post-rollback sync warning"
   fi
 
   if [ "$fail_count" -eq 0 ]; then

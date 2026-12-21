@@ -57,22 +57,25 @@ agsbx_summary_print_redacted() {
 
   agsbx_install_json_read SUM_INST >/dev/null 2>&1 || inst_rc=$?
   if [ "$inst_rc" -eq 0 ]; then
-    last_tx=$(agsbx_kv_get SUM_INST 'last_tx_id' 2>/dev/null) || last_tx='none'
-    updated_at=$(agsbx_kv_get SUM_INST 'updated_at' 2>/dev/null) || updated_at='none'
+    _agsbx_kv_get_into SUM_INST 'last_tx_id' last_tx || last_tx='none'
+    _agsbx_kv_get_into SUM_INST 'updated_at' updated_at || updated_at='none'
     printf 'Deployment: committed (last_tx_id=%s, updated_at=%s)\n' "$last_tx" "$updated_at"
 
     if agsbx_kv_load "${AGSBX_FILE_STATE_DEPLOY:?}" SUM_DEP 'deployment' 1 2>/dev/null; then
-      protos=$(agsbx_kv_get SUM_DEP 'protocols' 2>/dev/null) || protos='none'
-      cores=$(agsbx_kv_get SUM_DEP 'cores' 2>/dev/null) || cores=''
-      server_addr=$(agsbx_kv_get SUM_DEP 'server_addr' 2>/dev/null) || server_addr='unset'
-      node_name=$(agsbx_kv_get SUM_DEP 'node_name' 2>/dev/null) || node_name='unset'
+      _agsbx_kv_get_into SUM_DEP 'protocols' protos || protos='none'
+      _agsbx_kv_get_into SUM_DEP 'cores' cores || cores=''
+      _agsbx_kv_get_into SUM_DEP 'server_addr' server_addr || server_addr='unset'
+      _agsbx_kv_get_into SUM_DEP 'node_name' node_name || node_name='unset'
       printf 'Config: protocols=[%s] cores=[%s] server=%s name=%s\n' \
         "$protos" "${cores:-none}" "$server_addr" "$node_name"
     fi
 
     if agsbx_kv_load "${AGSBX_FILE_STATE_PORTS:?}" SUM_PORTS 'ports' 1 2>/dev/null; then
       for p in $protos; do
-        pval=$(agsbx_kv_get SUM_PORTS "port.${p}" 2>/dev/null) || pval=''
+        _agsbx_kv_get_into SUM_PORTS "port.${p}" pval || pval=''
+        if [ -z "$pval" ] && [ "$p" = 'mieru' ]; then
+          _agsbx_kv_get_into SUM_PORTS 'range.mieru' pval || pval=''
+        fi
         if [ -n "$pval" ]; then
           port_line="${port_line}${port_line:+ }${p}=${pval}"
         fi
@@ -80,24 +83,58 @@ agsbx_summary_print_redacted() {
       [ -n "$port_line" ] && printf 'Ports: %s\n' "$port_line"
     fi
 
+    # Redacted P4 feature status (WARP / Secondary / Argo — never prints keys, tokens, or passwords)
+    local warp_r=''
+    _agsbx_kv_get_into SUM_DEP 'warp_rule' warp_r || warp_r=''
+    if [ -n "$warp_r" ]; then
+      printf 'WARP: rule=%s\n' "$warp_r"
+    fi
+
+    if [ -d "${AGSBX_DIR_STATE_SECONDARY:-}" ] && [ ! -L "${AGSBX_DIR_STATE_SECONDARY:-}" ]; then
+      if [ -f "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ] && [ ! -L "${AGSBX_DIR_STATE_SECONDARY}/index.kv" ]; then
+        if agsbx_kv_load "${AGSBX_DIR_STATE_SECONDARY}/index.kv" SUM_SEC 'secondary_index' 1 2>/dev/null; then
+          local sec_grps='' sec_br='no' sec_rc=0
+          _agsbx_kv_get_into SUM_SEC 'groups' sec_grps || sec_grps=''
+          _agsbx_kv_get_into SUM_SEC 'needs_singbox' sec_br || sec_br='no'
+          printf 'Secondary: groups=[%s] singbox_bridge=%s\n' "$sec_grps" "$sec_br"
+          if declare -F agsbx_sec_check_bridge_state >/dev/null 2>&1; then
+            agsbx_sec_check_bridge_state any "${AGSBX_DIR_STATE_SECONDARY}" "${AGSBX_DIR_SECRETS}" 2>/dev/null || sec_rc=$?
+            if [ "$sec_rc" -eq 2 ]; then
+              agsbx_log_warn "secondary Sing-box bridge dependency unhealthy or corrupt (#36)"
+            fi
+          fi
+        fi
+      fi
+    fi
+
+    if [ -f "${AGSBX_FILE_STATE_ARGO:-}" ] && [ ! -L "${AGSBX_FILE_STATE_ARGO:-}" ]; then
+      if agsbx_kv_load "${AGSBX_FILE_STATE_ARGO}" SUM_ARGO 'argo_state' 1 2>/dev/null; then
+        local a_mode='' a_tgt='' a_dom=''
+        _agsbx_kv_get_into SUM_ARGO 'mode' a_mode || a_mode='unknown'
+        _agsbx_kv_get_into SUM_ARGO 'target' a_tgt || a_tgt='unknown'
+        _agsbx_kv_get_into SUM_ARGO 'domain' a_dom || a_dom='pending'
+        printf 'Argo: mode=%s target=%s domain=%s\n' "$a_mode" "$a_tgt" "$a_dom"
+      fi
+    fi
+
     if [ -f "${AGSBX_FILE_CERT_ACTIVE:-}" ] && [ ! -L "${AGSBX_FILE_CERT_ACTIVE:-}" ]; then
       if agsbx_kv_load "${AGSBX_FILE_CERT_ACTIVE}" SUM_CERT 'cert_active' 1 2>/dev/null; then
-        local c_gen c_src c_sni c_sha
-        c_gen=$(agsbx_kv_get SUM_CERT 'generation' 2>/dev/null) || c_gen='unknown'
-        c_src=$(agsbx_kv_get SUM_CERT 'source' 2>/dev/null) || c_src='unknown'
-        c_sni=$(agsbx_kv_get SUM_CERT 'sni' 2>/dev/null) || c_sni='unknown'
-        c_sha=$(agsbx_kv_get SUM_CERT 'sha256' 2>/dev/null) || c_sha=''
+        local c_gen='' c_src='' c_sni='' c_sha=''
+        _agsbx_kv_get_into SUM_CERT 'generation' c_gen || c_gen='unknown'
+        _agsbx_kv_get_into SUM_CERT 'source' c_src || c_src='unknown'
+        _agsbx_kv_get_into SUM_CERT 'sni' c_sni || c_sni='unknown'
+        _agsbx_kv_get_into SUM_CERT 'sha256' c_sha || c_sha=''
         printf 'Cert: gen=%s source=%s sni=%s sha256=%s\n' "$c_gen" "$c_src" "$c_sni" "${c_sha:0:12}"
       fi
     fi
 
     if [ -f "${AGSBX_FILE_STATE_FIREWALL:-}" ] && [ ! -L "${AGSBX_FILE_STATE_FIREWALL:-}" ]; then
       if agsbx_kv_load "${AGSBX_FILE_STATE_FIREWALL}" SUM_FW 'firewall' 1 2>/dev/null; then
-        local fw_hm fw_sr fw_xr fw_us
-        fw_hm=$(agsbx_kv_get SUM_FW 'hop.managed' 2>/dev/null) || fw_hm='no'
-        fw_sr=$(agsbx_kv_get SUM_FW 'hop.shypt.range' 2>/dev/null) || fw_sr=''
-        fw_xr=$(agsbx_kv_get SUM_FW 'hop.xhypt.range' 2>/dev/null) || fw_xr=''
-        fw_us=$(agsbx_kv_get SUM_FW 'ufw.slots' 2>/dev/null) || fw_us=''
+        local fw_hm='' fw_sr='' fw_xr='' fw_us=''
+        _agsbx_kv_get_into SUM_FW 'hop.managed' fw_hm || fw_hm='no'
+        _agsbx_kv_get_into SUM_FW 'hop.shypt.range' fw_sr || fw_sr=''
+        _agsbx_kv_get_into SUM_FW 'hop.xhypt.range' fw_xr || fw_xr=''
+        _agsbx_kv_get_into SUM_FW 'ufw.slots' fw_us || fw_us=''
         printf 'Firewall: hop_managed=%s%s%s%s\n' \
           "$fw_hm" \
           "${fw_sr:+ shypt=${fw_sr}}" \
@@ -121,8 +158,8 @@ agsbx_summary_print_redacted() {
         insp_rc=0
         agsbx_svc_inspect "$core" SUM_SVC 2>/dev/null || insp_rc=$?
         if [ "$insp_rc" -eq 0 ]; then
-          active_st=$(agsbx_kv_get SUM_SVC 'active_state' 2>/dev/null) || active_st='unknown'
-          main_pid=$(agsbx_kv_get SUM_SVC 'main_pid' 2>/dev/null) || main_pid='0'
+          _agsbx_kv_get_into SUM_SVC 'active_state' active_st || active_st='unknown'
+          _agsbx_kv_get_into SUM_SVC 'main_pid' main_pid || main_pid='0'
         else
           active_st='unknown'
           main_pid='0'
@@ -133,6 +170,15 @@ agsbx_summary_print_redacted() {
         elif [ "$core" = 'singbox' ] && [ -x "${AGSBX_DIR_BIN:-}/sing-box" ] && [ ! -L "${AGSBX_DIR_BIN:-}/sing-box" ]; then
           sb_ver=$(agsbx_core_singbox_binary_version "${AGSBX_DIR_BIN}/sing-box" 2>/dev/null) || sb_ver='unknown'
           printf 'Service [%s]: state=%s pid=%s version=%s\n' "$core" "$active_st" "$main_pid" "$sb_ver"
+        elif [ "$core" = 'mita' ] && declare -F agsbx_core_mita_rpc_status >/dev/null 2>&1; then
+          local mita_rpc='UNKNOWN' mita_ver=''
+          mita_rpc=$(agsbx_core_mita_rpc_status 2>/dev/null) || mita_rpc='UNKNOWN'
+          mita_ver=$(agsbx_core_mita_installed_version 2>/dev/null) || mita_ver='unknown'
+          printf 'Service [%s]: state=%s pid=%s rpc=%s version=%s\n' "$core" "$active_st" "$main_pid" "$mita_rpc" "$mita_ver"
+        elif [ "$core" = 'cloudflared' ] && [ -x "${AGSBX_DIR_BIN:-}/cloudflared" ] && [ ! -L "${AGSBX_DIR_BIN:-}/cloudflared" ]; then
+          local cf_ver=''
+          cf_ver=$(agsbx_argo_binary_version "${AGSBX_DIR_BIN}/cloudflared" 2>/dev/null) || cf_ver='unknown'
+          printf 'Service [%s]: state=%s pid=%s version=%s\n' "$core" "$active_st" "$main_pid" "$cf_ver"
         else
           printf 'Service [%s]: state=%s pid=%s\n' "$core" "$active_st" "$main_pid"
         fi
