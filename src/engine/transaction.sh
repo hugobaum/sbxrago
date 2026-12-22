@@ -208,7 +208,7 @@ agsbx_install_json_write() {
   e_fmt=$(_agsbx_tx_json_escape "${AGSBX_INSTALL_FORMAT:-AIRGOSBX_INSTALL_V2}") || return 1
   e_cver=$(_agsbx_tx_json_escape "${AGSBX_CONTRACT_VERSION:-2.0.0}") || return 1
   e_impl=$(_agsbx_tx_json_escape "${AGSBX_IMPLEMENTATION:-dev2-shell}") || return 1
-  e_aver=$(_agsbx_tx_json_escape "${AGSBX_VERSION:-v2.0.0 (261219)}") || return 1
+  e_aver=$(_agsbx_tx_json_escape "${AGSBX_VERSION:-v2.0.0 (261222)}") || return 1
   e_root=$(_agsbx_tx_json_escape "${AGSBX_ROOT:?}") || return 1
   e_cat=$(_agsbx_tx_json_escape "$created_at") || return 1
   e_uat=$(_agsbx_tx_json_escape "$now_utc") || return 1
@@ -1705,7 +1705,7 @@ agsbx_tx_cli_run() {
         [ "$rec_lock_rc" -eq 0 ] || return "$rec_lock_rc"
         rec_lock='yes'
       fi
-      agsbx_tx_recover_all || rec_rc=$?
+      agsbx_tx_recover_all '' || rec_rc=$?
       [ "$rec_lock" = 'yes' ] && agsbx_lock_release
       return "$rec_rc"
       ;;
