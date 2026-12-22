@@ -139,7 +139,7 @@ agsbx_inv_classify_path() {
   local re_pid='^run/pids/(xray|singbox|caddy|cloudflared|sub_httpd)\.(pid|svc)$'
   local re_prof='^secrets/xray-profiles/(vlpt|xhpt|xhypt|vxpt|vwpt|vmpt|xvcdnpt|xvargopt)\.kv$'
   local re_log='^logs/[a-z0-9_.-]+\.log$'
-  local re_sub_plain='^sub/plain/[A-Za-z0-9_-]{16,128}(/(jh\.txt|clmi\.yaml))?$'
+  local re_sub_plain='^sub/plain/[A-Za-z0-9_-]{16,128}(/(jh\.txt|jhsub\.txt|jhsub\.txt\.sha256|clmi\.yaml|clmi\.yaml\.sha256|password\.sha256|\.complete))?$'
   local re_tuning='^state/sys-tuning/[a-z0-9_.-]+\.(kv|conf)$'
   local re_ippol='^state/ip-policy/[a-z0-9_.-]+\.(kv|conf|bak)$'
   local re_mita_pkg='^state/mita-pkg/mita[_-][0-9A-Za-z._-]+\.(deb|rpm|sha256)$'
@@ -205,8 +205,8 @@ EOF_INV_LOOKUP
   fi
   if [[ "$rel" =~ $re_sub_plain ]]; then
     case "$rel" in
-      *.txt|*.yaml) printf 'file\tshared_data\tno\tno\n' ;;
-      *)            printf 'dir\tshared_data\tno\tno\n' ;;
+      *.txt|*.yaml|*.sha256|*/.complete) printf 'file\tshared_data\tno\tno\n' ;;
+      *)                                 printf 'dir\tshared_data\tno\tno\n' ;;
     esac
     return 0
   fi

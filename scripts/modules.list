@@ -36,6 +36,8 @@ src/domain/certs.sh
 src/domain/warp.sh
 src/domain/secondary.sh
 src/domain/argo.sh
+src/domain/subscription_assets.sh
+src/domain/subscription.sh
 src/cores/xray.sh
 src/cores/singbox.sh
 src/cores/caddy_naive.sh

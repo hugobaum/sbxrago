@@ -574,7 +574,16 @@ _agsbx_svc_noinit_read_live_pid() {
     cmd_bin="${exec_s%% *}"
     if [ -n "$cmd_bin" ]; then
       cmdline=$(agsbx_proc_read_cmdline "$pid" 2>/dev/null) || cmdline=''
-      if [ -n "$cmdline" ]; then
+      if [ "$comp" = sub_httpd ]; then
+        # The boot helper execs BusyBox in place. Match this instance's
+        # configuration and document root as well as its saved start time.
+        [ -n "$saved_st" ] && [ "$saved_st" = "$cur_st" ] || return 1
+        case " ${cmdline% } " in
+          *" httpd -f -c ${AGSBX_FILE_SUB_HTTPD:?} -p 127.0.0.1:"*" -h ${AGSBX_WEBSBX_DIR:?} "*) ;;
+          *" ${cmd_bin} "*) ;;
+          *) return 1 ;;
+        esac
+      elif [ -n "$cmdline" ]; then
         case " ${cmdline} " in
           *" ${cmd_bin} "*|*"/${cmd_bin##*/} "*) ;;
           *) return 1 ;;
@@ -995,8 +1004,14 @@ _agsbx_svc_action() {
           ;;
         enable)
           if command -v crontab >/dev/null 2>&1; then
-            agsbx_cron_upsert "boot_${comp}" '@reboot' \
-              "${AGSBX_LAUNCHER_PATH} start ${comp} >> ${AGSBX_DIR_LOGS}/${comp}-boot.log 2>&1" || return $?
+            if [ "$comp" = 'sub_httpd' ] && [ -n "${AGSBX_FILE_SUB_START:-}" ]; then
+              # Standalone offline boot helper (zero dependency on app/releases/ or launcher)
+              agsbx_cron_upsert "boot_${comp}" '@reboot' \
+                "${AGSBX_FILE_SUB_START} --boot >> ${AGSBX_DIR_LOGS}/${comp}-boot.log 2>&1" || return $?
+            else
+              agsbx_cron_upsert "boot_${comp}" '@reboot' \
+                "${AGSBX_LAUNCHER_PATH} start ${comp} >> ${AGSBX_DIR_LOGS}/${comp}-boot.log 2>&1" || return $?
+            fi
           fi
           return 0
           ;;

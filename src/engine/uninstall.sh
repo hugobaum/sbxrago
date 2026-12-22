@@ -68,6 +68,19 @@ agsbx_engine_uninstall_preview() {
   if [ -f "${AGSBX_FILE_SYS_TUNING_STATE:-}" ] && [ ! -L "${AGSBX_FILE_SYS_TUNING_STATE:-}" ]; then
     printf '獨立系統調優記錄：存在 (%s)\n' "${AGSBX_FILE_SYS_TUNING_STATE}"
   fi
+  if [ -e "${AGSBX_WEBSBX_DIR:-}" ] || [ -L "${AGSBX_WEBSBX_DIR:-}" ]; then
+    local w_rc=0
+    if declare -F agsbx_sub_tree_is_owned >/dev/null 2>&1; then
+      agsbx_sub_tree_is_owned "${AGSBX_WEBSBX_DIR}" || w_rc=$?
+    else
+      w_rc=3
+    fi
+    if [ "$w_rc" -eq 0 ]; then
+      printf '受管訂閱目錄：存在 (%s，將於清理時移除)\n' "${AGSBX_WEBSBX_DIR}"
+    elif [ "$w_rc" -eq 3 ]; then
+      printf '外部／未受管目錄：%s（將保留，不刪除）\n' "${AGSBX_WEBSBX_DIR}"
+    fi
+  fi
   return 0
 }
 
@@ -342,8 +355,27 @@ agsbx_engine_uninstall_run() {
     return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
   fi
 
-  # Step 2: Sweep managed proxy files under $AGSBX_ROOT (strictly preserves app/, state/sys-tuning/, unknown files)
-  _agsbx_uninst_sweep_root_subset 'proxy_only' || true
+  # Verify the docroot against this deployment before removing its private metadata.
+  if [ -f "${AGSBX_FILE_SUB_CONFIG:-}" ] && declare -F agsbx_sub_uninstall_websbx >/dev/null 2>&1; then
+    local websbx_existed='no' sub_un_rc=0
+    if [ -e "${AGSBX_WEBSBX_DIR:-}" ] || [ -L "${AGSBX_WEBSBX_DIR:-}" ]; then websbx_existed='yes'; fi
+    if [ "$websbx_existed" = 'yes' ]; then
+      agsbx_sub_uninstall_websbx || sub_un_rc=$?
+      if [ "$sub_un_rc" -eq 0 ]; then
+        _AGSBX_UNINST_REMOVED_COUNT=$(( _AGSBX_UNINST_REMOVED_COUNT + 1 ))
+      elif [ "$sub_un_rc" -eq "${AGSBX_TRI_FOREIGN:-3}" ]; then
+        _AGSBX_UNINST_PRESERVED_UNKNOWN="${_AGSBX_UNINST_PRESERVED_UNKNOWN}${_AGSBX_UNINST_PRESERVED_UNKNOWN:+
+}${AGSBX_WEBSBX_DIR} (unmanaged_or_symlink_websbx)"
+      else
+        agsbx_log_err "uninstall: failed removing managed subscription docroot ${AGSBX_WEBSBX_DIR} (rc=${sub_un_rc})"
+        _AGSBX_UNINST_FAIL_COUNT=$(( _AGSBX_UNINST_FAIL_COUNT + 1 ))
+      fi
+    fi
+  fi
+
+  if [ "$_AGSBX_UNINST_FAIL_COUNT" -eq 0 ]; then
+    _agsbx_uninst_sweep_root_subset 'proxy_only' || true
+  fi
 
   # Remove meta/install.json ONLY after all other proxy artifacts cleared cleanly (prevents partial-clear deploy)
   if [ "$_AGSBX_UNINST_FAIL_COUNT" -eq 0 ] && [ -f "${AGSBX_FILE_INSTALL_JSON}" ] && [ ! -L "${AGSBX_FILE_INSTALL_JSON}" ]; then

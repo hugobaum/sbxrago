@@ -51,7 +51,7 @@ agsbx_summary_print_redacted() {
     tuning_st='present'
   fi
 
-  printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261221.1)}" "$takeover_st" "$op_label"
+  printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261221.2)}" "$takeover_st" "$op_label"
   printf 'Host: os=%s arch=%s init=%s  |  App: %s (%s)  |  Sys-Tuning: %s\n' \
     "$os_name" "$arch" "$init_be" "$app_st" "${AGSBX_ACTIVE_RELEASE_ID:-source_tree}" "$tuning_st"
 
@@ -128,6 +128,31 @@ agsbx_summary_print_redacted() {
       fi
     fi
 
+    if [ -f "${AGSBX_FILE_SUB_CONFIG:-}" ] && [ ! -L "${AGSBX_FILE_SUB_CONFIG:-}" ]; then
+      if agsbx_kv_load "${AGSBX_FILE_SUB_CONFIG}" SUM_SUB 'sub_config' 1 2>/dev/null; then
+        local s_auth='' s_fmt='' s_port='' s_state='' s_pend='no'
+        _agsbx_kv_get_into SUM_SUB 'auth_mode' s_auth || s_auth='unknown'
+        _agsbx_kv_get_into SUM_SUB 'format' s_fmt || s_fmt='unknown'
+        _agsbx_kv_get_into SUM_SUB 'public_port' s_port || s_port='0'
+        _agsbx_kv_get_into SUM_SUB 'public_state' s_state || s_state='unknown'
+        if declare -F agsbx_sub_is_pending >/dev/null 2>&1 && agsbx_sub_is_pending; then
+          s_pend='yes'
+        fi
+        printf 'Subscription: enabled=yes auth_mode=%s format=%s port=%s state=%s pending=%s\n' \
+          "$s_auth" "$s_fmt" "$s_port" "$s_state" "$s_pend"
+        insp_rc=0
+        agsbx_svc_inspect 'sub_httpd' SUM_SUB_SVC 2>/dev/null || insp_rc=$?
+        if [ "$insp_rc" -eq 0 ]; then
+          _agsbx_kv_get_into SUM_SUB_SVC 'active_state' active_st || active_st='unknown'
+          _agsbx_kv_get_into SUM_SUB_SVC 'main_pid' main_pid || main_pid='0'
+        else
+          active_st='unknown'
+          main_pid='0'
+        fi
+        printf 'Service [sub_httpd]: state=%s pid=%s\n' "$active_st" "$main_pid"
+      fi
+    fi
+
     if [ -f "${AGSBX_FILE_STATE_FIREWALL:-}" ] && [ ! -L "${AGSBX_FILE_STATE_FIREWALL:-}" ]; then
       if agsbx_kv_load "${AGSBX_FILE_STATE_FIREWALL}" SUM_FW 'firewall' 1 2>/dev/null; then
         local fw_hm='' fw_sr='' fw_xr='' fw_us=''
@@ -192,6 +217,8 @@ agsbx_summary_print_redacted() {
 
   if [ "$takeover_st" = 'pending_tx' ]; then
     agsbx_log_warn "unfinished transaction(s) detected in ${AGSBX_DIR_TX}; run 'agsbx tx recover' or open Doctor"
+  elif [ "$takeover_st" = 'pending_sub' ]; then
+    agsbx_log_warn "pending subscription state detected (${AGSBX_FILE_SUB_PENDING}); public entry remains closed; run 'agsbx tx recover'"
   fi
   return 0
 }

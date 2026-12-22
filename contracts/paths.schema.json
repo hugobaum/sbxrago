@@ -37,7 +37,7 @@
       "id": "public_sub_docroot",
       "path": "$HOME/websbx",
       "type": "dir",
-      "mode": "0755",
+      "mode": "0700",
       "required_uid": 0,
       "symlinks_allowed": false,
       "managed_only_when_sub_enabled": true,

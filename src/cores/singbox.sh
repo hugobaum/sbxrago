@@ -310,12 +310,22 @@ agsbx_core_singbox_render() {
     return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
   fi
 
+  local sub_en='no' sub_tls_core='' need_sub_proxy='no' sub_port='' sub_be_port='' sub_guard='' e_sub_guard=''
+  sub_en=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en='no'
+  if [ "$sub_en" = 'yes' ]; then
+    sub_tls_core=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_tls_core=''
+    if [ "$sub_tls_core" = 'singbox' ]; then
+      need_sub_proxy='yes'
+      need_tls='yes'
+    fi
+  fi
+
   local sec_ib_json='' sec_out_json='' sec_ep_json='' sec_rules_json='' sec_needs_dns='no'
   if [ -n "$sec_state_dir" ] && [ -f "${sec_state_dir}/index.kv" ] && declare -F agsbx_sec_render_singbox_inbounds >/dev/null 2>&1; then
     sec_ib_json=$(agsbx_sec_render_singbox_inbounds "$sec_state_dir" "$secrets_dir") || return $?
   fi
-  if [ -z "$sb_protos" ] && [ -z "$sec_ib_json" ]; then
-    agsbx_log_err "no enabled sing-box protocols or secondary bridges in SPEC to render"
+  if [ -z "$sb_protos" ] && [ -z "$sec_ib_json" ] && [ "$need_sub_proxy" != 'yes' ]; then
+    agsbx_log_err "no enabled sing-box protocols, secondary bridges, or subscription proxy in SPEC to render"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
 
@@ -635,6 +645,49 @@ ${sec_ib_json}"
     fi
   fi
 
+  # P5/S5.1: Subscription HTTPS TLS fallback proxy inbound on Sing-box
+  if [ "$need_sub_proxy" = 'yes' ]; then
+    sub_port=$(agsbx_kv_get PLAN 'port.sub_proxy' 2>/dev/null) || sub_port=''
+    sub_be_port=$(agsbx_kv_get PLAN 'port.sub_backend' 2>/dev/null) || sub_be_port=''
+    if ! agsbx_valid_port "$sub_port" || ! agsbx_valid_port "$sub_be_port"; then
+      agsbx_log_err "missing or invalid planned subscription proxy/backend ports for Sing-box"
+      return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+    fi
+    sub_guard=$(agsbx_secrets_rand_hex 32) || return $?
+    e_sub_guard=$(agsbx_json_escape_str "$sub_guard") || return 1
+    ib=$(cat <<EOF_SB_SUBPROXY
+    {
+      "type": "trojan",
+      "tag": "sub-https-proxy",
+      "listen": "${e_listen}",
+      "listen_port": ${sub_port},
+      "users": [
+        {
+          "password": "${e_sub_guard}"
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "alpn": ["http/1.1"],
+        "certificate_path": "${e_cert}",
+        "key_path": "${e_key}"
+      },
+      "fallback": {
+        "server": "127.0.0.1",
+        "server_port": ${sub_be_port}
+      }
+    }
+EOF_SB_SUBPROXY
+)
+    if [ "$first_ib" -eq 1 ]; then
+      inbounds_json="$ib"
+      first_ib=0
+    else
+      inbounds_json="${inbounds_json},
+${ib}"
+    fi
+  fi
+
   # P4: Resolve optional secondary proxy outbounds/endpoints/rules & WARP endpoint/rules
   local warp_rule='' sb_warp_used='no' sb_w_pri='direct' sb_w_fb='direct' sb_w_cidr='"::/0", "0.0.0.0/0"'
   local warp_ep_json='' endpoints_json=''
@@ -724,6 +777,9 @@ ${sec_ib_json}"
     fi
     printf '    "rules": [\n'
     printf '      {"action": "sniff"},\n'
+    if [ "$need_sub_proxy" = 'yes' ]; then
+      printf '      {"inbound": ["sub-https-proxy"], "action": "reject"},\n'
+    fi
     if [ -n "$sec_rules_json" ]; then
       printf '%s,\n' "$sec_rules_json"
     fi
@@ -883,6 +939,23 @@ agsbx_core_singbox_health() {
         ;;
     esac
   done
+
+  # Verify subscription HTTPS TLS proxy listener when hosted by Sing-box (P5/S5.1)
+  local sub_en_h='' sub_prov_h='' sub_port_h=''
+  sub_en_h=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en_h='no'
+  if [ "$sub_en_h" = 'yes' ] || agsbx_kv_has "$plan_ns" 'port.sub_proxy'; then
+    sub_prov_h=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_prov_h=''
+    if [ "$sub_prov_h" = 'singbox' ]; then
+      sub_port_h=$(agsbx_kv_get "$plan_ns" 'port.sub_proxy' 2>/dev/null) || sub_port_h=''
+      agsbx_valid_port "$sub_port_h" || { agsbx_log_err "singbox health check: missing port.sub_proxy"; return 1; }
+      listen_rc=0
+      agsbx_sys_pid_listens_port "$main_pid" tcp "$sub_port_h" || listen_rc=$?
+      if [ "$listen_rc" -ne 0 ]; then
+        agsbx_log_err "singbox health check failed: PID ${main_pid} not listening on tcp/${sub_port_h} for sub-https-proxy (rc=${listen_rc})"
+        return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+      fi
+    fi
+  fi
 
   # Verify all active loopback secondary bridge/sidecar TCP ports owned by Sing-box (#36)
   if [ -n "$sec_state_dir" ] && declare -F agsbx_sec_bridge_requirement >/dev/null 2>&1; then

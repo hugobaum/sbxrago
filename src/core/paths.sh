@@ -83,6 +83,7 @@ agsbx_paths_init() {
   AGSBX_FILE_SECRET_NAIVE_SIDECAR="${AGSBX_DIR_SECRETS}/naive-sidecar.kv"
   AGSBX_FILE_SECRET_MIERU="${AGSBX_DIR_SECRETS}/mieru.kv"
   AGSBX_FILE_SECRET_ARGO_TOKEN="${AGSBX_DIR_SECRETS}/argo.token"
+  AGSBX_FILE_SECRET_SUB_PASS="${AGSBX_DIR_SECRETS}/sub.pass"
   AGSBX_FILE_SECRET_SEC_BRIDGES="${AGSBX_DIR_SECRETS}/secondary-bridges.kv"
 
   # Subscription & runtime paths

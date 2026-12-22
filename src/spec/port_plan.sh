@@ -316,22 +316,50 @@ agsbx_port_plan_compute() {
     min_port=$(agsbx_proto_field "$p" min_port) || min_port='1'
     prev_p=$(agsbx_kv_get PREV "prev.port.${p}" 2>/dev/null) || prev_p=''
     if chosen=$(_agsbx_plan_pick_auto_port "$nets" "$p" "$core" "$caddy_preserved" "$min_port" 'no' "$prev_p"); then
+      _agsbx_plan_reserve_port "$nets" "$chosen" "$p" "$core" "$caddy_preserved" || had_conflict=1
       agsbx_kv_set PLAN "port.${p}" "$chosen" || return 2
     else
       had_conflict=1
     fi
   done
 
-  # Auto-allocated subscription port
-  if [ "$sub_en" = 'yes' ] && [ "$sub_req" = 'auto' ]; then
-    local sub_core cdn_only='no' prev_sub=''
-    sub_core=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_core='singbox'
-    [ -n "$cdnym" ] && cdn_only='yes'
-    prev_sub=$(agsbx_kv_get PREV 'prev.port.sub_proxy' 2>/dev/null) || prev_sub=''
-    if chosen=$(_agsbx_plan_pick_auto_port 'tcp' 'sub_proxy' "$sub_core" "$caddy_preserved" '1' "$cdn_only" "$prev_sub"); then
-      agsbx_kv_set PLAN 'port.sub_proxy' "$chosen" || return 2
+  # Auto-allocated subscription public proxy port & loopback HTTP backend port
+  if [ "$sub_en" = 'yes' ]; then
+    if [ "$sub_req" = 'auto' ]; then
+      local sub_core cdn_only='no' prev_sub=''
+      sub_core=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_core='singbox'
+      [ -n "$cdnym" ] && cdn_only='yes'
+      prev_sub=$(agsbx_kv_get PREV 'prev.port.sub_proxy' 2>/dev/null) || prev_sub=''
+      if chosen=$(_agsbx_plan_pick_auto_port 'tcp' 'sub_proxy' "$sub_core" "$caddy_preserved" '1' "$cdn_only" "$prev_sub"); then
+        _agsbx_plan_reserve_port 'tcp' "$chosen" 'sub_proxy' "$sub_core" "$caddy_preserved" || had_conflict=1
+        agsbx_kv_set PLAN 'port.sub_proxy' "$chosen" || return 2
+      else
+        had_conflict=1
+      fi
+    fi
+
+    local prev_sub_be='' chosen_be='' be_cand='' be_rc=0
+    prev_sub_be=$(agsbx_kv_get PREV 'prev.port.sub_backend' 2>/dev/null) || prev_sub_be=''
+    if chosen_be=$(_agsbx_plan_pick_auto_port 'tcp' 'sub_backend' 'sub_httpd' "$caddy_preserved" '1025' 'no' "$prev_sub_be"); then
+      _agsbx_plan_reserve_port 'tcp' "$chosen_be" 'sub_backend' 'sub_httpd' "$caddy_preserved" || had_conflict=1
+      agsbx_kv_set PLAN 'port.sub_backend' "$chosen_be" || return 2
     else
-      had_conflict=1
+      # Deterministic loopback fallback pool if host.candidate_ports exhausted (still honors #25 query gate)
+      for be_cand in 28443 28444 28445 28446 28447 28448 28449 28450; do
+        be_rc=0
+        _agsbx_plan_port_probe 'tcp' "$be_cand" 'sub_httpd' "$caddy_preserved" || be_rc=$?
+        if [ "$be_rc" -eq 2 ]; then
+          had_conflict=1
+          break
+        elif [ "$be_rc" -eq 0 ]; then
+          if _agsbx_plan_reserve_port 'tcp' "$be_cand" 'sub_backend' 'sub_httpd' "$caddy_preserved"; then
+            agsbx_kv_set PLAN 'port.sub_backend' "$be_cand" || return 2
+            chosen_be="$be_cand"
+          fi
+          break
+        fi
+      done
+      [ -n "$chosen_be" ] || had_conflict=1
     fi
   fi
 

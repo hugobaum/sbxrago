@@ -536,7 +536,18 @@ agsbx_core_xray_render() {
     agsbx_log_err "unsupported xray protocol(s): ${unsupported}"
     return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
   fi
-  if [ -z "$xray_protos" ]; then
+
+  local sub_en='no' sub_tls_core='' need_sub_proxy='no' sub_port='' sub_be_port='' sub_guard='' e_sub_guard=''
+  sub_en=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en='no'
+  if [ "$sub_en" = 'yes' ]; then
+    sub_tls_core=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_tls_core=''
+    if [ "$sub_tls_core" = 'xray' ]; then
+      need_sub_proxy='yes'
+      need_tls='yes'
+    fi
+  fi
+
+  if [ -z "$xray_protos" ] && [ "$need_sub_proxy" != 'yes' ]; then
     agsbx_log_err "no enabled xray protocols in SPEC to render"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
@@ -1152,6 +1163,60 @@ ${ib}"
     fi
   done
 
+  # P5/S5.1: Subscription HTTPS TLS fallback proxy inbound on Xray
+  if [ "$need_sub_proxy" = 'yes' ]; then
+    sub_port=$(agsbx_kv_get PLAN 'port.sub_proxy' 2>/dev/null) || sub_port=''
+    sub_be_port=$(agsbx_kv_get PLAN 'port.sub_backend' 2>/dev/null) || sub_be_port=''
+    if ! agsbx_valid_port "$sub_port" || ! agsbx_valid_port "$sub_be_port"; then
+      agsbx_log_err "missing or invalid planned subscription proxy/backend ports for Xray"
+      return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+    fi
+    sub_guard=$(agsbx_secrets_rand_hex 32) || return $?
+    e_sub_guard=$(agsbx_json_escape_str "$sub_guard") || return 1
+    ib=$(cat <<EOF_IB_SUBPROXY
+    {
+      "tag": "sub-https-proxy",
+      "listen": "${e_listen}",
+      "port": ${sub_port},
+      "protocol": "trojan",
+      "settings": {
+        "clients": [
+          {
+            "password": "${e_sub_guard}"
+          }
+        ],
+        "fallbacks": [
+          {
+            "dest": "127.0.0.1:${sub_be_port}",
+            "xver": 0
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "tls",
+        "tlsSettings": {
+          "alpn": ["http/1.1"],
+          "certificates": [
+            {
+              "certificateFile": "${e_cert}",
+              "keyFile": "${e_key}"
+            }
+          ]
+        }
+      }
+    }
+EOF_IB_SUBPROXY
+)
+    if [ "$first_ib" -eq 1 ]; then
+      inbounds_json="$ib"
+      first_ib=0
+    else
+      inbounds_json="${inbounds_json},
+${ib}"
+    fi
+  fi
+
   # P4: Resolve optional secondary proxy & WARP outbounds / routing rules
   local sec_out_json='' sec_rules_json='' warp_rule='' xr_warp_used='no'
   local xr_w_pri='direct' xr_w_fb='direct' xr_w_cidr='"::/0", "0.0.0.0/0"' xr_w_strat='ForceIPv6v4'
@@ -1187,6 +1252,10 @@ ${ib}"
     {\"protocol\": \"loopback\", \"tag\": \"landing-resolve-warp-out\", \"targetStrategy\": \"${e_wstrat}\", \"settings\": {\"inboundTag\": \"landing-resolved-warp-out\"}}"
     fi
   fi
+  if [ "$need_sub_proxy" = 'yes' ]; then
+    extra_outs="${extra_outs}${extra_outs:+,
+}    {\"protocol\": \"blackhole\", \"tag\": \"subscription-reject\"}"
+  fi
   if [ -n "$warp_out_json" ]; then
     extra_outs="${extra_outs}${extra_outs:+,
 }${warp_out_json}"
@@ -1196,8 +1265,12 @@ ${ib}"
 }${sec_out_json}"
   fi
 
+  if [ "$need_sub_proxy" = 'yes' ]; then
+    rules_json="      {\"type\": \"field\", \"inboundTag\": [\"sub-https-proxy\"], \"outboundTag\": \"subscription-reject\"}"
+  fi
   if [ -n "$sec_rules_json" ]; then
-    rules_json="$sec_rules_json"
+    rules_json="${rules_json}${rules_json:+,
+}${sec_rules_json}"
   fi
   if [ "$has_sopt" = 'yes' ]; then
     local lr_tags='"landing-resolved-direct"'
@@ -1458,6 +1531,23 @@ agsbx_core_xray_health() {
         ;;
     esac
   done
+
+  # Verify subscription HTTPS TLS proxy listener when hosted by Xray (P5/S5.1)
+  local sub_en_h='' sub_prov_h='' sub_port_h=''
+  sub_en_h=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en_h='no'
+  if [ "$sub_en_h" = 'yes' ] || agsbx_kv_has "$plan_ns" 'port.sub_proxy'; then
+    sub_prov_h=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_prov_h=''
+    if [ "$sub_prov_h" = 'xray' ]; then
+      sub_port_h=$(agsbx_kv_get "$plan_ns" 'port.sub_proxy' 2>/dev/null) || sub_port_h=''
+      agsbx_valid_port "$sub_port_h" || { agsbx_log_err "xray health check: missing port.sub_proxy"; return 1; }
+      listen_rc=0
+      agsbx_sys_pid_listens_port "$main_pid" tcp "$sub_port_h" || listen_rc=$?
+      if [ "$listen_rc" -ne 0 ]; then
+        agsbx_log_err "xray health check failed: PID ${main_pid} not listening on tcp/${sub_port_h} for sub-https-proxy (rc=${listen_rc})"
+        return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+      fi
+    fi
+  fi
 
   # #36: Fail closed if Xray depends on a Sing-box secondary bridge that is corrupt or down
   if [ -n "$sec_state_dir" ] && declare -F agsbx_sec_check_bridge_state >/dev/null 2>&1; then

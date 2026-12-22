@@ -440,6 +440,14 @@ agsbx_cert_decide_final_source() {
     fi
   fi
 
+  # P5/S5.1: HTTPS subscription strictly requires a publicly trusted CA certificate (reject self-signed pre-cutover)
+  local sub_en=''
+  sub_en=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en='no'
+  if [ "$sub_en" = 'yes' ] && [ "$req_mode" = 'selfsigned' ]; then
+    agsbx_log_err "HTTPS subscription requires a publicly trusted CA certificate (ACME, Caddy, or external cert); self-signed certificates are rejected"
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
   # v2.0.0 HARD GATE (§1.2 / §6.3): On existing deployment (rep), forbid cross-source switch or SNI change (exit 6)
   if [ "$has_existing" = 'yes' ] && [ "$explicit_req" = 'yes' ]; then
     if [ "$req_source" != "$cur_source" ]; then
@@ -703,6 +711,24 @@ agsbx_cert_verify_presented() {
     esac
   done
 
+  if agsbx_kv_has "$plan_ns" 'port.sub_proxy'; then
+    port=$(agsbx_kv_get "$plan_ns" 'port.sub_proxy' 2>/dev/null) || port=''
+    agsbx_valid_port "$port" || return 1
+    actual_sha=$(agsbx_cert_probe_presented_sha256 "$probe_host" "$port" "$sni" 5) || actual_sha=''
+    if [ -z "$actual_sha" ] && [ "$probe_host" = '127.0.0.1' ]; then
+      actual_sha=$(agsbx_cert_probe_presented_sha256 '::1' "$port" "$sni" 5) || actual_sha=''
+    fi
+    if [ -z "$actual_sha" ]; then
+      agsbx_log_err "presented TLS probe failed on TCP/${port} (sub-https-proxy): unable to read leaf certificate"
+      return 1
+    fi
+    if [ "$actual_sha" != "$expected_sha" ]; then
+      agsbx_log_err "presented TLS SHA-256 mismatch on TCP/${port} (sub-https-proxy): expected=${expected_sha}, got=${actual_sha}"
+      return 1
+    fi
+    probed_tcp=$(( probed_tcp + 1 ))
+  fi
+
   if [ "$probed_tcp" -eq 0 ] && [ "$had_udp_only" -eq 1 ]; then
     agsbx_log_info "only UDP/QUIC TLS protocols active; verified config generation paths & live restart (TCP s_client N/A for QUIC)"
   fi
@@ -769,6 +795,14 @@ _agsbx_cert_hydrate_spec_and_plan() {
   [ -z "$v" ] || agsbx_kv_set SPEC 'naive.domain' "$v" || return 1
   v=$(agsbx_kv_get "$deploy_ns" 'naive_site' 2>/dev/null) || v=''
   [ -z "$v" ] || agsbx_kv_set SPEC 'naive.site' "$v" || return 1
+  v=$(agsbx_kv_get "$deploy_ns" 'sub_enabled' 2>/dev/null) || v='no'
+  agsbx_kv_set SPEC 'sub.enabled' "$v" || return 1
+  if [ "$v" = 'yes' ]; then
+    port=$(agsbx_kv_get "$ports_ns" 'port.sub_proxy' 2>/dev/null) || port=''
+    [ -z "$port" ] || agsbx_kv_set PLAN 'port.sub_proxy' "$port" || return 1
+    port=$(agsbx_kv_get "$ports_ns" 'port.sub_backend' 2>/dev/null) || port=''
+    [ -z "$port" ] || agsbx_kv_set PLAN 'port.sub_backend' "$port" || return 1
+  fi
 
   for p in $protos; do
     agsbx_kv_set SPEC "proto.${p}.enabled" 'yes' || return 1
@@ -1119,6 +1153,11 @@ agsbx_engine_cert_run() {
   agsbx_tx_scan_leftovers >/dev/null || tx_rc=$?
   if [ "$tx_rc" -ne 0 ]; then
     agsbx_log_err "unfinished transaction exists under ${AGSBX_DIR_TX}; run 'agsbx tx recover' first"
+    [ "$we_lock" = 'yes' ] && agsbx_lock_release
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+  if declare -F agsbx_sub_is_pending >/dev/null 2>&1 && agsbx_sub_is_pending; then
+    agsbx_log_err "subscription transition is pending (${AGSBX_FILE_SUB_PENDING}); resolve with 'agsbx tx recover' before cert ${action} (R3-06)"
     [ "$we_lock" = 'yes' ] && agsbx_lock_release
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi

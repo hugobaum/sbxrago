@@ -1,8 +1,8 @@
-# Airgosbx dev2 — L5 Transactional Deployment Engine & Service Control (P4 complete: 19 Protocols, 5 Cores/Daemons, Secondary, WARP, Argo, Certs, Host Policies)
+# Airgosbx dev2 — L5 Transactional Deployment Engine & Service Control (P5/S5.1: 19 Protocols, 5 Cores/Daemons, Secondary, WARP, Argo, Certs, Subscription 4-Step Machine, Host Policies)
 # Orchestrates Stage 0-6 via src/engine/transaction.sh, core registry hooks (xray, singbox, caddy, mita),
-# domain services (secrets, certs, secondary, warp, argo), supply_chain.sh, port_plan.sh,
+# domain services (secrets, certs, secondary, warp, argo, subscription), supply_chain.sh, port_plan.sh,
 # firewall.sh, ip_policy.sh, tuning.sh, export/links.sh, and export/summary.sh.
-# Fails closed (exit 6) for features scheduled for P5 (sub=y, cert=interactive).
+# Fails closed (exit 6) for features scheduled past S5.1 (cert=interactive -> S5.4 TUI).
 
 [ -n "${_AGSBX_MOD_ENGINE_DEPLOY_LOADED:-}" ] && return 0
 _AGSBX_MOD_ENGINE_DEPLOY_LOADED=1
@@ -67,8 +67,12 @@ _agsbx_deploy_check_p4_scope() {
 
   sub_en=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en='no'
   if [ "$sub_en" = 'yes' ]; then
-    agsbx_log_err "HTTPS subscription publishing is scheduled for P5/S5.1"
-    return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+    needs_shared_tls='yes'
+    if ! declare -F agsbx_sub_resolve_plan >/dev/null 2>&1 \
+      || ! declare -F agsbx_sub_assets_boot_helper >/dev/null 2>&1; then
+      agsbx_log_err "HTTPS subscription domain modules are not loaded"
+      return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
+    fi
   fi
 
   if [ "$needs_shared_tls" = 'yes' ]; then
@@ -235,6 +239,7 @@ _agsbx_deploy_check_prewrite_types() {
     "${AGSBX_FILE_SECRET_NAIVE_SIDECAR}" \
     "${AGSBX_FILE_SECRET_MIERU}" \
     "${AGSBX_FILE_SECRET_ARGO_TOKEN}" \
+    "${AGSBX_FILE_SECRET_SUB_PASS}" \
     "${AGSBX_FILE_SECRET_SEC_BRIDGES}" \
     "${AGSBX_FILE_CERT_ACTIVE}" \
     "${AGSBX_FILE_CERT_EXTERNAL_KV}" \
@@ -244,6 +249,11 @@ _agsbx_deploy_check_prewrite_types() {
     "${AGSBX_FILE_STATE_FIREWALL}" \
     "${AGSBX_FILE_STATE_MITA}" \
     "${AGSBX_FILE_STATE_ARGO}" \
+    "${AGSBX_FILE_SUB_CONFIG}" \
+    "${AGSBX_FILE_SUB_PENDING}" \
+    "${AGSBX_FILE_SUB_HTTPD}" \
+    "${AGSBX_FILE_SUB_GATEWAY}" \
+    "${AGSBX_FILE_SUB_START}" \
     "${AGSBX_FILE_VERSION_KV}" \
     "${AGSBX_DIR_EXPORT}/jh.txt" \
     "${AGSBX_DIR_EXPORT}/xdns-client.json" \
@@ -256,7 +266,8 @@ _agsbx_deploy_check_prewrite_types() {
   done
 
   for target in "${AGSBX_DIR_IP_POLICY}" "${AGSBX_DIR_PIDS}" "${AGSBX_DIR_SECRETS}/xray-profiles" \
-    "${AGSBX_DIR_SECONDARY}" "${AGSBX_DIR_MITA_PKG_CACHE}" "${AGSBX_DIR_CERT_CADDY}"; do
+    "${AGSBX_DIR_SECONDARY}" "${AGSBX_DIR_MITA_PKG_CACHE}" "${AGSBX_DIR_CERT_CADDY}" \
+    "${AGSBX_DIR_SUB}" "${AGSBX_DIR_SUB_PLAIN}"; do
     if [ -L "$target" ] || { [ -e "$target" ] && [ ! -d "$target" ]; }; then
       agsbx_log_err "pre-write type gate failed: ${target} must be a directory (R3-24)"
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
@@ -377,6 +388,12 @@ _agsbx_deploy_load_prev_ports() {
           agsbx_kv_set PREV "prev.port.${p}" "$pval" || return 1
         fi
       done
+      for p in sub_proxy sub_backend; do
+        pval=$(agsbx_kv_get DEPLOY_PREV_PORTS "port.${p}" 2>/dev/null) || pval=''
+        if [ -n "$pval" ]; then
+          agsbx_kv_set PREV "prev.port.${p}" "$pval" || return 1
+        fi
+      done
     fi
   fi
   return 0
@@ -403,7 +420,7 @@ agsbx_engine_deploy_preview_text() {
 
   _agsbx_deploy_check_p4_scope || scope_rc=$?
   if [ "$scope_rc" -ne 0 ]; then
-    printf 'P4 範圍提示：目前支援全部 19 協議、Caddy/Mita、WARP、Argo、二級代理與憑證管理（HTTPS 訂閱與互動憑證於 P5 接齊）。\n'
+    printf 'P5/S5.1 範圍提示：支援全部 19 協議、HTTPS 訂閱、Caddy/Mita、WARP、Argo、二級代理與憑證管理（互動憑證於 S5.4 TUI 接齊）。\n'
     return "$scope_rc"
   fi
 
@@ -423,6 +440,9 @@ agsbx_engine_deploy_preview_text() {
       break
     fi
   done
+  if [ "$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null)" = 'yes' ]; then
+    need_tls='yes'
+  fi
   if [ "$need_tls" = 'yes' ]; then
     agsbx_cert_decide_final_source "$op" "${AGSBX_DIR_CERTS}" DEPLOY_PREV_CERT || cert_rc=$?
     if [ "$cert_rc" -ne 0 ]; then
@@ -447,6 +467,11 @@ agsbx_engine_deploy_preview_text() {
         printf '埠規劃 (%s): %s\n' "$p" "$next_p"
       fi
     done
+    if [ "$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null)" = 'yes' ]; then
+      printf '埠規劃 (sub_proxy): %s  |  回源 (sub_backend): 127.0.0.1:%s\n' \
+        "$(agsbx_kv_get PLAN 'port.sub_proxy' 2>/dev/null || printf 'unset')" \
+        "$(agsbx_kv_get PLAN 'port.sub_backend' 2>/dev/null || printf 'unset')"
+    fi
     return 0
   fi
 
@@ -508,6 +533,9 @@ agsbx_engine_deploy_run() {
   local hop_shy_r='' hop_shy_t='' hop_xhy_r='' hop_xhy_t='' hop_specs=''
   local prev_hop_managed='no' need_fw_hops='no' need_hop_cron='no' remove_hop_cron='no'
   local need_argo_cron='no' remove_argo_cron='no' need_ufw_mieru='no'
+  local sub_en='no' retire_sub='no' sub_tls_core='' sub_port='' sub_be_port=''
+  local sub_auth_mode='' sub_format='' sub_cand_dir='' sub_staged='no'
+  local unit_sub_path='' prev_sub_active='not-found' sub_need_cron='no'
   local defer_jh='no'
   local eff_ipv_mode='' ip_rc=0 fw_rc=0 tune_rc=0
   local retries=0 max_retries="${AGSBX_HEALTH_RETRY_MAX:-5}"
@@ -772,6 +800,28 @@ agsbx_engine_deploy_run() {
     has_sub_uri='yes'
   fi
 
+  # P5/S5.1: Subscription preflight (require URI protocol, public CA cert, isolation, FIPS/BusyBox gates)
+  _agsbx_kv_get_into SPEC 'sub.enabled' sub_en || sub_en='no'
+  if [ "$sub_en" = 'yes' ]; then
+    if [ "$has_sub_uri" != 'yes' ]; then
+      agsbx_log_err "HTTPS subscription requires at least one subscription-eligible URI protocol; refusing empty payload"
+      _agsbx_deploy_fail_abort 'sub_requires_uri_protocol' 2 "$we_acquired_lock" '' || rc=$?
+      return "$rc"
+    fi
+    need_tls='yes'
+    agsbx_sub_resolve_plan "$op" DEPLOY_SUB_PLAN || {
+      rc=$?
+      _agsbx_deploy_fail_abort 'sub_preflight_failed' "$rc" "$we_acquired_lock" '' || rc=$?
+      return "$rc"
+    }
+    _agsbx_kv_get_into DEPLOY_SUB_PLAN 'auth_mode' sub_auth_mode || sub_auth_mode='yes'
+    _agsbx_kv_get_into DEPLOY_SUB_PLAN 'format' sub_format || sub_format='aes-v1'
+    sub_tls_core=$(agsbx_core_sub_tls_provider "$cores") || {
+      _agsbx_deploy_fail_abort 'sub_tls_core_missing' 3 "$we_acquired_lock" '' || rc=$?
+      return "$rc"
+    }
+  fi
+
   # Decide FINAL certificate source & renewal port (R3-09) + cross-source / SNI-change gate (exit 6)
   if [ "$need_tls" = 'yes' ]; then
     cert_rc=0
@@ -831,6 +881,15 @@ EOF_DEPLOY_CONFLICTS
     fi
   fi
 
+  if [ "$sub_en" = 'yes' ]; then
+    _agsbx_kv_get_into PLAN 'port.sub_proxy' sub_port || sub_port=''
+    _agsbx_kv_get_into PLAN 'port.sub_backend' sub_be_port || sub_be_port=''
+    if ! agsbx_valid_port "$sub_port" || ! agsbx_valid_port "$sub_be_port"; then
+      _agsbx_deploy_fail_abort 'sub_ports_invalid' 3 "$we_acquired_lock" '' || rc=$?
+      return "$rc"
+    fi
+  fi
+
   # On-demand retirement checks: only probe previously managed units on `rep` (skip on fresh `install`)
   if [ "$op" = 'rep' ]; then
     if [ "$need_xray" = 'no' ]; then
@@ -853,6 +912,17 @@ EOF_DEPLOY_CONFLICTS
       if agsbx_core_mita_is_managed 2>/dev/null; then
         retire_mita='yes'
         need_ufw_mieru='yes'
+      fi
+    fi
+    if [ "$sub_en" = 'no' ]; then
+      own_rc=0; agsbx_svc_unit_is_managed 'sub_httpd' || own_rc=$?
+      if [ -e "${AGSBX_FILE_SUB_CONFIG:-}" ] || [ -L "${AGSBX_FILE_SUB_CONFIG:-}" ] \
+        || [ "$(agsbx_kv_get DEPLOY_PREV_DEP sub_enabled 2>/dev/null)" = yes ]; then
+        if [ "$own_rc" -ne 0 ] || ! agsbx_sub_verify_live_consistent; then
+          _agsbx_deploy_fail_abort 'unsafe_subscription_retirement' 3 "$we_acquired_lock" '' || rc=$?
+          return "$rc"
+        fi
+        retire_sub='yes'
       fi
     fi
   fi
@@ -1344,6 +1414,13 @@ EOF_DEPLOY_CONFLICTS
   if [ -n "$mieru_range" ]; then
     agsbx_kv_set DEPLOY_STG_PORTS 'range.mieru' "$mieru_range" || { _agsbx_deploy_fail_abort 'kv_set_range_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
   fi
+  if [ "$sub_en" = 'yes' ]; then
+    agsbx_kv_set DEPLOY_STG_PORTS 'port.sub_proxy' "$sub_port" \
+      && agsbx_kv_set DEPLOY_STG_PORTS 'port.sub_backend' "$sub_be_port" || {
+        _agsbx_deploy_fail_abort 'kv_set_sub_ports_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
+        return "$rc"
+      }
+  fi
   agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/ports.kv" DEPLOY_STG_PORTS 'ports' 1 0600 || {
     _agsbx_deploy_fail_abort 'stage_ports_kv_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
     return "$rc"
@@ -1367,6 +1444,10 @@ EOF_DEPLOY_CONFLICTS
     && agsbx_kv_set DEPLOY_STG_DEP 'server_ipv4' "$server_v4" \
     && agsbx_kv_set DEPLOY_STG_DEP 'server_ipv6' "$server_v6" \
     && agsbx_kv_set DEPLOY_STG_DEP 'showlinks' "$showlinks_policy" \
+    && agsbx_kv_set DEPLOY_STG_DEP 'sub_auth_mode' "$sub_auth_mode" \
+    && agsbx_kv_set DEPLOY_STG_DEP 'sub_enabled' "$sub_en" \
+    && agsbx_kv_set DEPLOY_STG_DEP 'sub_format' "$sub_format" \
+    && agsbx_kv_set DEPLOY_STG_DEP 'sub_tls_provider' "$sub_tls_core" \
     && agsbx_kv_set DEPLOY_STG_DEP 'systune' "$systune_policy" \
     && agsbx_kv_set DEPLOY_STG_DEP 'warp_rule' "$warp_rule" \
     && agsbx_kv_set DEPLOY_STG_DEP 'xdns_domain' "$xdns_dom" \
@@ -1384,7 +1465,7 @@ EOF_DEPLOY_CONFLICTS
     }
 
   agsbx_kv_clear DEPLOY_STG_VER || true
-  agsbx_kv_set DEPLOY_STG_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261221.1)}" || true
+  agsbx_kv_set DEPLOY_STG_VER 'agsbx_version' "${AGSBX_VERSION:-v2.0.0 (261221.2)}" || true
   agsbx_kv_set DEPLOY_STG_VER 'contract_version' "${AGSBX_CONTRACT_VERSION:-2.0.0}" || true
   [ -z "$xray_ver" ] || agsbx_kv_set DEPLOY_STG_VER 'xray_version' "$xray_ver" || true
   [ -z "$sb_ver" ] || agsbx_kv_set DEPLOY_STG_VER 'singbox_version' "$sb_ver" || true
@@ -1414,6 +1495,17 @@ EOF_DEPLOY_CONFLICTS
       _agsbx_deploy_fail_abort 'stage_export_jh_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
       return "$rc"
     }
+    if [ "$sub_en" = 'yes' ]; then
+      # Step 1 of 4-Step Subscription State Machine: private candidate staging & isolated auth check (old sub stays online!)
+      sub_cand_dir="${AGSBX_TX_STAGING_DIR}/sub_cand"
+      agsbx_sub_stage_and_verify_candidate "$sub_cand_dir" DEPLOY_SUB_PLAN "${AGSBX_TX_STAGING_DIR}/jh.txt" '' \
+        "$sub_port" "$sub_be_port" "$cert_sni" "$sub_tls_core" || {
+        rc=$?
+        _agsbx_deploy_fail_abort 'sub_step1_candidate_verify_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
+        return "$rc"
+      }
+      sub_staged='yes'
+    fi
   fi
 
   if [ "$has_xdns" = 'yes' ] || [ "$has_xicmp" = 'yes' ]; then
@@ -1443,6 +1535,7 @@ EOF_DEPLOY_CONFLICTS
   [ "$need_caddy" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_CERT_CADDY}" )
   [ "$has_secondary" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_SECONDARY}" )
   [ "$need_mita" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_MITA_PKG_CACHE}" )
+  [ "$sub_en" != 'yes' ] || ensure_dirs+=( "${AGSBX_DIR_SUB}" "${AGSBX_DIR_SUB_PLAIN}" )
   for d in "${ensure_dirs[@]}"; do
     agsbx_fs_ensure_dir "$d" 0700 "${AGSBX_ROOT}" || {
       _agsbx_deploy_fail_abort 'ensure_dir_failed' 1 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
@@ -1461,6 +1554,12 @@ EOF_DEPLOY_CONFLICTS
   fi
   if [ "$need_argo" = 'yes' ] || [ "$retire_argo" = 'yes' ]; then
     unit_argo_path=$(agsbx_svc_unit_path 'cloudflared') || { _agsbx_deploy_fail_abort 'unit_argo_path_failed' 3 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+  fi
+  if [ "$sub_en" = 'yes' ] || [ "$retire_sub" = 'yes' ]; then
+    unit_sub_path=$(agsbx_svc_unit_path 'sub_httpd') || { _agsbx_deploy_fail_abort 'unit_sub_path_failed' 3 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    if [ "$be" = 'noinit' ] && command -v crontab >/dev/null 2>&1; then
+      sub_need_cron='yes'
+    fi
   fi
 
   local snap_ok=1
@@ -1523,7 +1622,7 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   if [ "$cert_need_cron" = 'yes' ] || [ "$need_hop_cron" = 'yes' ] || [ "$remove_hop_cron" = 'yes' ] \
-    || [ "$need_argo_cron" = 'yes' ] || [ "$remove_argo_cron" = 'yes' ]; then
+    || [ "$need_argo_cron" = 'yes' ] || [ "$remove_argo_cron" = 'yes' ] || [ "$sub_need_cron" = 'yes' ]; then
     local cron_snap_rc=0
     agsbx_tx_snapshot_cron 'cron_managed' || cron_snap_rc=$?
     if [ "$cron_snap_rc" -eq 6 ]; then
@@ -1582,6 +1681,11 @@ EOF_DEPLOY_CONFLICTS
       agsbx_tx_snapshot_service 'svc_argo' 'cloudflared' || snap_ok=0
     fi
   fi
+  if [ "$sub_en" = 'yes' ] || [ "$retire_sub" = 'yes' ]; then
+    agsbx_tx_snapshot_file 'unit_sub_httpd' "$unit_sub_path" || snap_ok=0
+    agsbx_tx_snapshot_service 'svc_sub_httpd' 'sub_httpd' || snap_ok=0
+    agsbx_tx_snapshot_custom 'sub_state' 'sub_state' || snap_ok=0
+  fi
 
   agsbx_tx_snapshot_file 'state_ports' "${AGSBX_FILE_STATE_PORTS}" || snap_ok=0
   agsbx_tx_snapshot_file 'state_deploy' "${AGSBX_FILE_STATE_DEPLOY}" || snap_ok=0
@@ -1619,6 +1723,11 @@ EOF_DEPLOY_CONFLICTS
       prev_argo_active=$(agsbx_kv_get DEPLOY_SNAP_AR 'active_state' 2>/dev/null) || prev_argo_active='not-found'
     fi
     [ "$prev_argo_active" = 'active' ] && argo_svc_act='restart' || argo_svc_act='start'
+  fi
+  if [ "$sub_en" = 'yes' ]; then
+    if agsbx_kv_load "${AGSBX_TX_SNAPSHOT_DIR}/svc/svc_sub_httpd.kv" DEPLOY_SNAP_SUB 'svc_snapshot' 1 2>/dev/null; then
+      prev_sub_active=$(agsbx_kv_get DEPLOY_SNAP_SUB 'active_state' 2>/dev/null) || prev_sub_active='not-found'
+    fi
   fi
 
   _agsbx_deploy_abort_if_signaled "$we_acquired_lock" "$created_cert_gen_dir" || return $?
@@ -1700,6 +1809,14 @@ EOF_DEPLOY_CONFLICTS
   if [ "$cut_ok" -eq 1 ] && [ "$retire_argo" = 'yes' ]; then
     agsbx_tx_apply_service_action 'svc_argo' 'cloudflared' 'stop' \
       && agsbx_tx_apply_service_action 'svc_argo' 'cloudflared' 'disable' || cut_ok=0
+  fi
+  if [ "$cut_ok" -eq 1 ] && [ "$retire_sub" = 'yes' ]; then
+    : > "${AGSBX_TX_STAGING_DIR}/sub_retire.flag" || cut_ok=0
+    if [ "$cut_ok" -eq 1 ]; then
+      agsbx_tx_apply_service_action 'svc_sub_httpd' 'sub_httpd' 'stop' \
+        && agsbx_tx_apply_service_action 'svc_sub_httpd' 'sub_httpd' 'disable' \
+        && agsbx_tx_apply_custom 'sub_state' 'sub_state' 'retire' || cut_ok=0
+    fi
   fi
   if [ "$cut_ok" -eq 1 ] && [ "$retire_xray" = 'yes' ]; then
     agsbx_tx_apply_service_action 'svc_xray' 'xray' 'stop' \
@@ -1967,6 +2084,28 @@ EOF_DEPLOY_CONFLICTS
       agsbx_tx_remove_file 'export_jh' "${AGSBX_DIR_EXPORT}/jh.txt" || cut_ok=0
     fi
   fi
+
+  # Step 4G (Subscription Step 1 if deferred + Step 2): Write 7-field pending.kv, close public entry, atomic swap
+  if [ "$cut_ok" -eq 1 ] && [ "$sub_en" = 'yes' ]; then
+    sub_cand_dir="${AGSBX_TX_STAGING_DIR}/sub_cand"
+    if [ "$sub_staged" != 'yes' ]; then
+      agsbx_sub_stage_and_verify_candidate "$sub_cand_dir" DEPLOY_SUB_PLAN "${AGSBX_TX_STAGING_DIR}/jh.txt" '' \
+        "$sub_port" "$sub_be_port" "$cert_sni" "$sub_tls_core" || cut_ok=0
+      [ "$cut_ok" -ne 1 ] || sub_staged='yes'
+    fi
+    if [ "$cut_ok" -eq 1 ]; then
+      if [ "$prev_sub_active" = 'active' ]; then
+        # Record stop in WAL so pre-commit rollback Phase R3 restarts previously active sub_httpd when consistent
+        agsbx_tx_apply_service_action 'svc_sub_httpd' 'sub_httpd' 'stop' || cut_ok=0
+      fi
+    fi
+    if [ "$cut_ok" -eq 1 ]; then
+      agsbx_tx_apply_custom 'sub_state' 'sub_state' 'publish' "$sub_cand_dir" \
+        && agsbx_tx_apply_service_unit 'unit_sub_httpd' 'sub_httpd' 'Airgosbx Subscription Local HTTP Service' \
+          "${AGSBX_FILE_SUB_START}" '' '' \
+        && agsbx_svc_daemon_reload_if_needed 'no' || cut_ok=0
+    fi
+  fi
   if [ "$cut_ok" -eq 1 ]; then
     if [ "$has_xdns" = 'yes' ]; then
       agsbx_tx_apply_file 'export_xdns' "${AGSBX_TX_STAGING_DIR}/xdns-client.json" "${AGSBX_DIR_EXPORT}/xdns-client.json" 0600 || cut_ok=0
@@ -2050,6 +2189,10 @@ EOF_DEPLOY_CONFLICTS
     if [ "$health_rc" -eq 0 ] && [ "$need_tls" = 'yes' ]; then
       agsbx_cert_verify_presented "$protos" PLAN "$cert_sha" "$cert_sni" || health_rc=$?
     fi
+    if [ "$health_rc" -eq 0 ] && [ "$sub_en" = 'yes' ]; then
+      # Step 3A: Pre-commit restricted loopback acceptance while public entry remains CLOSED
+      agsbx_sub_verify_loopback "$sub_cand_dir" || health_rc=$?
+    fi
     if [ "$health_rc" -eq 0 ]; then
       health_ok='yes'
       break
@@ -2090,6 +2233,7 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   # === STAGE 6: Sole Commit Point & Post-Commit Finalization ===
+  _agsbx_deploy_abort_if_signaled "$we_acquired_lock" "$created_cert_gen_dir" || return $?
   agsbx_tx_commit || {
     _agsbx_deploy_fail_abort 'stage6_commit_failed' 4 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
     return "$rc"
@@ -2099,7 +2243,12 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   rc=0
-  agsbx_tx_finalize || rc=$?
+  if [ "$sub_en" = 'yes' ] || [ "$retire_sub" = 'yes' ]; then
+    # Step 3B: Post-commit finalization (ONLY after sole commit point: open public entry, clear pending.kv, prune stale plain)
+    agsbx_tx_finalize 'agsbx_sub_tx_finalize_hook' || rc=$?
+  else
+    agsbx_tx_finalize || rc=$?
+  fi
   if [ "$rc" -ne 0 ]; then
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
     return "$rc"
@@ -2153,6 +2302,8 @@ agsbx_engine_service_ctl() {
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
   deployed_cores=$(agsbx_kv_get SVC_CTL_DEP 'cores' 2>/dev/null) || deployed_cores=''
+  local sub_dep_en=''
+  _agsbx_kv_get_into SVC_CTL_DEP 'sub_enabled' sub_dep_en || sub_dep_en='no'
   if [ -z "$deployed_cores" ]; then
     agsbx_log_err "no deployed cores recorded in ${AGSBX_FILE_STATE_DEPLOY}"
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
@@ -2161,6 +2312,11 @@ agsbx_engine_service_ctl() {
 
   if [ "$target" = 'all' ]; then
     targets="$deployed_cores"
+    if [ "$sub_dep_en" = 'yes' ]; then
+      targets="${targets} sub_httpd"
+    fi
+  elif [ "$target" = 'sub_httpd' ] && [ "$sub_dep_en" = 'yes' ]; then
+    targets='sub_httpd'
   else
     case " ${deployed_cores} " in
       *" ${target} "*) targets="$target" ;;
@@ -2203,6 +2359,19 @@ agsbx_engine_service_ctl() {
             fi
             ;;
         esac
+      fi
+    fi
+    if [ "$core" = sub_httpd ]; then
+      if ! agsbx_svc_unit_is_managed sub_httpd; then
+        agsbx_log_err "refusing to control an unverified subscription service"
+        fail_rc=3
+        continue
+      fi
+      if [ "$action" != stop ] && ! agsbx_sub_verify_live_consistent; then
+        _agsbx_sub_stop_managed || agsbx_log_err "could not confirm subscription shutdown"
+        agsbx_log_err "refusing to ${action} sub_httpd: subscription state is inconsistent"
+        fail_rc=3
+        continue
       fi
     fi
 
@@ -2256,7 +2425,7 @@ agsbx_engine_service_ctl() {
             fi
           fi
           if [ "$act_rc" -eq 0 ]; then
-            if [ "$core" = 'xray' ] || [ "$core" = 'singbox' ] || [ "$core" = 'cloudflared' ]; then
+            if [ "$core" = 'sub_httpd' ] || [ "$core" = 'xray' ] || [ "$core" = 'singbox' ] || [ "$core" = 'cloudflared' ]; then
               agsbx_svc_restart "$core" || act_rc=$?
               [ "$core" != 'cloudflared' ] || [ "$act_rc" -ne 0 ] || argo_restarted='yes'
             else

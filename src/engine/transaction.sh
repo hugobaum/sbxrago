@@ -45,7 +45,7 @@ agsbx_tx_valid_step_id() {
 
 agsbx_tx_valid_op() {
   case "${1:-}" in
-    install|rep|upgrade|upx|downx|ups|downs|upm|cert_rotate|cert_rollback|clear_deploy|uninstall|custom)
+    install|rep|upgrade|upx|downx|ups|downs|upm|cert_rotate|cert_rollback|sub_republish|clear_deploy|uninstall|custom)
       return 0
       ;;
     *)
@@ -193,11 +193,11 @@ EOF_INSTALL_JSON
   return "${AGSBX_TRI_YES:-0}"
 }
 
-# Atomically write meta/install.json (sole commit point) and re-verify via lib/json.sh
+# Validate before rename so a read-back failure cannot cause rollback after commit.
 agsbx_install_json_write() {
   local tx_id="${1:-}"
   local created_at="${2:-}"
-  local now_utc file
+  local now_utc file tmp verified
   local e_fmt e_cver e_impl e_aver e_root e_cat e_uat e_tx
 
   agsbx_tx_valid_id "$tx_id" || return "${AGSBX_EXIT_INPUT_ERR:-2}"
@@ -214,7 +214,10 @@ agsbx_install_json_write() {
   e_uat=$(_agsbx_tx_json_escape "$now_utc") || return 1
   e_tx=$(_agsbx_tx_json_escape "$tx_id") || return 1
 
-  {
+  agsbx_fs_is_safe_abs_path "$file" && [ ! -L "$file" ] && [ ! -d "$file" ] || return 1
+  [ -d "${file%/*}" ] && agsbx_fs_deepest_existing_parent "${file%/*}" >/dev/null || return 1
+  tmp=$(mktemp "${file%/*}/.install.XXXXXX") || return 1
+  if ! {
     printf '{\n'
     printf '  "format": "%s",\n' "$e_fmt"
     printf '  "layout_version": %s,\n' "${AGSBX_LAYOUT_VERSION:-2}"
@@ -226,9 +229,13 @@ agsbx_install_json_write() {
     printf '  "updated_at": "%s",\n' "$e_uat"
     printf '  "last_tx_id": "%s"\n' "$e_tx"
     printf '}\n'
-  } | agsbx_fs_atomic_write_file "$file" 0600 || return 1
-
-  agsbx_install_json_read INSTALL_VERIFY >/dev/null || return 1
+  } > "$tmp" || ! chmod 0600 -- "$tmp" \
+    || ! AGSBX_FILE_INSTALL_JSON="$tmp" agsbx_install_json_read INSTALL_VERIFY >/dev/null \
+    || ! _agsbx_kv_get_into INSTALL_VERIFY last_tx_id verified || [ "$verified" != "$tx_id" ] \
+    || ! mv -f -- "$tmp" "$file"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
   return 0
 }
 
@@ -239,6 +246,7 @@ agsbx_tx_scan_leftovers() {
   local raw_list entry base found=0
 
   [ -n "$tx_root" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  agsbx_fs_deepest_existing_parent "$tx_root" >/dev/null || return 3
   if [ ! -e "$tx_root" ] && [ ! -L "$tx_root" ]; then
     return 0
   fi
@@ -247,7 +255,8 @@ agsbx_tx_scan_leftovers() {
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
 
-  raw_list=$(LC_ALL=C find "$tx_root" -mindepth 1 -maxdepth 1 2>/dev/null | LC_ALL=C sort) || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  raw_list=$(LC_ALL=C find "$tx_root" -mindepth 1 -maxdepth 1 2>/dev/null) || return 3
+  raw_list=$(printf '%s\n' "$raw_list" | LC_ALL=C sort) || return 3
   while IFS= read -r entry; do
     [ -n "$entry" ] || continue
     base="${entry##*/}"
@@ -468,6 +477,10 @@ agsbx_tx_begin() {
   fi
 
   # Stage 0: refuse starting any new mutation while unresolved transactions exist
+  if [ -e "${AGSBX_FILE_SUB_PENDING:-}" ] || [ -L "${AGSBX_FILE_SUB_PENDING:-}" ]; then
+    agsbx_log_err "subscription transition pending; run 'agsbx tx recover' first"
+    return 3
+  fi
   if ! leftovers=$(agsbx_tx_scan_leftovers); then
     agsbx_log_err "unresolved leftover transaction(s) detected under ${AGSBX_DIR_TX}; run 'agsbx tx recover' first"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
@@ -691,6 +704,9 @@ agsbx_tx_snapshot_custom() {
     mita_pkg)
       agsbx_core_mita_snapshot_pkg "$snap_dir" "${1:-}"
       ;;
+    sub_state)
+      agsbx_sub_snapshot_tx "$snap_dir"
+      ;;
     *)
       agsbx_log_err "unsupported custom snapshot kind: ${kind}"
       return "${AGSBX_EXIT_INPUT_ERR:-2}"
@@ -913,6 +929,10 @@ agsbx_tx_apply_custom() {
       agsbx_tx_wal_append 'INTENT' "$step_id" 'custom_hook' 'mita_pkg' "op=${1:-install}" || return 1
       agsbx_core_mita_apply_pkg "${1:-}" "${2:-}" "${3:-}" "${4:-}" || rc=$?
       ;;
+    sub_state)
+      agsbx_tx_wal_append 'INTENT' "$step_id" 'custom_hook' 'sub_state' "action=${1:-publish}" || return 1
+      agsbx_sub_apply_cutover_tx "${1:-publish}" "${2:-}" || rc=$?
+      ;;
     *)
       agsbx_log_err "unsupported custom cutover kind: ${kind}"
       return "${AGSBX_EXIT_INPUT_ERR:-2}"
@@ -1062,6 +1082,9 @@ _agsbx_tx_compensate_svc_step() {
         fi
         if [ "$prev_enabled" = 'disabled' ] || [ "$prev_enabled" = 'not-found' ]; then
           agsbx_svc_disable "$comp" || return 1
+        elif [ "$comp" = sub_httpd ] && [ "$prev_enabled" = enabled ]; then
+          # Restore autostart only after the prior subscription has been verified.
+          return 10
         fi
         return 0
         ;;
@@ -1073,6 +1096,12 @@ _agsbx_tx_compensate_svc_step() {
   fi
 
   # phase=restart: run AFTER R2 restored old files/units and daemon-reload succeeded
+  if [ "$comp" = 'sub_httpd' ] && declare -F agsbx_sub_verify_live_consistent >/dev/null 2>&1; then
+    if ! agsbx_sub_verify_live_consistent "${AGSBX_DIR_SUB:-}" "${AGSBX_DIR_SECRETS:-}" "${AGSBX_WEBSBX_DIR:-}" 'yes'; then
+      agsbx_log_err "rollback: refusing to restart sub_httpd because subscription consistency is unprovable (keeping closed)"
+      return 1
+    fi
+  fi
   case "$prev_enabled" in
     enabled)
       agsbx_svc_enable "$comp" || return 1
@@ -1081,6 +1110,7 @@ _agsbx_tx_compensate_svc_step() {
       agsbx_svc_disable "$comp" || return 1
       ;;
   esac
+  [ "$prev_active" = active ] || return 0
   if [ "$comp" = 'cloudflared' ] && [ -f "${AGSBX_FILE_STATE_ARGO:-}" ] && [ ! -L "${AGSBX_FILE_STATE_ARGO:-}" ]; then
     if agsbx_kv_load "${AGSBX_FILE_STATE_ARGO}" TX_RB_ARGO 'argo_state' 1 2>/dev/null \
       && [ "$(agsbx_kv_get TX_RB_ARGO 'mode' 2>/dev/null)" = 'temporary' ] \
@@ -1235,6 +1265,9 @@ EOF_RB_R1
           mita_pkg)
             agsbx_core_mita_restore_pkg "${tx_dir}/snapshot/custom/${sid}" || step_rc=$?
             ;;
+          sub_state)
+            agsbx_sub_restore_tx_snapshot "${tx_dir}/snapshot/custom/${sid}" || step_rc=$?
+            ;;
           *)
             agsbx_log_err "rollback: unsupported custom_hook target '${target}' for step ${sid}"
             step_rc=1
@@ -1279,8 +1312,8 @@ EOF_RB_R2
         r3_match='no'
         case "$r3_tier:$target" in
           1:singbox) r3_match='yes' ;;
-          3:cloudflared) r3_match='yes' ;;
-          2:singbox|2:cloudflared) r3_match='no' ;;
+          3:cloudflared|3:sub_httpd) r3_match='yes' ;;
+          2:singbox|2:cloudflared|2:sub_httpd) r3_match='no' ;;
           2:*) r3_match='yes' ;;
         esac
         [ "$r3_match" = 'yes' ] || continue
@@ -1298,11 +1331,6 @@ EOF_RB_R2
 $r3_restart_steps
 EOF_RB_R3
     done
-  fi
-
-  # R3-19: If rollback restarted a temporary Argo tunnel, refresh persisted domain and exports
-  if [ "$fail_count" -eq 0 ] && declare -F agsbx_argo_post_rollback_sync >/dev/null 2>&1; then
-    agsbx_argo_post_rollback_sync || agsbx_log_warn "rollback: temporary Argo domain post-rollback sync warning"
   fi
 
   if [ "$fail_count" -eq 0 ]; then
@@ -1395,6 +1423,16 @@ agsbx_tx_finalize() {
   return 0
 }
 
+# Argo refresh can start a subscription transaction. Release the old workspace first.
+_agsbx_tx_finish_rollback() {
+  local tx_dir="$1" operation="$2"
+  _agsbx_tx_cleanup_dir "$tx_dir" || return 5
+  if [ "$operation" != sub_republish ] && declare -F agsbx_argo_post_rollback_sync >/dev/null 2>&1; then
+    agsbx_argo_post_rollback_sync || agsbx_log_warn "rollback: temporary Argo domain refresh failed"
+  fi
+  return 0
+}
+
 # Abort an active uncommitted transaction (pre-cutover cleanup vs post-cutover rollback + signal escalation)
 agsbx_tx_abort() {
   local reason="${1:-aborted}"
@@ -1402,6 +1440,7 @@ agsbx_tx_abort() {
   local tx_id="$AGSBX_TX_ID"
   local tx_dir="$AGSBX_TX_DIR"
   local sig_rc="$_AGSBX_TX_SIGNAL_CAUGHT"
+  local operation="$AGSBX_TX_OPERATION"
   local rb_rc=0
 
   [ -n "$tx_id" ] || return "$pre_cutover_rc"
@@ -1436,7 +1475,7 @@ agsbx_tx_abort() {
   _agsbx_tx_reset_globals
 
   if [ "$rb_rc" -eq 0 ]; then
-    _agsbx_tx_cleanup_dir "$tx_dir" || true
+    _agsbx_tx_finish_rollback "$tx_dir" "$operation" || return 5
     if [ "$sig_rc" -ne 0 ]; then
       return "$sig_rc"
     fi
@@ -1505,8 +1544,8 @@ EOF_TX_STAT_LIST
 # Recover all leftover transactions under run/tx/ using meta/install.json `last_tx_id` as sole authority.
 # Optional args: post-commit finalization hook function names (for committed-but-unfinalized tx).
 agsbx_tx_recover_all() {
-  local inst_rc=0 committed_tx='' leftovers='' tx_rc=0
-  local base tx_dir man_impl man_op man_created man_prev man_prev_ex man_cut
+  local inst_rc=0 committed_tx='' leftovers='' tx_rc=0 commit_root='' commit_impl=''
+  local base tx_dir man_impl man_op man_created man_prev man_prev_ex man_cut man_stage man_id
   local has_intent overall_rc=0 rb_rc fin_rc
 
   if ! agsbx_lock_is_held exclusive; then
@@ -1520,15 +1559,27 @@ agsbx_tx_recover_all() {
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
   if [ "$inst_rc" -eq 0 ]; then
-    committed_tx=$(agsbx_kv_get TX_REC_INST 'last_tx_id') || committed_tx=''
+    _agsbx_kv_get_into TX_REC_INST last_tx_id committed_tx || return 3
+    _agsbx_kv_get_into TX_REC_INST root commit_root || return 3
+    _agsbx_kv_get_into TX_REC_INST implementation commit_impl || return 3
+    if [ "$commit_root" != "$AGSBX_ROOT" ] || [ "$commit_impl" != "${AGSBX_IMPLEMENTATION:-dev2-shell}" ]; then
+      agsbx_log_err "refusing to recover against a different installation or implementation"
+      return 3
+    fi
   fi
 
   leftovers=$(agsbx_tx_scan_leftovers) || tx_rc=$?
   if [ "$tx_rc" -eq 0 ]; then
+    if declare -F agsbx_sub_is_pending >/dev/null 2>&1 && agsbx_sub_is_pending; then
+      agsbx_sub_close_public_entry "${AGSBX_DIR_SUB:-}" "${AGSBX_WEBSBX_DIR:-}" || true
+      agsbx_log_err "orphan subscription pending record; inspect transaction and authorization evidence before reopening"
+      return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+    fi
     agsbx_log_info "no leftover transactions to recover"
     return 0
   fi
 
+  [ -n "$leftovers" ] || return 3
   while IFS= read -r base; do
     [ -n "$base" ] || continue
     tx_dir="${AGSBX_DIR_TX}/${base}"
@@ -1553,6 +1604,13 @@ agsbx_tx_recover_all() {
     man_prev=$(agsbx_kv_get TX_REC_MAN 'prev_committed_tx_id' 2>/dev/null) || man_prev=''
     man_prev_ex=$(agsbx_kv_get TX_REC_MAN 'prev_install_json_existed' 2>/dev/null) || man_prev_ex='no'
     man_cut=$(agsbx_kv_get TX_REC_MAN 'cutover_started' 2>/dev/null) || man_cut='no'
+    _agsbx_kv_get_into TX_REC_MAN tx_id man_id || man_id=''
+    _agsbx_kv_get_into TX_REC_MAN stage man_stage || man_stage=''
+    if [ "$man_id" != "$base" ] || [ -z "$man_stage" ] || [ -L "${tx_dir}/staging" ] || [ -L "${tx_dir}/snapshot" ]; then
+      agsbx_log_err "transaction identity or path mismatch; preserving evidence"
+      overall_rc=5
+      continue
+    fi
 
     # Authoritative commit decision: meta/install.json `last_tx_id`
     if [ -n "$committed_tx" ] && [ "$committed_tx" = "$base" ]; then
@@ -1574,7 +1632,19 @@ agsbx_tx_recover_all() {
         _AGSBX_TX_SEQ=$(LC_ALL=C awk -F'\t' 'NF >= 1 { if (($1 + 0) > m) m = $1 + 0 } END { print m + 0 }' "$AGSBX_TX_JOURNAL")
       fi
       fin_rc=0
-      agsbx_tx_finalize "$@" || fin_rc=$?
+      local fin_hooks=() h_arg
+      for h_arg in "$@"; do
+        [ -z "$h_arg" ] || [ "$h_arg" = agsbx_sub_tx_finalize_hook ] || fin_hooks+=( "$h_arg" )
+      done
+      if [ -d "${tx_dir}/snapshot/custom/sub_state" ] || [ -d "${tx_dir}/staging/sub_cand" ] \
+        || [ -e "${tx_dir}/staging/sub_retire.flag" ] || [ "$man_op" = sub_republish ]; then
+        fin_hooks+=( 'agsbx_sub_tx_finalize_hook' )
+      fi
+      if [ "${#fin_hooks[@]}" -gt 0 ]; then
+        agsbx_tx_finalize "${fin_hooks[@]}" || fin_rc=$?
+      else
+        agsbx_tx_finalize || fin_rc=$?
+      fi
       if [ "$fin_rc" -ne 0 ]; then
         overall_rc="$fin_rc"
       fi
@@ -1582,6 +1652,12 @@ agsbx_tx_recover_all() {
     fi
 
     # Uncommitted transaction: check both cutover_started and whether WAL recorded any INTENT
+    if [ "$man_prev" != "$committed_tx" ] || [ "$man_stage" = STAGE_6_COMMITTED ] \
+      || [ "$man_stage" = STAGE_6_FINALIZED ] || { [ "$man_prev_ex" = yes ] && [ -z "$committed_tx" ]; }; then
+      agsbx_log_err "refusing rollback across a changed or missing commit point"
+      overall_rc=5
+      continue
+    fi
     has_intent='no'
     if [ -f "${tx_dir}/journal.log" ] && [ ! -L "${tx_dir}/journal.log" ]; then
       if LC_ALL=C awk -F'\t' '$2 == "INTENT" { found = 1; exit } END { exit (found ? 0 : 1) }' "${tx_dir}/journal.log"; then
@@ -1599,7 +1675,7 @@ agsbx_tx_recover_all() {
     rb_rc=0
     _agsbx_tx_rollback_dir "$base" "$tx_dir" || rb_rc=$?
     if [ "$rb_rc" -eq 0 ]; then
-      _agsbx_tx_cleanup_dir "$tx_dir" || true
+      _agsbx_tx_finish_rollback "$tx_dir" "$man_op" || { overall_rc=5; continue; }
       agsbx_log_ok "transaction ${base} rolled back completely and cleaned up"
     else
       overall_rc="${AGSBX_EXIT_TX_ROLLBACK_PARTIAL:-5}"
@@ -1608,6 +1684,10 @@ agsbx_tx_recover_all() {
 $leftovers
 EOF_TX_REC_LIST
 
+  if [ "$overall_rc" -eq 0 ] && { [ -e "${AGSBX_FILE_SUB_PENDING:-}" ] || [ -L "${AGSBX_FILE_SUB_PENDING:-}" ]; }; then
+    agsbx_log_err "subscription remains pending after recovery"
+    return 3
+  fi
   return "$overall_rc"
 }
 
@@ -1619,7 +1699,15 @@ agsbx_tx_cli_run() {
       agsbx_tx_status
       ;;
     recover)
-      agsbx_tx_recover_all ''
+      local rec_lock='no' rec_lock_rc=0 rec_rc=0
+      if ! agsbx_lock_is_held exclusive; then
+        agsbx_lock_acquire exclusive || rec_lock_rc=$?
+        [ "$rec_lock_rc" -eq 0 ] || return "$rec_lock_rc"
+        rec_lock='yes'
+      fi
+      agsbx_tx_recover_all || rec_rc=$?
+      [ "$rec_lock" = 'yes' ] && agsbx_lock_release
+      return "$rec_rc"
       ;;
     *)
       agsbx_log_err "unknown tx action: ${action} (expected: status|recover)"

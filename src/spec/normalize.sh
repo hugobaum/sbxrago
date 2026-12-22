@@ -990,6 +990,8 @@ agsbx_spec_normalize() {
     esac
     if [ "$subauth_state" = 'no' ]; then
       agsbx_spec_add_error 2 'subcipher' "subcipher cannot be combined with subauth=n"
+    elif [ "$subauth_state" = 'yes' ] && [ "$subcipher_val" = 'plain-v1' ]; then
+      agsbx_spec_add_error 2 'subcipher' "subcipher=plain-v1 cannot be combined with subauth=y"
     elif [ "$subcipher_val" = 'aead-v2' ]; then
       agsbx_spec_add_error 6 'subcipher' "subcipher=aead-v2 is deferred past v2.0.0 (no silent downgrade)"
     elif [ "$subcipher_val" = 'plain-v1' ] || [ "$subcipher_val" = 'aes-v1' ]; then
@@ -1018,7 +1020,9 @@ agsbx_spec_normalize() {
   fi
   if [ "$(agsbx_opt_state 'subpass')" = 'value' ]; then
     subpass_val=$(agsbx_opt_get 'subpass') || return 2
-    if ! [[ "$subpass_val" =~ $re_pass ]] || [ "${#subpass_val}" -lt 16 ] || [ "${#subpass_val}" -gt 128 ]; then
+    if [ "$subauth_state" = 'no' ] || [ "$subcipher_val" = 'plain-v1' ]; then
+      agsbx_spec_add_error 2 'subpass' "subpass cannot be combined with subauth=n or subcipher=plain-v1"
+    elif ! [[ "$subpass_val" =~ $re_pass ]] || [ "${#subpass_val}" -lt 16 ] || [ "${#subpass_val}" -gt 128 ]; then
       agsbx_spec_add_error 2 'subpass' "subpass must be 16..128 chars [A-Za-z0-9._~-]"
     elif [ -n "$subid_val" ] && [ "$subpass_val" = "$subid_val" ]; then
       agsbx_spec_add_error 2 'subpass' "subpass must differ from subid"

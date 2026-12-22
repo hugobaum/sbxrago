@@ -720,12 +720,17 @@ EOF
   [ "$status" -eq 6 ]
   [ ! -e "${AGSBX_FILE_INSTALL_JSON}" ]
 
+  # Explicitly simulate unloaded subscription domain handler in an isolated subshell (survives S5.1 enablement)
   agsbx_opt_reset
   agsbx_opt_set shypt '22443'
   agsbx_opt_set sub 'y'
   agsbx_spec_normalize install
-  run agsbx_engine_deploy_run install
-  [ "$status" -eq 6 ]
+  local sub_gate_rc=0
+  (
+    unset -f agsbx_sub_resolve_plan
+    agsbx_engine_deploy_run install
+  ) || sub_gate_rc=$?
+  [ "$sub_gate_rc" -eq 6 ]
   [ ! -e "${AGSBX_FILE_INSTALL_JSON}" ]
 
   # 4B. E2E Install Sing-box (shypt + tupt + arpt + sspt + vmpt + sopt)
