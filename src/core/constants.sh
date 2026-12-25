@@ -3,7 +3,7 @@
 [ -n "${_AGSBX_MOD_CORE_CONSTANTS_LOADED:-}" ] && return 0
 _AGSBX_MOD_CORE_CONSTANTS_LOADED=1
 
-AGSBX_VERSION='v2.0.0 (261225.9)'
+AGSBX_VERSION='v2.0.0 (261225.10)'
 AGSBX_SEMVER='2.0.0'
 AGSBX_CONTRACT_VERSION='2.0.0'
 AGSBX_LAYOUT_VERSION='2'
@@ -14,6 +14,7 @@ AGSBX_LAUNCHER_COMPAT='1'
 
 AGSBX_REPO_SLUG='hugobaum/sbxrago'
 AGSBX_DEV2_BOOTSTRAP_PATH='dev2/install.sh'
+AGSBX_DEV2_SCRIPT_URL='https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/hugobaum/dev2/dev2/install.sh'
 AGSBX_V1_SCRIPT_URL='https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh'
 
 AGSBX_KV_MAGIC_PREFIX='# AIRGOSBX_KV_V1'

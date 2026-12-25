@@ -1,0 +1,415 @@
+name: Airgosbx dev2 Release
+
+on:
+  push:
+    tags:
+      - 'v2.*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev2-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-package:
+    name: Verify Contracts, GUI & Freeze Release Bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      release_id: ${{ steps.pack.outputs.release_id }}
+      archive_name: ${{ steps.pack.outputs.archive_name }}
+      agsbx_version: ${{ steps.pack.outputs.agsbx_version }}
+      xhttp_defaults_version: ${{ steps.pack.outputs.xhttp_defaults_version }}
+      candidate_sums_sha256: ${{ steps.pack.outputs.candidate_sums_sha256 }}
+      commit_full: ${{ steps.pack.outputs.commit_full }}
+    steps:
+      - name: Validate v2 SemVer release tag format
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG_NAME" =~ ^v2\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+(\.[A-Za-z0-9]+)*)?$ ]]; then
+            echo "Invalid dev2 release tag: ${TAG_NAME} (expected v2.x.y or v2.x.y-rc.1)" >&2
+            exit 1
+          fi
+          echo "RELEASE_TAG_OK: ${TAG_NAME}"
+
+      - name: Checkout tagged commit
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Verify v1 root airgosbx.sh is untouched vs origin/main
+        run: |
+          if git rev-parse --verify origin/main >/dev/null 2>&1; then
+            git diff --exit-code origin/main -- airgosbx.sh
+          else
+            echo "origin/main not available; skipping v1 diff check"
+          fi
+
+      - name: Validate JSON contracts, sources.tsv, version lock & dev2 channel URL
+        run: |
+          python3 -B - <<'PYEOF'
+          import json, pathlib, re
+
+          root = pathlib.Path(".")
+          json_files = [
+              "contracts/paths.schema.json",
+              "contracts/protocols.json",
+              "contracts/cli-schema.json",
+              "contracts/app-bundle.schema.json",
+              "tests/schema/behavior-fixture.schema.json",
+          ]
+          parsed = {}
+          for rel in json_files:
+              with (root / rel).open("r", encoding="utf-8") as fh:
+                  parsed[rel] = json.load(fh)
+
+          cli = parsed["contracts/cli-schema.json"]
+          protos = parsed["contracts/protocols.json"]
+          assert cli["schema_version"] == "2.0.0", "unexpected cli-schema schema_version"
+          assert cli["contract_version"] == "2.0.0", "unexpected cli-schema contract_version"
+          assert cli["target_version"] == "v2.0.0", "unexpected target_version"
+          assert cli["release_channels"]["dev2"]["branch"] == "hugobaum/dev2", "unexpected dev2 branch"
+          assert cli["release_channels"]["dev2"]["bootstrap_path"] == "dev2/install.sh", "unexpected dev2 bootstrap_path"
+          assert cli["release_channels"]["dev2"]["raw_url"] == "https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/hugobaum/dev2/dev2/install.sh", "unexpected dev2 raw_url"
+          assert cli["release_channels"]["v1"]["bootstrap_path"] == "main/airgosbx.sh", "unexpected v1 bootstrap_path"
+          assert cli["release_channels"]["dev2"]["never_fallback_to_v1"] is True, "must forbid v1 fallback"
+
+          ver_re = re.compile(cli["version_format"]["display_regex"])
+          const_text = (root / "src/core/constants.sh").read_text(encoding="utf-8")
+          gui_text = (root / "airgosbx-gui.html").read_text(encoding="utf-8")
+          const_ver = re.search(r"^AGSBX_VERSION='([^']+)'$", const_text, re.M).group(1)
+          const_contract = re.search(r"^AGSBX_CONTRACT_VERSION='([^']+)'$", const_text, re.M).group(1)
+          const_xhttp = re.search(r"^AGSBX_XHTTP_DEFAULTS_VERSION='([^']+)'$", const_text, re.M).group(1)
+          const_dev2_url = re.search(r"^AGSBX_DEV2_SCRIPT_URL='([^']+)'$", const_text, re.M).group(1)
+          gui_ver = re.search(r"^\s*version:'([^']+)'", gui_text, re.M).group(1)
+          gui_contract = re.search(r"^\s*contractVersion:'([^']+)'", gui_text, re.M).group(1)
+          gui_preset = re.search(r"^\s*presetVersion:'([^']+)'", gui_text, re.M).group(1)
+          gui_dev2_url = re.search(r"^\s*dev2Source:'([^']+)'", gui_text, re.M).group(1)
+          assert ver_re.match(const_ver), f"constants.sh version invalid: {const_ver}"
+          assert const_ver == gui_ver, f"version drift: constants.sh={const_ver} vs gui={gui_ver}"
+          assert const_contract == cli["contract_version"] == gui_contract, "contract_version drift"
+          assert const_xhttp == protos["xhttp_defaults_version"] == gui_preset, "xhttp_defaults_version drift"
+          assert const_dev2_url == gui_dev2_url == cli["release_channels"]["dev2"]["raw_url"], "dev2 raw_url drift"
+
+          raw_lines = (root / "contracts/sources.tsv").read_text(encoding="utf-8").splitlines()
+          data_lines = [l for l in raw_lines if l.strip() and not l.lstrip().startswith("#")]
+          assert len(data_lines) >= 2, "sources.tsv must contain header + components"
+          for idx, line in enumerate(data_lines, start=1):
+              assert len(line.split("\t")) == 11, f"sources.tsv row {idx} must have 11 cols"
+
+          print(f"RELEASE_CONTRACTS_OK (version={const_ver}, preset={const_xhttp})")
+          PYEOF
+
+      - name: Bash syntax check (bash -n) & ShellCheck
+        run: |
+          status=0
+          while IFS= read -r f; do
+            if ! bash -n -- "$f"; then
+              echo "SYNTAX_FAIL: $f" >&2
+              status=1
+            fi
+          done < <(find src scripts dev2 -type f -name '*.sh' | LC_ALL=C sort)
+          shellcheck -S warning \
+            src/app/launcher.sh \
+            src/app/main.sh \
+            dev2/install.sh \
+            scripts/package-release.sh || status=1
+          lib_files=()
+          while IFS= read -r f; do
+            lib_files+=( "$f" )
+          done < <(find src/core src/lib src/sys src/spec src/domain src/cores src/export src/engine src/diag src/cli -type f -name '*.sh' | LC_ALL=C sort)
+          shellcheck --shell=bash -S warning -e SC2034,SC2154,SC1090,SC1091 "${lib_files[@]}" || status=1
+          exit "$status"
+
+      - name: Red-line anti-pattern scan across dev2 shell code
+        run: |
+          python3 -B - <<'PYEOF'
+          import pathlib, re, sys
+
+          patterns = [
+              ("set -e / -u / -o pipefail", re.compile(r"\bset\s+-[a-zA-Z]*[eu]|\bpipefail\b")),
+              ("declare -A", re.compile(r"\bdeclare\s+-[a-zA-Z]*A\b")),
+              ("local -n", re.compile(r"\blocal\s+-[a-zA-Z]*n\b")),
+              ("mapfile/readarray", re.compile(r"\b(mapfile|readarray)\b")),
+              ("bash4 case-mod", re.compile(r"\$\{[^}]*(,,|\^\^)[^}]*\}")),
+              ("eval", re.compile(r"(^|[;&|\s])eval\s")),
+              ("local x=$(...)", re.compile(r"\blocal\s+[A-Za-z_][A-Za-z0-9_]*=\$\(")),
+              ("sed -i", re.compile(r"\bsed\s+-[a-zA-Z]*i")),
+              ("base64 -w", re.compile(r"\bbase64\s+[^\n]*-w")),
+              ("exec {fd}", re.compile(r"\bexec\s+\{")),
+              ("wait -n", re.compile(r"\bwait\s+-n\b")),
+              ("awk -v", re.compile(r"\bawk\s+[^\n]*-v\b")),
+              ("awk hex escape", re.compile(r"\\x[0-9a-fA-F]{2}")),
+              ("gawk bitwise/strtonum", re.compile(r"\b(strtonum|rshift|lshift)\s*\(")),
+          ]
+
+          files = sorted(
+              list(pathlib.Path("src").rglob("*.sh"))
+              + list(pathlib.Path("scripts").rglob("*.sh"))
+              + [pathlib.Path("dev2/install.sh")]
+          )
+          hits = []
+          for path in files:
+              for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                  if line.lstrip().startswith("#"):
+                      continue
+                  for label, pat in patterns:
+                      if pat.search(line):
+                          hits.append(f"{path}:{lineno}: [{label}] {line.strip()}")
+
+          if hits:
+              print("REDLINE_VIOLATIONS:\n" + "\n".join(hits), file=sys.stderr)
+              sys.exit(1)
+          print(f"REDLINE_OK ({len(files)} files scanned)")
+          PYEOF
+
+      - name: Run S6.1 GUI Case Family 23 & 3-way equivalence harness (Node.js)
+        run: node tests/gui/test_gui_case23.mjs
+
+      - name: Freeze reproducible release candidate set from two clean archives
+        id: pack
+        run: |
+          commit_full=$(git rev-parse HEAD)
+          commit_short=$(git rev-parse --short=7 HEAD | LC_ALL=C awk '{ print tolower($0) }')
+          dir_a="${RUNNER_TEMP}/clean-a"
+          dir_b="${RUNNER_TEMP}/clean-b"
+          out_a="${RUNNER_TEMP}/dist-a"
+          out_b="${RUNNER_TEMP}/dist-b"
+          mkdir -p "$dir_a" "$dir_b" "$out_a" "$out_b"
+
+          git archive --format=tar -o "${RUNNER_TEMP}/src-a.tar" HEAD
+          tar -xf "${RUNNER_TEMP}/src-a.tar" -C "$dir_a"
+          sleep 1
+          git archive --format=tar -o "${RUNNER_TEMP}/src-b.tar" HEAD
+          tar -xf "${RUNNER_TEMP}/src-b.tar" -C "$dir_b"
+
+          res_a=$(bash "${dir_a}/scripts/package-release.sh" --repo-dir "$dir_a" --out-dir "$out_a" --commit "$commit_short" --freeze-candidate)
+          echo "$res_a"
+          sleep 1
+          res_b=$(bash "${dir_b}/scripts/package-release.sh" --repo-dir "$dir_b" --out-dir "$out_b" --commit "$commit_short" --freeze-candidate)
+          echo "$res_b"
+
+          rel_id=$(printf '%s\n' "$res_a" | awk '/^PACKAGE_OK / { sub(/^.*release_id=/, ""); sub(/ archive=.*$/, ""); print; exit }')
+          arc_name="airgosbx-${rel_id}.tar.gz"
+
+          for f in "$arc_name" "${arc_name}.sha256" cli-schema.json airgosbx-gui.html dev2/install.sh SHA256SUMS.candidate; do
+            cmp -s "${out_a}/${f}" "${out_b}/${f}"
+          done
+
+          cand_dir="${RUNNER_TEMP}/candidate"
+          mkdir -p "${cand_dir}/dev2"
+          cp -- "${out_a}/${arc_name}" "${out_a}/${arc_name}.sha256" "${out_a}/cli-schema.json" "${out_a}/airgosbx-gui.html" "${out_a}/SHA256SUMS.candidate" "${cand_dir}/"
+          cp -- "${out_a}/dev2/install.sh" "${cand_dir}/dev2/install.sh"
+          chmod 0755 -- "${cand_dir}/dev2/install.sh"
+          ( cd "$cand_dir" && LC_ALL=C sha256sum -c SHA256SUMS.candidate )
+
+          agsbx_ver=$(LC_ALL=C awk '/^AGSBX_VERSION=/ { sub(/^AGSBX_VERSION='\''/, ""); sub(/'\''$/, ""); print; exit }' "${dir_a}/src/core/constants.sh")
+          xhttp_ver=$(LC_ALL=C awk '/^AGSBX_XHTTP_DEFAULTS_VERSION=/ { sub(/^AGSBX_XHTTP_DEFAULTS_VERSION='\''/, ""); sub(/'\''$/, ""); print; exit }' "${dir_a}/src/core/constants.sh")
+          sums_sha=$(LC_ALL=C sha256sum -- "${cand_dir}/SHA256SUMS.candidate" | LC_ALL=C awk '{ print tolower($1) }')
+
+          {
+            printf '# Airgosbx dev2 Frozen Release Digest Lock\n'
+            printf 'release_tag=%s\n' "${GITHUB_REF_NAME}"
+            printf 'source_commit_full=%s\n' "$commit_full"
+            printf 'source_commit_short=%s\n' "$commit_short"
+            printf 'ci_run_id=%s\n' "${GITHUB_RUN_ID:-local}"
+            printf 'release_id=%s\n' "$rel_id"
+            printf 'agsbx_version=%s\n' "$agsbx_ver"
+            printf 'gui_version=%s\n' "$agsbx_ver"
+            printf 'contract_version=2.0.0\n'
+            printf 'xhttp_defaults_version=%s\n' "$xhttp_ver"
+            printf 'official_dev2_channel=hugobaum/dev2:dev2/install.sh\n'
+            printf 'official_v1_channel=main:airgosbx.sh\n'
+            printf 'v1_airgosbx_sh_untouched=yes\n'
+            printf 'candidate_sums_sha256=%s\n' "$sums_sha"
+            printf '\n# Frozen deliverables (SHA-256 & exact byte sizes)\n'
+            while IFS= read -r sum_line; do
+              [ -n "$sum_line" ] || continue
+              f_sha="${sum_line%%  *}"
+              f_rel="${sum_line#*  }"
+              f_bytes=$(stat -c '%s' -- "${cand_dir}/${f_rel}")
+              printf '%s  %s  (%s bytes)\n' "$f_sha" "$f_rel" "$f_bytes"
+            done < "${cand_dir}/SHA256SUMS.candidate"
+          } > "${cand_dir}/CANDIDATE_FREEZE.txt"
+          chmod 0644 -- "${cand_dir}/CANDIDATE_FREEZE.txt"
+
+          # Out-of-repo unpack verification
+          unpack_dir="${RUNNER_TEMP}/isolated-bundle"
+          mkdir -p "$unpack_dir"
+          tar -xzf "${cand_dir}/${arc_name}" -C "$unpack_dir"
+          (
+            cd /tmp
+            ( cd "$unpack_dir" && sha256sum -c manifest.sha256 )
+            selfcheck_out=$(AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" __selfcheck)
+            case "$selfcheck_out" in
+              *'SELFCHECK_OK mode=bundle'*) ;;
+              *) echo "unexpected selfcheck output: ${selfcheck_out}" >&2; exit 1 ;;
+            esac
+            AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" schema --json > "${RUNNER_TEMP}/iso-schema.json"
+            cmp -s "${cand_dir}/cli-schema.json" "${RUNNER_TEMP}/iso-schema.json"
+          )
+
+          printf 'release_id=%s\n' "$rel_id" >> "$GITHUB_OUTPUT"
+          printf 'archive_name=%s\n' "$arc_name" >> "$GITHUB_OUTPUT"
+          printf 'agsbx_version=%s\n' "$agsbx_ver" >> "$GITHUB_OUTPUT"
+          printf 'xhttp_defaults_version=%s\n' "$xhttp_ver" >> "$GITHUB_OUTPUT"
+          printf 'candidate_sums_sha256=%s\n' "$sums_sha" >> "$GITHUB_OUTPUT"
+          printf 'commit_full=%s\n' "$commit_full" >> "$GITHUB_OUTPUT"
+
+      - name: Upload frozen release bundle artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dev2-release-bundle
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error
+
+  test-3awk-full:
+    name: Full 3-AWK Release Gate (${{ matrix.label }})
+    needs: verify-and-package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: debian-mawk
+            image: debian:12-slim
+            engine: mawk
+          - label: debian-gawk
+            image: debian:12-slim
+            engine: gawk
+          - label: alpine-busybox-awk
+            image: alpine:3.20
+            engine: busybox
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v6
+
+      - name: Download frozen release bundle artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: dev2-release-bundle
+          path: ${{ runner.temp }}/ci-bundle
+
+      - name: Run full 19-suite Bats gate inside ${{ matrix.label }}
+        env:
+          ARCHIVE_NAME: ${{ needs.verify-and-package.outputs.archive_name }}
+          AWK_ENGINE: ${{ matrix.engine }}
+        run: |
+          suites=()
+          for file in tests/unit/*.bats; do
+            [[ -f "$file" ]] || exit 1
+            suites+=("/work/$file")
+          done
+          printf 'BATS_PLAN scope=full engine=%s files=%s\n' "$AWK_ENGINE" "${#suites[@]}"
+          printf '  %s\n' "${suites[@]}"
+
+          docker run --rm \
+            -v "${PWD}:/work:ro" \
+            -v "${RUNNER_TEMP}/ci-bundle:/bundle:ro" \
+            -e "AGSBX_PREBUILT_BUNDLE=/bundle/${ARCHIVE_NAME}" \
+            -e "AWK_ENGINE=${AWK_ENGINE}" \
+            "${{ matrix.image }}" \
+            sh -c '
+              set -eu
+              if [ "$AWK_ENGINE" = "busybox" ]; then
+                apk add --no-cache bash bats util-linux openssl >/dev/null
+              else
+                export DEBIAN_FRONTEND=noninteractive
+                apt-get update -qq
+                apt-get install -y -qq --no-install-recommends bash bats "$AWK_ENGINE" coreutils tar gzip unzip openssl findutils util-linux python3 >/dev/null
+                update-alternatives --set awk "/usr/bin/${AWK_ENGINE}"
+                test "$(readlink -f /usr/bin/awk)" = "/usr/bin/${AWK_ENGINE}"
+              fi
+              ( cd /bundle && LC_ALL=C sha256sum -c SHA256SUMS.candidate >/dev/null )
+              bats --timing "$@"
+            ' _ "${suites[@]}"
+
+  publish-release:
+    name: Publish Immutable GitHub Release
+    needs: [verify-and-package, test-3awk-full]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified frozen release bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: dev2-release-bundle
+          path: ${{ runner.temp }}/release-bundle
+
+      - name: Verify checksums and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          REPO_SLUG: ${{ github.repository }}
+          ARCHIVE_NAME: ${{ needs.verify-and-package.outputs.archive_name }}
+          RELEASE_ID: ${{ needs.verify-and-package.outputs.release_id }}
+          AGSBX_VER: ${{ needs.verify-and-package.outputs.agsbx_version }}
+          XHTTP_VER: ${{ needs.verify-and-package.outputs.xhttp_defaults_version }}
+          SUMS_SHA: ${{ needs.verify-and-package.outputs.candidate_sums_sha256 }}
+          COMMIT_FULL: ${{ needs.verify-and-package.outputs.commit_full }}
+        run: |
+          cand_dir="${RUNNER_TEMP}/release-bundle"
+          ( cd "$cand_dir" && LC_ALL=C sha256sum -c SHA256SUMS.candidate )
+
+          if gh release view "$TAG_NAME" --repo "$REPO_SLUG" >/dev/null 2>&1; then
+            echo "Refusing to overwrite existing release for tag ${TAG_NAME}" >&2
+            exit 1
+          fi
+
+          prerelease_args=()
+          release_kind="Stable Release"
+          if [[ "$TAG_NAME" == *-* ]]; then
+            prerelease_args+=( --prerelease )
+            release_kind="Pre-release"
+          else
+            prerelease_args+=( --latest )
+          fi
+
+          notes_file="${RUNNER_TEMP}/release-notes.md"
+          {
+            printf '## Airgosbx dev2 — `%s` (`%s`, %s)\n\n' "$AGSBX_VER" "$TAG_NAME" "$release_kind"
+            printf -- '- **Release ID**: `%s`\n' "$RELEASE_ID"
+            printf -- '- **Commit**: `%s`\n' "$COMMIT_FULL"
+            printf -- '- **Contract / XHTTP Preset**: `2.0.0` / `%s`\n' "$XHTTP_VER"
+            printf -- '- **SHA256SUMS.candidate digest**: `%s`\n\n' "$SUMS_SHA"
+
+            printf '### Quick Install (`dev2` — isolated from `main` v1)\n\n'
+            printf '> `main` branch permanently retains the v1 single-file script (`main/airgosbx.sh`). `dev2` lives on branch `hugobaum/dev2` and never falls back to v1.\n\n'
+            printf '```bash\n'
+            printf '# Install / bootstrap using this exact tag\n'
+            printf 'AGSBX_RELEASE_TAG=%s bash <(curl -fsSL https://raw.githubusercontent.com/%s/refs/tags/%s/dev2/install.sh)\n\n' "$TAG_NAME" "$REPO_SLUG" "$TAG_NAME"
+            printf '# Or follow the hugobaum/dev2 channel\n'
+            printf 'bash <(curl -fsSL https://raw.githubusercontent.com/%s/refs/heads/hugobaum/dev2/dev2/install.sh)\n' "$REPO_SLUG"
+            printf '```\n\n'
+
+            printf '### Frozen Assets & SHA-256 Checksums\n\n'
+            printf '*(Note: release asset `install.sh` corresponds to `dev2/install.sh` in `SHA256SUMS.candidate`.)*\n\n'
+            printf '```text\n'
+            cat "${cand_dir}/SHA256SUMS.candidate"
+            printf '```\n\n'
+
+            printf '### Verification Scope & Post-v2.0.0 Deferred Items\n\n'
+            printf -- '- **Automated verification**: Passed full 3-AWK Linux CI (`debian-mawk`, `debian-gawk`, `alpine-busybox-awk`, all 19 Bats test suites), GUI Case Family 23 three-way equivalence, ShellCheck, red-line scan, and byte-reproducible freeze.\n'
+            printf -- '- **Not performed in CI**: Live 4-OS VPS real-host sign-off was not executed; real-world host feedback is tracked via GitHub Issues.\n'
+            printf -- '- **Deferred post-v2.0.0 features** (exit `6` with zero side effects): `subcipher=aead-v2`, `cert --switch-source`, and `cert --allow-sni-change`.\n'
+          } > "$notes_file"
+
+          gh release create "$TAG_NAME" \
+            --repo "$REPO_SLUG" \
+            --verify-tag \
+            --title "Airgosbx ${AGSBX_VER} (${TAG_NAME})" \
+            --notes-file "$notes_file" \
+            "${prerelease_args[@]}" \
+            "${cand_dir}/${ARCHIVE_NAME}" \
+            "${cand_dir}/${ARCHIVE_NAME}.sha256" \
+            "${cand_dir}/airgosbx-gui.html" \
+            "${cand_dir}/cli-schema.json" \
+            "${cand_dir}/dev2/install.sh" \
+            "${cand_dir}/SHA256SUMS.candidate" \
+            "${cand_dir}/CANDIDATE_FREEZE.txt"

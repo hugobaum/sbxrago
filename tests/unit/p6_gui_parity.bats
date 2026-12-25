@@ -140,7 +140,7 @@ _p6_seed_host_prev() {
   [[ "$gui_ver" =~ $re_ver ]]
 
   grep -Fq 'accept=".json,.sh' "$gui"
-  grep -Fq 'refs/heads/main/dev2/install.sh' "$gui"
+  grep -Fq 'refs/heads/hugobaum/dev2/dev2/install.sh' "$gui"
   grep -Fq 'refs/heads/main/airgosbx.sh' "$gui"
 
   # 1C. Every protocol ID (19) and XHTTP extra key (41) in protocols.json exists in GUI
@@ -320,7 +320,7 @@ EOF
 @test "S6.1 Boundary 15: 3-way equivalence (GUI command vs Direct CLI vs TUI workbench) yields byte-identical SPEC & PLAN" {
   load_all_modules
 
-  local url='https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/dev2/install.sh'
+  local url='https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/hugobaum/dev2/dev2/install.sh'
 
   # Helper asserting byte-for-byte identity across GUI command, Direct CLI env snapshot, and TUI draft import
   assert_three_way_equal() {

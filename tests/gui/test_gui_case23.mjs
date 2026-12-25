@@ -895,7 +895,8 @@ async function main() {
   assert.match(api.BUILD.version, verRegex, `BUILD.version ${api.BUILD.version} must match display_regex`);
   assert.equal(api.BUILD.semver, cliSchema.schema_version);
   assert.equal(api.BUILD.contractVersion, cliSchema.contract_version);
-  assert.equal(api.BUILD.dev2Source, 'https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/dev2/install.sh');
+  assert.equal(api.BUILD.dev2Source, cliSchema.release_channels.dev2.raw_url);
+  assert.equal(api.BUILD.dev2Source, 'https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/hugobaum/dev2/dev2/install.sh');
   assert.equal(api.BUILD.v1Source, cliSchema.release_channels.v1.raw_url);
   assert.match($('source-file').getAttribute('accept') || '', /\.json/i);
   assert.match($('source-file').getAttribute('accept') || '', /\.sh/i);
@@ -962,8 +963,11 @@ async function main() {
 
   // 3. Boundary Scenario 14 — Dual-generation URL isolation
   assert.equal(api.resolveScriptURL('v2.0.0', 'dev2'), 'https://raw.githubusercontent.com/hugobaum/sbxrago/refs/tags/v2.0.0/dev2/install.sh');
+  assert.equal(api.resolveScriptURL('v2.0.0-rc.1', 'dev2'), 'https://raw.githubusercontent.com/hugobaum/sbxrago/refs/tags/v2.0.0-rc.1/dev2/install.sh');
+  assert.equal(api.resolveScriptURL('hugobaum/dev2', 'dev2'), api.BUILD.dev2Source);
   assert.equal(api.resolveScriptURL('refs/heads/hugobaum/dev2', 'dev2'), 'https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/hugobaum/dev2/dev2/install.sh');
   assert.equal(api.resolveScriptURL('a1a1bf8', 'dev2'), 'https://raw.githubusercontent.com/hugobaum/sbxrago/a1a1bf8/dev2/install.sh');
+  assert.equal(api.resolveScriptURL('main', 'dev2'), ''); // main is permanently frozen for v1!
   assert.equal(api.resolveScriptURL('v1.3.5', 'dev2'), ''); // Never falls back to v1!
   assert.equal(api.resolveScriptURL(api.BUILD.v1Source, 'dev2'), ''); // Cross-gen v1 URL rejected on dev2!
   assert.equal(api.resolveScriptURL('v1.3.5', 'v1'), 'https://raw.githubusercontent.com/hugobaum/sbxrago/refs/tags/v1.3.5/airgosbx.sh');

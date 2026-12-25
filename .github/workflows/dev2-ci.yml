@@ -72,24 +72,29 @@ jobs:
           assert cli["contract_version"] == "2.0.0", "unexpected cli-schema contract_version"
           assert cli["target_version"] == "v2.0.0", "unexpected target_version"
           assert cli["version_format"]["examples"][0].startswith("v2.0.0 "), "version must keep full 3 digits"
+          assert cli["release_channels"]["dev2"]["branch"] == "hugobaum/dev2", "unexpected dev2 branch"
           assert cli["release_channels"]["dev2"]["bootstrap_path"] == "dev2/install.sh", "unexpected dev2 bootstrap_path"
+          assert cli["release_channels"]["dev2"]["raw_url"] == "https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/hugobaum/dev2/dev2/install.sh", "unexpected dev2 raw_url"
           assert cli["release_channels"]["v1"]["bootstrap_path"] == "main/airgosbx.sh", "unexpected v1 bootstrap_path"
           assert cli["release_channels"]["dev2"]["never_fallback_to_v1"] is True, "must forbid v1 fallback"
 
-          # Verify S6.2 cross-artifact version & XHTTP preset lock (constants.sh == airgosbx-gui.html == contracts)
+          # Verify S6.2 cross-artifact version, URL & XHTTP preset lock (constants.sh == airgosbx-gui.html == contracts)
           ver_re = re.compile(cli["version_format"]["display_regex"])
           const_text = (root / "src/core/constants.sh").read_text(encoding="utf-8")
           gui_text = (root / "airgosbx-gui.html").read_text(encoding="utf-8")
           const_ver = re.search(r"^AGSBX_VERSION='([^']+)'$", const_text, re.M).group(1)
           const_contract = re.search(r"^AGSBX_CONTRACT_VERSION='([^']+)'$", const_text, re.M).group(1)
           const_xhttp = re.search(r"^AGSBX_XHTTP_DEFAULTS_VERSION='([^']+)'$", const_text, re.M).group(1)
+          const_dev2_url = re.search(r"^AGSBX_DEV2_SCRIPT_URL='([^']+)'$", const_text, re.M).group(1)
           gui_ver = re.search(r"^\s*version:'([^']+)'", gui_text, re.M).group(1)
           gui_contract = re.search(r"^\s*contractVersion:'([^']+)'", gui_text, re.M).group(1)
           gui_preset = re.search(r"^\s*presetVersion:'([^']+)'", gui_text, re.M).group(1)
+          gui_dev2_url = re.search(r"^\s*dev2Source:'([^']+)'", gui_text, re.M).group(1)
           assert ver_re.match(const_ver), f"constants.sh version invalid: {const_ver}"
           assert const_ver == gui_ver, f"version drift: constants.sh={const_ver} vs gui={gui_ver}"
           assert const_contract == cli["contract_version"] == gui_contract, "contract_version drift"
           assert const_xhttp == protos["xhttp_defaults_version"] == gui_preset, "xhttp_defaults_version drift"
+          assert const_dev2_url == gui_dev2_url == cli["release_channels"]["dev2"]["raw_url"], "dev2 raw_url drift"
 
           # Verify sources.tsv strictly has 11 tab-separated columns per non-comment row
           raw_lines = (root / "contracts/sources.tsv").read_text(encoding="utf-8").splitlines()
