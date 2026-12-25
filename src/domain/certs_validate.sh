@@ -42,15 +42,15 @@ agsbx_cert_mode_for_source() {
 # Compute lowercase 64-hex SHA-256 certificate fingerprint (matches pinSHA256 & active.kv sha256)
 agsbx_cert_fingerprint_sha256() {
   local cert_pem="${1:-}"
-  local raw hex
+  local raw hex _nl=$'\n' _cr=$'\r'
   local re_sha='^[0-9a-f]{64}$'
 
   [ -n "$cert_pem" ] && [ -f "$cert_pem" ] && [ -r "$cert_pem" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   command -v openssl >/dev/null 2>&1 || return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
 
   raw=$(agsbx_http_run_clean_env openssl x509 -in "$cert_pem" -noout -fingerprint -sha256 2>/dev/null) || return 1
-  raw="${raw%%$'\n'*}"
-  raw="${raw%$'\r'}"
+  raw="${raw%%"$_nl"*}"
+  raw="${raw%"$_cr"}"
   raw="${raw##*=}"
   raw="${raw//:/}"
   _agsbx_to_lower_into "$raw" hex

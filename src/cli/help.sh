@@ -5,7 +5,7 @@ _AGSBX_MOD_CLI_HELP_LOADED=1
 
 agsbx_cli_version() {
   printf 'Airgosbx %s (contract=%s, impl=%s)\n' \
-    "${AGSBX_VERSION:-v2.0.0 (261225.8)}" \
+    "${AGSBX_VERSION:-v2.0.0 (261225.9)}" \
     "${AGSBX_CONTRACT_VERSION:-2.0.0}" \
     "${AGSBX_IMPLEMENTATION:-dev2-shell}"
 }

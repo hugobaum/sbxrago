@@ -244,13 +244,16 @@ agsbx_dec_uri_component() {
 # Lossless Base64 / Base64URL decoder (reads $1 when given, else stdin; auto-pads '=' and normalizes -/_ -> +/)
 agsbx_dec_b64_compat() {
   local LC_ALL=C
-  local cleaned='' rem=0
+  local cleaned='' rem=0 _b64_tb=$'\t' _b64_cr=$'\r' _b64_nl=$'\n'
   local re='^[A-Za-z0-9+/]*={0,2}$'
   _agsbx_probe_base64_dec_flag || return 1
   if [ "$#" -ge 1 ]; then
     cleaned="${1:-}"
-    cleaned="${cleaned//[ $'\t'$'\r'$'\n']/}"
-    cleaned="${cleaned//_/\/}"
+    cleaned="${cleaned// /}"
+    cleaned="${cleaned//"$_b64_tb"/}"
+    cleaned="${cleaned//"$_b64_cr"/}"
+    cleaned="${cleaned//"$_b64_nl"/}"
+    cleaned="${cleaned//_//}"
     cleaned="${cleaned//-/+}"
   else
     cleaned=$(LC_ALL=C tr -d ' \t\r\n' | LC_ALL=C tr '_-' '/+') || return 1

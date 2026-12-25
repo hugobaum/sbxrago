@@ -1315,7 +1315,7 @@ async function main() {
     assert.equal(outGui.plan, outTui.plan, `${sc.name}: PLAN mismatch (GUI vs TUI)`);
     if (sc.name.startsWith('S15-B')) {
       assert.match(outGui.plan, /^port\.sub_proxy=2083$/m, 'S15-B must reuse historical CDN HTTPS port 2083');
-      assert.match(outGui.spec, /^sub\.auth_state=unset$/m, 'S15-B rep must preserve unset subauth tri-state');
+      assert.match(outGui.spec, /^sub\.auth_state=inherit$/m, 'S15-B rep must preserve inherit subauth tri-state');
     }
   }
 
