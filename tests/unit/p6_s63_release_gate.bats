@@ -18,6 +18,7 @@ setup() {
   REPO_ROOT=$(cd -- "${BATS_TEST_DIRNAME}/../.." && pwd -P)
   TEST_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/.agsbx-p6-s63.XXXXXX")
   chmod 0700 -- "$TEST_TMPDIR"
+  V1_SAFE_HOME=''
   MOCK_BIN="${TEST_TMPDIR}/mock_bin"
   MOCK_STATE="${TEST_TMPDIR}/mock_state"
   mkdir -p "$MOCK_BIN" "$MOCK_STATE"
@@ -25,6 +26,9 @@ setup() {
 
 teardown() {
   rm -rf -- "$TEST_TMPDIR"
+  if [ -n "${V1_SAFE_HOME:-}" ]; then
+    rm -rf -- "$V1_SAFE_HOME"
+  fi
 }
 
 # Resolve frozen candidate directory (CI /bundle with SHA256SUMS.candidate, or local fallback)
@@ -103,6 +107,7 @@ build_next_v2_bundle() {
   local v1_home="${TEST_TMPDIR}/v1_home"
   local v1_bin="${v1_home}/bin/agsbx"
   local v1_fetch_log="${MOCK_STATE}/v1-fetch.log"
+  local safe_parent='' cand='' p_uid='' p_mode=''
 
   # 1A. Static & default URL invariants on untouched v1 root script
   [ -f "$v1_src" ]
@@ -110,11 +115,34 @@ build_next_v2_bundle() {
   grep -Fq "AIRGOSBX_VERSION='v1.3.5 (261218)'" "$v1_src"
   grep -Fq 'agsbxurl="${agsbxurl:-https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/main/airgosbx.sh}"' "$v1_src"
 
-  mkdir -p "${v1_home}/bin"
+  # v1 prepare_runtime_operation() requires HOME and EVERY ancestor up to / to be root-owned
+  # and non-group/world-writable (so /tmp mode 1777 is intentionally rejected). Pick a safe
+  # container parent (/root or /run) when running as root, and clean it up in teardown().
+  if [ "$(id -u)" -eq 0 ]; then
+    for cand in /root /run; do
+      if [ -d "$cand" ] && [ ! -L "$cand" ] && [ "$(readlink -f "$cand" 2>/dev/null || printf '')" = "$cand" ]; then
+        p_uid=$(stat -c '%u' "$cand" 2>/dev/null || printf '')
+        p_mode=$(stat -c '%a' "$cand" 2>/dev/null || printf '')
+        if [ "$p_uid" = '0' ] && [[ "$p_mode" =~ ^[0-7]{3,4}$ ]] && [ "$((8#$p_mode & 0022))" -eq 0 ]; then
+          safe_parent="$cand"
+          break
+        fi
+      fi
+    done
+    if [ -n "$safe_parent" ]; then
+      V1_SAFE_HOME=$(mktemp -d "${safe_parent}/.agsbx-p6-s63-v1.XXXXXX")
+      chmod 0700 -- "$V1_SAFE_HOME"
+      v1_home="$V1_SAFE_HOME"
+      v1_bin="${v1_home}/bin/agsbx"
+    fi
+  fi
+
+  mkdir -p "${v1_home}/bin" "${v1_home}/agsbx"
+  chmod 0700 -- "$v1_home" "${v1_home}/bin" "${v1_home}/agsbx"
   cp -- "$v1_src" "$v1_bin"
   chmod 0700 -- "$v1_bin"
 
-  # Mock curl serving v1 airgosbx.sh ONLY for exact main/airgosbx.sh URL + mock crontab for minimal containers
+  # Mock curl serving v1 airgosbx.sh ONLY for exact main/airgosbx.sh URL + mock crontab matching read_crontab_or_empty()
   cat > "${MOCK_BIN}/curl" <<EOF
 #!/usr/bin/env bash
 out=''
@@ -136,6 +164,7 @@ EOF
   cat > "${MOCK_BIN}/crontab" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = '-l' ]; then
+  printf 'no crontab for %s\n' "$(id -un)" >&2
   exit 1
 fi
 exit 0
@@ -151,9 +180,17 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *'vlpt'* ]]
 
-  # 1C. v1 `update` fetches exact main/airgosbx.sh (NEVER dev2/install.sh) and preserves v1 shortcut
+  # 1C-1E. Root v1 update, cross-gen shortcut refusal & del under safe root-owned HOME
   # (Only run when container does not already have a foreign /usr/local/bin/agsbx)
-  if [ ! -e /usr/local/bin/agsbx ] && [ ! -e /usr/bin/agsbx ]; then
+  if [ "$(id -u)" -eq 0 ] && [ -n "$safe_parent" ] && [ ! -e /usr/local/bin/agsbx ] && [ ! -e /usr/bin/agsbx ]; then
+    # Populate minimal v1 installed state so agsbx_installed() passes for `update` & `del`
+    printf 'AIRGOSBX_INSTALL_V1\n' > "${v1_home}/agsbx/.airgosbx-install"
+    printf '#!/usr/bin/env bash\nexit 0\n' > "${v1_home}/agsbx/xray"
+    chmod 0700 -- "${v1_home}/agsbx/xray"
+    printf 'v1-demo\n' > "${v1_home}/agsbx/name"
+    printf 'keep-this-user-file\n' > "${v1_home}/agsbx/user_keep.txt"
+
+    # 1C. v1 `update` fetches exact main/airgosbx.sh (NEVER dev2/install.sh) and preserves v1 shortcut
     run env HOME="$v1_home" PATH="${MOCK_BIN}:${PATH}" bash "$v1_bin" update
     [ "$status" -eq 0 ]
     [[ "$output" == *'脚本已更新'* ]]
@@ -168,27 +205,22 @@ EOF
     chmod 0755 -- "$v1_bin"
     run env HOME="$v1_home" PATH="${MOCK_BIN}:${PATH}" bash "$v1_src" update
     [ "$status" -ne 0 ]
+    [[ "$output" == *'快捷命令路径被其他软件占用'* ]]
     grep -Fq '# Airgosbx dev2 — Fixed Stable Launcher' "$v1_bin"
 
-    # 1E. Isolated v1 `del` (root container): removes v1 managed files & shortcut, preserves unknown user file
-    if [ "$(id -u)" -eq 0 ]; then
-      cp -- "$v1_src" "$v1_bin"
-      chmod 0700 -- "$v1_bin"
-      mkdir -p "${v1_home}/agsbx"
-      chmod 0700 -- "${v1_home}/agsbx"
-      printf 'AIRGOSBX_INSTALL_V1\n' > "${v1_home}/agsbx/.airgosbx-install"
-      printf 'v1-demo\n' > "${v1_home}/agsbx/name"
-      printf 'keep-this-user-file\n' > "${v1_home}/agsbx/user_keep.txt"
+    # 1E. Isolated v1 `del`: removes v1 managed files & shortcut, preserves unknown user file
+    cp -- "$v1_src" "$v1_bin"
+    chmod 0700 -- "$v1_bin"
 
-      run env HOME="$v1_home" PATH="${MOCK_BIN}:${PATH}" bash "$v1_bin" del
-      [ "$status" -eq 0 ]
-      [[ "$output" == *'卸载完成'* ]]
-      [ ! -e "$v1_bin" ]
-      [ ! -e "${v1_home}/agsbx/.airgosbx-install" ]
-      [ ! -e "${v1_home}/agsbx/name" ]
-      [ -f "${v1_home}/agsbx/user_keep.txt" ]
-      grep -Fxq 'keep-this-user-file' "${v1_home}/agsbx/user_keep.txt"
-    fi
+    run env HOME="$v1_home" PATH="${MOCK_BIN}:${PATH}" bash "$v1_bin" del
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'卸载完成'* ]]
+    [ ! -e "$v1_bin" ]
+    [ ! -e "${v1_home}/agsbx/.airgosbx-install" ]
+    [ ! -e "${v1_home}/agsbx/xray" ]
+    [ ! -e "${v1_home}/agsbx/name" ]
+    [ -f "${v1_home}/agsbx/user_keep.txt" ]
+    grep -Fxq 'keep-this-user-file' "${v1_home}/agsbx/user_keep.txt"
   fi
 }
 
@@ -388,7 +420,7 @@ EOF
     (
       cd -- "$run_cwd"
       env \
-        vlpt=443 xhpt=8443 xhextra=y xhmode=packet-up xh_xpadding=200-400 \
+        vlpt=14443 xhpt=8443 xhextra=y xhmode=packet-up xh_xpadding=200-400 \
         shypt=18443 shyjpt=20000-20010 \
         naive=naive.example.com naivesite=other.example.net \
         mierurange=21000-21005 mieruidle=15m \
