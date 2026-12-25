@@ -7,9 +7,7 @@ _AGSBX_MOD_SPEC_XHTTP_SCHEMA_LOADED=1
 
 # 41 xhttp_extra_keys aligned column-for-column with contracts/protocols.json
 # Format: key|json_field|kind|fallback|side
-agsbx_xhttp_extra_schema() {
-  cat <<'EOF_XHTTP_EXTRA_SCHEMA'
-xpadding|xPaddingBytes|range:1:4096|100-1000|both
+_AGSBX_XHTTP_EXTRA_SCHEMA_DATA='xpadding|xPaddingBytes|range:1:4096|100-1000|both
 xpadobfs|xPaddingObfsMode|enum:true,false|true|both
 xpadkey|xPaddingKey|token|x_padding|both
 xpadheader|xPaddingHeader|token|Referer|both
@@ -49,8 +47,10 @@ xdownfp|fingerprint|enum:chrome,firefox,safari,edge,random,randomized|chrome|dow
 xdownpbk|password|pubkey||download
 xdownsid|shortId|hex||download
 xdowninsecure|allowInsecure|enum:true,false|false|download
-xdownfm|finalmask|enum:none,inherit|none|download
-EOF_XHTTP_EXTRA_SCHEMA
+xdownfm|finalmask|enum:none,inherit|none|download'
+
+agsbx_xhttp_extra_schema() {
+  printf '%s\n' "$_AGSBX_XHTTP_EXTRA_SCHEMA_DATA"
 }
 
 # Map xray_profile short prefix -> canonical protocol ID
@@ -164,36 +164,35 @@ agsbx_xhttp_normalize_masks() {
 
 # Resolve effective option value from L3 options store: <profile>_<key> > <key> > <fallback>
 # Special rule: xva:xnosse defaults to true (Argo Tunnel requires noSSEHeader=true).
+_agsbx_xhttp_opt_value_into() {
+  local _xh_profile="${1:-}"
+  local _xh_key="${2:-}"
+  local _xh_fallback="${3:-}"
+  local _xh_scoped="${_xh_profile}_${_xh_key}"
+  local _xh_val=''
+
+  if [ "${_xh_profile}:${_xh_key}" = 'xva:xnosse' ]; then
+    _xh_fallback='true'
+  fi
+
+  if [ -n "$_xh_profile" ] && _agsbx_opt_value_into "$_xh_scoped" _xh_val; then
+    printf -v "$4" '%s' "$_xh_val"
+    return 0
+  fi
+
+  if _agsbx_opt_value_into "$_xh_key" _xh_val; then
+    printf -v "$4" '%s' "$_xh_val"
+    return 0
+  fi
+
+  printf -v "$4" '%s' "$_xh_fallback"
+  return 0
+}
+
 agsbx_xhttp_opt_value() {
-  local profile="${1:-}"
-  local key="${2:-}"
-  local fallback="${3:-}"
-  local scoped="${profile}_${key}"
-  local st val
-
-  if [ "${profile}:${key}" = 'xva:xnosse' ]; then
-    fallback='true'
-  fi
-
-  if [ -n "$profile" ] && agsbx_opt_is_known_key "$scoped"; then
-    st=$(agsbx_opt_state "$scoped" 2>/dev/null) || st='unset'
-    if [ "$st" = 'value' ]; then
-      val=$(agsbx_opt_get_raw "$scoped" 2>/dev/null) || val=''
-      printf '%s' "$val"
-      return 0
-    fi
-  fi
-
-  if agsbx_opt_is_known_key "$key"; then
-    st=$(agsbx_opt_state "$key" 2>/dev/null) || st='unset'
-    if [ "$st" = 'value' ]; then
-      val=$(agsbx_opt_get_raw "$key" 2>/dev/null) || val=''
-      printf '%s' "$val"
-      return 0
-    fi
-  fi
-
-  printf '%s' "$fallback"
+  local _xh_out=''
+  _agsbx_xhttp_opt_value_into "${1:-}" "${2:-}" "${3:-}" _xh_out
+  printf '%s' "$_xh_out"
   return 0
 }
 
@@ -284,20 +283,20 @@ _agsbx_xhttp_validate_profile_tuning() {
   local con_max max_max rc_ctrl
   local re_hex_hdr='^([0-9A-Fa-f]{2})+$'
 
-  xpadding=$(agsbx_xhttp_opt_value "$profile" 'xpadding' '100-1000')
-  xmuxcon=$(agsbx_xhttp_opt_value "$profile" 'xmuxcon' '0')
-  xmuxmax=$(agsbx_xhttp_opt_value "$profile" 'xmuxmax' '3')
-  fmpass=$(agsbx_xhttp_opt_value "$profile" 'fmpass' '')
-  fmascii=$(agsbx_xhttp_opt_value "$profile" 'fmascii' 'prefer_entropy')
-  fmpadding=$(agsbx_xhttp_opt_value "$profile" 'fmpadding' '0-0')
-  fmheader=$(agsbx_xhttp_opt_value "$profile" 'fmheader' '')
-  fmdomain=$(agsbx_xhttp_opt_value "$profile" 'fmdomain' '')
-  fmnoise=$(agsbx_xhttp_opt_value "$profile" 'fmnoise' '32-128')
-  fmreset=$(agsbx_xhttp_opt_value "$profile" 'fmreset' '30-60')
-  fmdelay=$(agsbx_xhttp_opt_value "$profile" 'fmdelay' '0')
-  fmfraglen=$(agsbx_xhttp_opt_value "$profile" 'fmfraglen' '100-200')
-  fmfragdelay=$(agsbx_xhttp_opt_value "$profile" 'fmfragdelay' '0')
-  fmfragsplit=$(agsbx_xhttp_opt_value "$profile" 'fmfragsplit' '3-6')
+  _agsbx_xhttp_opt_value_into "$profile" 'xpadding' '100-1000' xpadding
+  _agsbx_xhttp_opt_value_into "$profile" 'xmuxcon' '0' xmuxcon
+  _agsbx_xhttp_opt_value_into "$profile" 'xmuxmax' '3' xmuxmax
+  _agsbx_xhttp_opt_value_into "$profile" 'fmpass' '' fmpass
+  _agsbx_xhttp_opt_value_into "$profile" 'fmascii' 'prefer_entropy' fmascii
+  _agsbx_xhttp_opt_value_into "$profile" 'fmpadding' '0-0' fmpadding
+  _agsbx_xhttp_opt_value_into "$profile" 'fmheader' '' fmheader
+  _agsbx_xhttp_opt_value_into "$profile" 'fmdomain' '' fmdomain
+  _agsbx_xhttp_opt_value_into "$profile" 'fmnoise' '32-128' fmnoise
+  _agsbx_xhttp_opt_value_into "$profile" 'fmreset' '30-60' fmreset
+  _agsbx_xhttp_opt_value_into "$profile" 'fmdelay' '0' fmdelay
+  _agsbx_xhttp_opt_value_into "$profile" 'fmfraglen' '100-200' fmfraglen
+  _agsbx_xhttp_opt_value_into "$profile" 'fmfragdelay' '0' fmfragdelay
+  _agsbx_xhttp_opt_value_into "$profile" 'fmfragsplit' '3-6' fmfragsplit
 
   if ! agsbx_xhttp_range_valid "$xpadding" 1 4096 \
     || ! agsbx_xhttp_range_valid "$xmuxcon" 0 1024 \
@@ -358,19 +357,18 @@ agsbx_xhttp_validate_extra() {
   local profile="${1:-}"
   local mode="${2:-auto}"
   local masks="${3:-none}"
-  local schema_text key field kind fallback side val rc_ctrl
-  local choice minimum maximum download method placement security
-  local down_addr down_pbk down_sni down_mode down_fm
+  local key field kind fallback side val rc_ctrl
+  local choice rng_rest minimum maximum download method placement security
+  local down_addr down_pbk down_sni down_mode down_fm xva_nosse
   local re_int10='^[0-9]{1,10}$'
   local re_tok='^[A-Za-z0-9_.-]{1,128}$'
   local re_addr='^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._:-]+)$'
   local re_pbk='^[A-Za-z0-9_-]{43}$'
   local re_sid='^([0-9A-Fa-f]{2})*$'
 
-  schema_text=$(agsbx_xhttp_extra_schema)
   while IFS='|' read -r key field kind fallback side; do
     [ -n "$key" ] || continue
-    val=$(agsbx_xhttp_opt_value "$profile" "$key" "$fallback")
+    _agsbx_xhttp_opt_value_into "$profile" "$key" "$fallback" val
     if [ "${#val}" -gt 8192 ]; then
       agsbx_spec_add_error 2 "${profile}_${key}" "${profile}_${key} exceeds 8192 bytes"
       return 1
@@ -384,9 +382,10 @@ agsbx_xhttp_validate_extra() {
 
     case "$kind" in
       range:*|int:*)
-        IFS=':' read -r choice minimum maximum <<EOF_RNG_SPEC
-$kind
-EOF_RNG_SPEC
+        choice="${kind%%:*}"
+        rng_rest="${kind#*:}"
+        minimum="${rng_rest%%:*}"
+        maximum="${rng_rest#*:}"
         if [ "$choice" = 'int' ] && ! [[ "$val" =~ $re_int10 ]]; then
           agsbx_spec_add_error 2 "${profile}_${key}" "${profile}_${key} must be an integer"
           return 1
@@ -463,11 +462,11 @@ EOF_RNG_SPEC
         ;;
     esac
   done <<EOF_XHTTP_VAL_SCHEMA
-$schema_text
+$_AGSBX_XHTTP_EXTRA_SCHEMA_DATA
 EOF_XHTTP_VAL_SCHEMA
 
-  method=$(agsbx_xhttp_opt_value "$profile" 'xupmethod' 'POST')
-  placement=$(agsbx_xhttp_opt_value "$profile" 'xdataplacement' 'body')
+  _agsbx_xhttp_opt_value_into "$profile" 'xupmethod' 'POST' method
+  _agsbx_xhttp_opt_value_into "$profile" 'xdataplacement' 'body' placement
   if { [ "$method" = 'GET' ] || [ "$placement" = 'header' ] || [ "$placement" = 'cookie' ]; } && [ "$mode" != 'packet-up' ]; then
     agsbx_spec_add_error 2 "${profile}" "${profile} GET/header/cookie uplink requires mode=packet-up"
     return 1
@@ -476,39 +475,42 @@ EOF_XHTTP_VAL_SCHEMA
     agsbx_spec_add_error 2 "${profile}_xupmethod" "GET uplink requires xdataplacement=header or cookie"
     return 1
   fi
-  if [ "$profile" = 'xva' ] && [ "$(agsbx_xhttp_opt_value 'xva' 'xnosse' 'true')" != 'true' ]; then
-    agsbx_spec_add_error 2 'xva_xnosse' "xvargopt (Argo Tunnel) requires noSSEHeader=true"
-    return 1
+  if [ "$profile" = 'xva' ]; then
+    _agsbx_xhttp_opt_value_into 'xva' 'xnosse' 'true' xva_nosse
+    if [ "$xva_nosse" != 'true' ]; then
+      agsbx_spec_add_error 2 'xva_xnosse' "xvargopt (Argo Tunnel) requires noSSEHeader=true"
+      return 1
+    fi
   fi
 
-  download=$(agsbx_xhttp_opt_value "$profile" 'xdownload' 'false')
+  _agsbx_xhttp_opt_value_into "$profile" 'xdownload' 'false' download
   if [ "$download" = 'true' ]; then
     if [ "$mode" = 'stream-one' ]; then
       agsbx_spec_add_error 2 "${profile}_xdownload" "stream-one cannot use standalone downloadSettings"
       return 1
     fi
-    down_addr=$(agsbx_xhttp_opt_value "$profile" 'xdownaddr' '')
+    _agsbx_xhttp_opt_value_into "$profile" 'xdownaddr' '' down_addr
     if [ -z "$down_addr" ]; then
       agsbx_spec_add_error 2 "${profile}_xdownaddr" "downloadSettings requires xdownaddr"
       return 1
     fi
-    security=$(agsbx_xhttp_opt_value "$profile" 'xdownsecurity' 'tls')
+    _agsbx_xhttp_opt_value_into "$profile" 'xdownsecurity' 'tls' security
     if [ "$security" = 'reality' ]; then
-      down_pbk=$(agsbx_xhttp_opt_value "$profile" 'xdownpbk' '')
-      down_sni=$(agsbx_xhttp_opt_value "$profile" 'xdownsni' '')
+      _agsbx_xhttp_opt_value_into "$profile" 'xdownpbk' '' down_pbk
+      _agsbx_xhttp_opt_value_into "$profile" 'xdownsni' '' down_sni
       if [ -z "$down_pbk" ] || [ -z "$down_sni" ]; then
         agsbx_spec_add_error 2 "${profile}_xdownsecurity" "REALITY downloadSettings requires xdownsni and xdownpbk"
         return 1
       fi
     fi
     if [ "$method" = 'GET' ] || [ "$placement" = 'header' ] || [ "$placement" = 'cookie' ]; then
-      down_mode=$(agsbx_xhttp_opt_value "$profile" 'xdownmode' 'auto')
+      _agsbx_xhttp_opt_value_into "$profile" 'xdownmode' 'auto' down_mode
       if [ "$down_mode" != 'packet-up' ]; then
         agsbx_spec_add_error 2 "${profile}_xdownmode" "downloadSettings inheriting GET/header/cookie requires xdownmode=packet-up"
         return 1
       fi
     fi
-    down_fm=$(agsbx_xhttp_opt_value "$profile" 'xdownfm' 'none')
+    _agsbx_xhttp_opt_value_into "$profile" 'xdownfm' 'none' down_fm
     if [ "$down_fm" = 'inherit' ]; then
       if [ "$security" = 'none' ] && agsbx_xhttp_mask_selected "$masks" 'fragment'; then
         agsbx_spec_add_error 2 "${profile}_xdownfm" "downloadSettings with security=none cannot inherit tlshello fragment"
@@ -527,29 +529,32 @@ EOF_XHTTP_VAL_SCHEMA
 # Called by src/spec/normalize.sh after protocol, CDN, Argo, and core-selection checks.
 agsbx_xhttp_validate_all() {
   local IFS=$' \t\n'
-  local selected cdnym argo_target spec opt proto prefix transport st val bool_val norm_fm
+  local selected cdnym argo_target spec spec_rest opt proto prefix transport st val bool_val norm_fm
   local has_xhypt='no' xhycc_val='auto' xhyup_val='0' xhydown_val='0'
-  local mode_opt mode_proto mode_prefix mode_extra mode_val
+  local mode_opt mode_proto mode_prefix mode_extra mode_val ex_flag
   local vm_core='' xhyfm_norm='none'
+  local t_has_global=0 t_has_prof=0 t_k='' t_tmp=''
+  local t_keys='xpadding xmuxcon xmuxmax fmpass fmascii fmpadding fmheader fmdomain fmnoise fmreset fmdelay fmfraglen fmfragdelay fmfragsplit'
   local re_int6='^[0-9]{1,6}$'
 
-  selected=$(agsbx_kv_get SPEC 'protocols' 2>/dev/null) || selected=''
-  cdnym=$(agsbx_kv_get SPEC 'cdn.domain' 2>/dev/null) || cdnym=''
-  argo_target=$(agsbx_kv_get SPEC 'argo.target' 2>/dev/null) || argo_target=''
+  _agsbx_kv_get_into SPEC 'protocols' selected || selected=''
+  _agsbx_kv_get_into SPEC 'cdn.domain' cdnym || cdnym=''
+  _agsbx_kv_get_into SPEC 'argo.target' argo_target || argo_target=''
   if agsbx_kv_has SPEC 'proto.xhypt.enabled'; then
     has_xhypt='yes'
   fi
 
   # 1. Strict boolean extra toggles (aligned with contracts/cli-schema.json strict_booleans)
   for spec in xhextra:xhpt:xh vxextra:vxpt:vx xvcdnextra:xvcdnpt:xvd xvargoextra:xvargopt:xva; do
-    IFS=':' read -r opt proto prefix <<EOF_EX_SPEC
-$spec
-EOF_EX_SPEC
+    opt="${spec%%:*}"
+    spec_rest="${spec#*:}"
+    proto="${spec_rest%%:*}"
+    prefix="${spec_rest#*:}"
     bool_val='no'
-    st=$(agsbx_opt_state "$opt") || return 2
+    _agsbx_opt_state_into "$opt" st || return 2
     if [ "$st" != 'unset' ]; then
-      val=$(agsbx_opt_get "$opt") || return 2
-      if ! bool_val=$(agsbx_parse_strict_bool "$val"); then
+      _agsbx_opt_get_into "$opt" val || return 2
+      if ! _agsbx_parse_strict_bool_into "$val" bool_val; then
         agsbx_spec_add_error 2 "$opt" "${opt} requires strict boolean y or n"
         bool_val='no'
       elif [ "$bool_val" = 'yes' ] && ! agsbx_kv_has SPEC "proto.${proto}.enabled"; then
@@ -561,13 +566,14 @@ EOF_EX_SPEC
 
   # 2. FinalMask options per protocol
   for spec in vlfm:vlpt:vl:tcp xhfm:xhpt:xh:tcp vxfm:vxpt:vx:tcp vwfm:vwpt:vw:tcp vmfm:vmpt:vm:tcp xhyfm:xhypt:hy:udp xvcdnfm:xvcdnpt:xvd:tcp xvargofm:xvargopt:xva:tcp; do
-    IFS=':' read -r opt proto prefix transport <<EOF_FM_SPEC
-$spec
-EOF_FM_SPEC
+    opt="${spec%%:*}"
+    spec_rest="${spec#*:}"
+    proto="${spec_rest%%:*}"
+    spec_rest="${spec_rest#*:}"
+    prefix="${spec_rest%%:*}"
+    transport="${spec_rest#*:}"
     norm_fm='none'
-    st=$(agsbx_opt_state "$opt") || return 2
-    if [ "$st" = 'value' ]; then
-      val=$(agsbx_opt_get "$opt") || return 2
+    if _agsbx_opt_value_into "$opt" val; then
       if ! norm_fm=$(agsbx_xhttp_normalize_masks "$val" "$transport"); then
         agsbx_spec_add_error 2 "$opt" "${opt} contains unsupported ${transport} FinalMask type or combination"
         norm_fm='none'
@@ -604,7 +610,7 @@ EOF_FM_SPEC
         agsbx_spec_add_error 2 'vwfm' "vwfm cannot be combined with argo=vwpt"
       fi
       if [ "$opt" = 'vmfm' ] && agsbx_kv_has SPEC 'proto.vmpt.enabled'; then
-        vm_core=$(agsbx_proto_resolve_core 'vmpt' "$selected" 2>/dev/null) || vm_core='xray'
+        _agsbx_proto_resolve_core_into 'vmpt' "$selected" vm_core || vm_core='xray'
         if [ "$vm_core" = 'singbox' ]; then
           agsbx_spec_add_error 2 'vmfm' "vmpt resolves to singbox and cannot use Xray vmfm"
         fi
@@ -617,17 +623,17 @@ EOF_FM_SPEC
 
   # 3. XHTTP client modes (xhmode, vxmode, xvcdnmode; xvargopt fixed packet-up)
   for spec in xhmode:xhpt:xh vxmode:vxpt:vx xvcdnmode:xvcdnpt:xvd; do
-    IFS=':' read -r mode_opt mode_proto mode_prefix <<EOF_MODE_SPEC
-$spec
-EOF_MODE_SPEC
-    mode_extra=$(agsbx_kv_get SPEC "xray.extra.${mode_prefix}" 2>/dev/null) || mode_extra='no'
+    mode_opt="${spec%%:*}"
+    spec_rest="${spec#*:}"
+    mode_proto="${spec_rest%%:*}"
+    mode_prefix="${spec_rest#*:}"
+    _agsbx_kv_get_into SPEC "xray.extra.${mode_prefix}" mode_extra || mode_extra='no'
     mode_val='auto'
     if [ "$mode_prefix" = 'vx' ] && [ "$mode_extra" = 'yes' ]; then
       mode_val='packet-up'
     fi
-    st=$(agsbx_opt_state "$mode_opt") || return 2
-    if [ "$st" = 'value' ]; then
-      mode_val=$(agsbx_opt_get "$mode_opt") || return 2
+    if _agsbx_opt_value_into "$mode_opt" val; then
+      mode_val="$val"
       case "$mode_val" in
         auto|packet-up|stream-up|stream-one) ;;
         *)
@@ -647,8 +653,7 @@ EOF_MODE_SPEC
   agsbx_kv_set SPEC 'xray.mode.xva' 'packet-up' || return 2
 
   # 4. Xray Hysteria2 QUIC parameters (xhycc, xhyup, xhydown)
-  if [ "$(agsbx_opt_state 'xhycc')" = 'value' ]; then
-    xhycc_val=$(agsbx_opt_get 'xhycc') || return 2
+  if _agsbx_opt_value_into 'xhycc' xhycc_val; then
     case "$xhycc_val" in
       auto|bbr|reno|brutal|force-brutal) ;;
       *)
@@ -656,24 +661,28 @@ EOF_MODE_SPEC
         xhycc_val='auto'
         ;;
     esac
+  else
+    xhycc_val='auto'
   fi
-  if [ "$(agsbx_opt_state 'xhyup')" = 'value' ]; then
-    xhyup_val=$(agsbx_opt_get 'xhyup') || return 2
+  if _agsbx_opt_value_into 'xhyup' xhyup_val; then
     if ! [[ "$xhyup_val" =~ $re_int6 ]] || ! agsbx_xhttp_range_valid "$xhyup_val" 0 100000; then
       agsbx_spec_add_error 2 'xhyup' "xhyup must be an integer 0..100000 Mbps"
       xhyup_val='0'
     else
       xhyup_val=$(( 10#$xhyup_val ))
     fi
+  else
+    xhyup_val='0'
   fi
-  if [ "$(agsbx_opt_state 'xhydown')" = 'value' ]; then
-    xhydown_val=$(agsbx_opt_get 'xhydown') || return 2
+  if _agsbx_opt_value_into 'xhydown' xhydown_val; then
     if ! [[ "$xhydown_val" =~ $re_int6 ]] || ! agsbx_xhttp_range_valid "$xhydown_val" 0 100000; then
       agsbx_spec_add_error 2 'xhydown' "xhydown must be an integer 0..100000 Mbps"
       xhydown_val='0'
     else
       xhydown_val=$(( 10#$xhydown_val ))
     fi
+  else
+    xhydown_val='0'
   fi
   if [ "$xhycc_val" = 'force-brutal' ] && { [ "$xhyup_val" -eq 0 ] || [ "$xhydown_val" -eq 0 ]; }; then
     agsbx_spec_add_error 2 'xhycc' "xhycc=force-brutal requires positive xhyup and xhydown"
@@ -685,17 +694,40 @@ EOF_MODE_SPEC
   agsbx_kv_set SPEC 'xray.xhyup' "$xhyup_val" || return 2
   agsbx_kv_set SPEC 'xray.xhydown' "$xhydown_val" || return 2
 
-  # 5. Validate tuning/FM ranges globally and per profile
-  _agsbx_xhttp_validate_profile_tuning '' "$xhyfm_norm" || true
+  # 5. Validate tuning/FM ranges globally and per profile (skip untouched default-only profiles)
+  for t_k in $t_keys; do
+    if _agsbx_opt_value_into "$t_k" t_tmp; then
+      t_has_global=1
+      break
+    fi
+  done
+  if [ "$t_has_global" -eq 1 ]; then
+    _agsbx_xhttp_validate_profile_tuning '' "$xhyfm_norm" || true
+  fi
   for prefix in vl xh vx vw vm hy xvd xva; do
-    _agsbx_xhttp_validate_profile_tuning "$prefix" "$xhyfm_norm" || true
+    t_has_prof="$t_has_global"
+    if [ "$t_has_prof" -eq 0 ] && [ "$prefix" = 'hy' ] && agsbx_xhttp_mask_selected "$xhyfm_norm" 'header-dns'; then
+      t_has_prof=1
+    fi
+    if [ "$t_has_prof" -eq 0 ]; then
+      for t_k in $t_keys; do
+        if _agsbx_opt_value_into "${prefix}_${t_k}" t_tmp; then
+          t_has_prof=1
+          break
+        fi
+      done
+    fi
+    if [ "$t_has_prof" -eq 1 ]; then
+      _agsbx_xhttp_validate_profile_tuning "$prefix" "$xhyfm_norm" || true
+    fi
   done
 
   # 6. Validate full 41-key XHTTP extra schema for each profile with extra=yes
   for prefix in xh vx xvd xva; do
-    if [ "$(agsbx_kv_get SPEC "xray.extra.${prefix}" 2>/dev/null)" = 'yes' ]; then
-      mode_val=$(agsbx_kv_get SPEC "xray.mode.${prefix}" 2>/dev/null) || mode_val='auto'
-      norm_fm=$(agsbx_kv_get SPEC "xray.fm.${prefix}" 2>/dev/null) || norm_fm='none'
+    _agsbx_kv_get_into SPEC "xray.extra.${prefix}" ex_flag || ex_flag='no'
+    if [ "$ex_flag" = 'yes' ]; then
+      _agsbx_kv_get_into SPEC "xray.mode.${prefix}" mode_val || mode_val='auto'
+      _agsbx_kv_get_into SPEC "xray.fm.${prefix}" norm_fm || norm_fm='none'
       agsbx_xhttp_validate_extra "$prefix" "$mode_val" "$norm_fm" || true
     fi
   done
@@ -710,14 +742,14 @@ agsbx_xhttp_render_extra_json() {
   local profile="${2:-}"
   local tpath="${3:-}"
   local inherited_fm="${4:-}"
-  local schema_text key field kind fallback target val rendered body='' mux='' result
+  local key field kind fallback target val rendered body='' mux='' result
+  local xdown_en='' xdown_fm_opt=''
   local address port security sni host path mode fp pbk sid insecure down_fm='' tls_fields=''
   local e_val e_addr e_sni e_host e_path
 
   case "$side" in server|client) ;; *) return 1 ;; esac
   case "$profile" in xh|vx|xvd|xva) ;; *) return 1 ;; esac
 
-  schema_text=$(agsbx_xhttp_extra_schema)
   while IFS='|' read -r key field kind fallback target; do
     [ -n "$key" ] || continue
     case "$target" in
@@ -726,7 +758,7 @@ agsbx_xhttp_render_extra_json() {
     if [ "$target" != 'both' ] && [ "$target" != "$side" ]; then
       continue
     fi
-    val=$(agsbx_xhttp_opt_value "$profile" "$key" "$fallback")
+    _agsbx_xhttp_opt_value_into "$profile" "$key" "$fallback" val
     case "$kind" in
       headers)
         rendered=$(agsbx_xhttp_headers_json "$val") || return 1
@@ -763,7 +795,7 @@ agsbx_xhttp_render_extra_json() {
         ;;
     esac
   done <<EOF_XHTTP_REND_SCHEMA
-$schema_text
+$_AGSBX_XHTTP_EXTRA_SCHEMA_DATA
 EOF_XHTTP_REND_SCHEMA
 
   if [ -n "$mux" ]; then
@@ -771,19 +803,20 @@ EOF_XHTTP_REND_SCHEMA
   fi
   result="{${body}}"
 
-  if [ "$side" = 'client' ] && [ "$(agsbx_xhttp_opt_value "$profile" 'xdownload' 'false')" = 'true' ]; then
-    address=$(agsbx_xhttp_opt_value "$profile" 'xdownaddr' '')
-    port=$(agsbx_xhttp_opt_value "$profile" 'xdownport' '443')
+  _agsbx_xhttp_opt_value_into "$profile" 'xdownload' 'false' xdown_en
+  if [ "$side" = 'client' ] && [ "$xdown_en" = 'true' ]; then
+    _agsbx_xhttp_opt_value_into "$profile" 'xdownaddr' '' address
+    _agsbx_xhttp_opt_value_into "$profile" 'xdownport' '443' port
     port=$(( 10#$port ))
-    security=$(agsbx_xhttp_opt_value "$profile" 'xdownsecurity' 'tls')
-    sni=$(agsbx_xhttp_opt_value "$profile" 'xdownsni' '')
+    _agsbx_xhttp_opt_value_into "$profile" 'xdownsecurity' 'tls' security
+    _agsbx_xhttp_opt_value_into "$profile" 'xdownsni' '' sni
     [ -n "$sni" ] || sni="$address"
-    host=$(agsbx_xhttp_opt_value "$profile" 'xdownhost' '')
-    path=$(agsbx_xhttp_opt_value "$profile" 'xdownpath' '')
+    _agsbx_xhttp_opt_value_into "$profile" 'xdownhost' '' host
+    _agsbx_xhttp_opt_value_into "$profile" 'xdownpath' '' path
     [ -n "$path" ] || path="$tpath"
     [ -n "$path" ] || return 1
-    mode=$(agsbx_xhttp_opt_value "$profile" 'xdownmode' 'auto')
-    fp=$(agsbx_xhttp_opt_value "$profile" 'xdownfp' 'chrome')
+    _agsbx_xhttp_opt_value_into "$profile" 'xdownmode' 'auto' mode
+    _agsbx_xhttp_opt_value_into "$profile" 'xdownfp' 'chrome' fp
 
     e_addr=$(agsbx_json_escape_str "$address") || return 1
     e_sni=$(agsbx_json_escape_str "$sni") || return 1
@@ -792,16 +825,17 @@ EOF_XHTTP_REND_SCHEMA
 
     case "$security" in
       tls)
-        insecure=$(agsbx_xhttp_opt_value "$profile" 'xdowninsecure' 'false')
+        _agsbx_xhttp_opt_value_into "$profile" 'xdowninsecure' 'false' insecure
         tls_fields=",\"tlsSettings\":{\"serverName\":\"${e_sni}\",\"fingerprint\":\"${fp}\",\"alpn\":[\"h2\"],\"allowInsecure\":${insecure}}"
         ;;
       reality)
-        pbk=$(agsbx_xhttp_opt_value "$profile" 'xdownpbk' '')
-        sid=$(agsbx_xhttp_opt_value "$profile" 'xdownsid' '')
+        _agsbx_xhttp_opt_value_into "$profile" 'xdownpbk' '' pbk
+        _agsbx_xhttp_opt_value_into "$profile" 'xdownsid' '' sid
         tls_fields=",\"realitySettings\":{\"serverName\":\"${e_sni}\",\"fingerprint\":\"${fp}\",\"password\":\"${pbk}\",\"shortId\":\"${sid}\"}"
         ;;
     esac
-    if [ "$(agsbx_xhttp_opt_value "$profile" 'xdownfm' 'none')" = 'inherit' ] && [ -n "$inherited_fm" ]; then
+    _agsbx_xhttp_opt_value_into "$profile" 'xdownfm' 'none' xdown_fm_opt
+    if [ "$xdown_fm_opt" = 'inherit' ] && [ -n "$inherited_fm" ]; then
       down_fm=",\"finalmask\":${inherited_fm}"
     fi
     body="${body},\"downloadSettings\":{\"address\":\"${e_addr}\",\"port\":${port},\"network\":\"xhttp\",\"security\":\"${security}\"${tls_fields}${down_fm},\"xhttpSettings\":{\"host\":\"${e_host}\",\"path\":\"${e_path}\",\"mode\":\"${mode}\",\"extra\":${result}}}"
@@ -834,15 +868,15 @@ agsbx_xhttp_render_fm_json() {
     *) return 1 ;;
   esac
 
-  fmascii=$(agsbx_xhttp_opt_value "$profile" 'fmascii' 'prefer_entropy')
-  fmpadding=$(agsbx_xhttp_opt_value "$profile" 'fmpadding' '0-0')
-  fmdomain=$(agsbx_xhttp_opt_value "$profile" 'fmdomain' '')
-  fmnoise=$(agsbx_xhttp_opt_value "$profile" 'fmnoise' '32-128')
-  fmreset=$(agsbx_xhttp_opt_value "$profile" 'fmreset' '30-60')
-  fmdelay=$(agsbx_xhttp_opt_value "$profile" 'fmdelay' '0')
-  fmfraglen=$(agsbx_xhttp_opt_value "$profile" 'fmfraglen' '100-200')
-  fmfragdelay=$(agsbx_xhttp_opt_value "$profile" 'fmfragdelay' '0')
-  fmfragsplit=$(agsbx_xhttp_opt_value "$profile" 'fmfragsplit' '3-6')
+  _agsbx_xhttp_opt_value_into "$profile" 'fmascii' 'prefer_entropy' fmascii
+  _agsbx_xhttp_opt_value_into "$profile" 'fmpadding' '0-0' fmpadding
+  _agsbx_xhttp_opt_value_into "$profile" 'fmdomain' '' fmdomain
+  _agsbx_xhttp_opt_value_into "$profile" 'fmnoise' '32-128' fmnoise
+  _agsbx_xhttp_opt_value_into "$profile" 'fmreset' '30-60' fmreset
+  _agsbx_xhttp_opt_value_into "$profile" 'fmdelay' '0' fmdelay
+  _agsbx_xhttp_opt_value_into "$profile" 'fmfraglen' '100-200' fmfraglen
+  _agsbx_xhttp_opt_value_into "$profile" 'fmfragdelay' '0' fmfragdelay
+  _agsbx_xhttp_opt_value_into "$profile" 'fmfragsplit' '3-6' fmfragsplit
 
   pad_min=$(( 10#${fmpadding%%-*} ))
   pad_max=$(( 10#${fmpadding##*-} ))
@@ -898,9 +932,9 @@ agsbx_xhttp_render_fm_json() {
   fi
 
   if [ "$profile" = 'hy' ]; then
-    xhycc=$(agsbx_kv_get SPEC 'xray.xhycc' 2>/dev/null) || xhycc='auto'
-    xhyup=$(agsbx_kv_get SPEC 'xray.xhyup' 2>/dev/null) || xhyup='0'
-    xhydown=$(agsbx_kv_get SPEC 'xray.xhydown' 2>/dev/null) || xhydown='0'
+    _agsbx_kv_get_into SPEC 'xray.xhycc' xhycc || xhycc='auto'
+    _agsbx_kv_get_into SPEC 'xray.xhyup' xhyup || xhyup='0'
+    _agsbx_kv_get_into SPEC 'xray.xhydown' xhydown || xhydown='0'
     if [ -n "$hop_range" ] || [ "$xhycc" != 'auto' ] || [ "$xhyup" != '0' ] || [ "$xhydown" != '0' ]; then
       congestion="$xhycc"
       [ "$congestion" != 'auto' ] || congestion='brutal'

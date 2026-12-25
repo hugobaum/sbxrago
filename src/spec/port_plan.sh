@@ -30,18 +30,18 @@ _agsbx_plan_host_port_blocked() {
   local port="${2:-}"
   local target_core="${3:-}"
   local caddy_preserved="${4:-no}"
-  local ok_val in_use entry e_port e_owner
+  local ok_val='' in_use='' entry e_port e_owner
 
   case "$net" in
     tcp)
-      ok_val=$(agsbx_kv_get HOST 'host.tcp_query_ok' 2>/dev/null) || return 2
+      _agsbx_kv_get_into HOST 'host.tcp_query_ok' ok_val || return 2
       [ "$ok_val" = 'yes' ] || return 2
-      in_use=$(agsbx_kv_get HOST 'host.tcp_in_use' 2>/dev/null) || in_use=''
+      _agsbx_kv_get_into HOST 'host.tcp_in_use' in_use || in_use=''
       ;;
     udp)
-      ok_val=$(agsbx_kv_get HOST 'host.udp_query_ok' 2>/dev/null) || return 2
+      _agsbx_kv_get_into HOST 'host.udp_query_ok' ok_val || return 2
       [ "$ok_val" = 'yes' ] || return 2
-      in_use=$(agsbx_kv_get HOST 'host.udp_in_use' 2>/dev/null) || in_use=''
+      _agsbx_kv_get_into HOST 'host.udp_in_use' in_use || in_use=''
       ;;
     *)
       return 2
@@ -72,29 +72,28 @@ _agsbx_plan_host_port_blocked() {
   return 1
 }
 
-_agsbx_plan_proto_nets() {
-  local id="${1:-}"
-  local selected="${2:-}"
-  local lcheck resolved
-  lcheck=$(agsbx_proto_field "$id" listener_check) || return 1
-  case "$lcheck" in
-    tcp)  printf 'tcp\n' ;;
-    udp)  printf 'udp\n' ;;
-    tcp+udp|caddy_443) printf 'tcp udp\n' ;;
+_agsbx_plan_proto_nets_into() {
+  local _pp_id="${1:-}"
+  local _pp_sel="${2:-}"
+  local _pp_lcheck='' _pp_res='' _pp_mtrans=''
+  _agsbx_proto_field_into "$_pp_id" listener_check _pp_lcheck || return 1
+  case "$_pp_lcheck" in
+    tcp)  printf -v "$3" '%s' 'tcp' ;;
+    udp)  printf -v "$3" '%s' 'udp' ;;
+    tcp+udp|caddy_443) printf -v "$3" '%s' 'tcp udp' ;;
     tcp_on_sb_both_on_xr)
-      resolved=$(agsbx_proto_resolve_core "$id" "$selected") || return 1
-      if [ "$resolved" = 'singbox' ]; then
-        printf 'tcp\n'
+      _agsbx_proto_resolve_core_into "$_pp_id" "$_pp_sel" _pp_res || return 1
+      if [ "$_pp_res" = 'singbox' ]; then
+        printf -v "$3" '%s' 'tcp'
       else
-        printf 'tcp udp\n'
+        printf -v "$3" '%s' 'tcp udp'
       fi
       ;;
     mita_bindings)
-      local mtrans
-      mtrans=$(agsbx_kv_get SPEC 'mieru.trans' 2>/dev/null) || mtrans='tcp'
-      printf '%s\n' "$mtrans"
+      _agsbx_kv_get_into SPEC 'mieru.trans' _pp_mtrans || _pp_mtrans='tcp'
+      printf -v "$3" '%s' "$_pp_mtrans"
       ;;
-    none) printf '\n' ;;
+    none) printf -v "$3" '%s' '' ;;
     *) return 1 ;;
   esac
 }
@@ -142,8 +141,7 @@ _agsbx_plan_reserve_port() {
       _agsbx_plan_add_conflict "host_${net}_occupied:${owner_id}:${port}"
       return 3
     fi
-    if agsbx_kv_has PLAN "reserved.${net}.${port}"; then
-      existing=$(agsbx_kv_get PLAN "reserved.${net}.${port}") || existing='unknown'
+    if _agsbx_kv_get_into PLAN "reserved.${net}.${port}" existing; then
       _agsbx_plan_add_conflict "plan_${net}_collision:${owner_id}:${port}:with_${existing}"
       return 3
     fi
@@ -155,59 +153,59 @@ _agsbx_plan_reserve_port() {
   return 0
 }
 
-_agsbx_plan_pick_auto_port() {
+_agsbx_plan_pick_auto_port_into() {
   local IFS=$' \t\n'
-  local nets="${1:-}"
-  local owner_id="${2:-}"
-  local target_core="${3:-}"
-  local caddy_preserved="${4:-no}"
-  local min_port="${5:-1}"
-  local cdn_https_only="${6:-no}"
-  local preferred="${7:-}"
-  local candidates cand rc
+  local _pa_nets="${1:-}"
+  local _pa_owner="${2:-}"
+  local _pa_core="${3:-}"
+  local _pa_caddy="${4:-no}"
+  local _pa_min="${5:-1}"
+  local _pa_cdn="${6:-no}"
+  local _pa_pref="${7:-}"
+  local _pa_cands='' _pa_cand _pa_rc
 
   # 1. Probe preferred port read-only first (preserves any earlier AGSBX_PLAN_CONFLICTS)
-  if [ -n "$preferred" ] && agsbx_valid_port "$preferred" && [ "$preferred" -ge "$min_port" ]; then
-    if [ "$cdn_https_only" != 'yes' ] || agsbx_port_is_cdn_https "$preferred"; then
-      rc=0
-      _agsbx_plan_port_probe "$nets" "$preferred" "$target_core" "$caddy_preserved" || rc=$?
-      if [ "$rc" -eq 2 ]; then
-        _agsbx_plan_add_conflict "host_query_failed:${owner_id}:${preferred}"
+  if [ -n "$_pa_pref" ] && agsbx_valid_port "$_pa_pref" && [ "$_pa_pref" -ge "$_pa_min" ]; then
+    if [ "$_pa_cdn" != 'yes' ] || agsbx_port_is_cdn_https "$_pa_pref"; then
+      _pa_rc=0
+      _agsbx_plan_port_probe "$_pa_nets" "$_pa_pref" "$_pa_core" "$_pa_caddy" || _pa_rc=$?
+      if [ "$_pa_rc" -eq 2 ]; then
+        _agsbx_plan_add_conflict "host_query_failed:${_pa_owner}:${_pa_pref}"
         return 3
-      elif [ "$rc" -eq 0 ]; then
-        _agsbx_plan_reserve_port "$nets" "$preferred" "$owner_id" "$target_core" "$caddy_preserved" || return 3
-        printf '%s\n' "$preferred"
+      elif [ "$_pa_rc" -eq 0 ]; then
+        _agsbx_plan_reserve_port "$_pa_nets" "$_pa_pref" "$_pa_owner" "$_pa_core" "$_pa_caddy" || return 3
+        printf -v "$8" '%s' "$_pa_pref"
         return 0
       fi
     fi
   fi
 
   # 2. Candidate pool: CDN HTTPS set when required, else explicit host.candidate_ports
-  if [ "$cdn_https_only" = 'yes' ]; then
-    candidates='2087 2053 2083 2096 8443 443'
+  if [ "$_pa_cdn" = 'yes' ]; then
+    _pa_cands='2087 2053 2083 2096 8443 443'
   else
-    candidates=$(agsbx_kv_get HOST 'host.candidate_ports' 2>/dev/null) || candidates=''
+    _agsbx_kv_get_into HOST 'host.candidate_ports' _pa_cands || _pa_cands=''
   fi
 
-  for cand in $candidates; do
-    agsbx_valid_port "$cand" || continue
-    [ "$cand" -ge "$min_port" ] || continue
-    if [ "$cdn_https_only" != 'yes' ] && agsbx_port_is_blacklisted "$cand"; then
+  for _pa_cand in $_pa_cands; do
+    agsbx_valid_port "$_pa_cand" || continue
+    [ "$_pa_cand" -ge "$_pa_min" ] || continue
+    if [ "$_pa_cdn" != 'yes' ] && agsbx_port_is_blacklisted "$_pa_cand"; then
       continue
     fi
-    rc=0
-    _agsbx_plan_port_probe "$nets" "$cand" "$target_core" "$caddy_preserved" || rc=$?
-    if [ "$rc" -eq 2 ]; then
-      _agsbx_plan_add_conflict "host_query_failed:${owner_id}"
+    _pa_rc=0
+    _agsbx_plan_port_probe "$_pa_nets" "$_pa_cand" "$_pa_core" "$_pa_caddy" || _pa_rc=$?
+    if [ "$_pa_rc" -eq 2 ]; then
+      _agsbx_plan_add_conflict "host_query_failed:${_pa_owner}"
       return 3
-    elif [ "$rc" -eq 0 ]; then
-      _agsbx_plan_reserve_port "$nets" "$cand" "$owner_id" "$target_core" "$caddy_preserved" || return 3
-      printf '%s\n' "$cand"
+    elif [ "$_pa_rc" -eq 0 ]; then
+      _agsbx_plan_reserve_port "$_pa_nets" "$_pa_cand" "$_pa_owner" "$_pa_core" "$_pa_caddy" || return 3
+      printf -v "$8" '%s' "$_pa_cand"
       return 0
     fi
   done
 
-  _agsbx_plan_add_conflict "no_free_port:${owner_id}"
+  _agsbx_plan_add_conflict "no_free_port:${_pa_owner}"
   return 3
 }
 
@@ -216,7 +214,7 @@ _agsbx_plan_pick_auto_port() {
 agsbx_port_plan_compute() {
   local IFS=$' \t\n'
   local renewal_port="${1:-none}"
-  local selected caddy_preserved='no' cdnym='' sub_en='no' sub_req=''
+  local selected='' caddy_preserved='no' cdnym='' sub_en='no' sub_req='' spec_cores=''
   local p req nets core min_port prev_p chosen
   local r_start r_end r_cur
   local had_conflict=0
@@ -229,10 +227,11 @@ agsbx_port_plan_compute() {
     *) return 2 ;;
   esac
 
-  selected=$(agsbx_kv_get SPEC 'protocols' 2>/dev/null) || selected=''
-  caddy_preserved=$(agsbx_kv_get PREV 'prev.caddy_preserved' 2>/dev/null) || caddy_preserved='no'
-  cdnym=$(agsbx_kv_get SPEC 'cdn.domain' 2>/dev/null) || cdnym=''
-  sub_en=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en='no'
+  _agsbx_kv_get_into SPEC 'protocols' selected || selected=''
+  _agsbx_kv_get_into PREV 'prev.caddy_preserved' caddy_preserved || caddy_preserved='no'
+  _agsbx_kv_get_into SPEC 'cdn.domain' cdnym || cdnym=''
+  _agsbx_kv_get_into SPEC 'sub.enabled' sub_en || sub_en='no'
+  _agsbx_kv_get_into SPEC 'cores' spec_cores || spec_cores=''
 
   # Pass 1: Fixed-port protocols (naive: 443 + 80/tcp, xdns: 53/udp)
   for p in $selected; do
@@ -266,10 +265,10 @@ agsbx_port_plan_compute() {
   # Pass 2: Explicit user-specified ports & Mieru port ranges
   for p in $selected; do
     case "$p" in naive|xdns|xicmp|xdrive) continue ;; esac
-    req=$(agsbx_kv_get SPEC "proto.${p}.port_req" 2>/dev/null) || continue
+    _agsbx_kv_get_into SPEC "proto.${p}.port_req" req || continue
     [ "$req" != 'auto' ] || continue
-    nets=$(_agsbx_plan_proto_nets "$p" "$selected") || return 2
-    core=$(agsbx_proto_resolve_core "$p" "$selected") || return 2
+    _agsbx_plan_proto_nets_into "$p" "$selected" nets || return 2
+    _agsbx_proto_resolve_core_into "$p" "$selected" core || return 2
 
     case "$req" in
       *-*)
@@ -295,10 +294,10 @@ agsbx_port_plan_compute() {
 
   # Explicit subscription port
   if [ "$sub_en" = 'yes' ]; then
-    sub_req=$(agsbx_kv_get SPEC 'sub.port_req' 2>/dev/null) || sub_req='auto'
+    _agsbx_kv_get_into SPEC 'sub.port_req' sub_req || sub_req='auto'
     if [ "$sub_req" != 'auto' ]; then
       local sub_core
-      sub_core=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_core='singbox'
+      sub_core=$(agsbx_core_sub_tls_provider "$spec_cores") || sub_core='singbox'
       if ! _agsbx_plan_reserve_port 'tcp' "$sub_req" 'sub_proxy' "$sub_core" "$caddy_preserved"; then
         had_conflict=1
       fi
@@ -309,14 +308,13 @@ agsbx_port_plan_compute() {
   # Pass 3: Auto-allocated ephemeral ports
   for p in $selected; do
     case "$p" in naive|xdns|xicmp|xdrive) continue ;; esac
-    req=$(agsbx_kv_get SPEC "proto.${p}.port_req" 2>/dev/null) || continue
+    _agsbx_kv_get_into SPEC "proto.${p}.port_req" req || continue
     [ "$req" = 'auto' ] || continue
-    nets=$(_agsbx_plan_proto_nets "$p" "$selected") || return 2
-    core=$(agsbx_proto_resolve_core "$p" "$selected") || return 2
-    min_port=$(agsbx_proto_field "$p" min_port) || min_port='1'
-    prev_p=$(agsbx_kv_get PREV "prev.port.${p}" 2>/dev/null) || prev_p=''
-    if chosen=$(_agsbx_plan_pick_auto_port "$nets" "$p" "$core" "$caddy_preserved" "$min_port" 'no' "$prev_p"); then
-      _agsbx_plan_reserve_port "$nets" "$chosen" "$p" "$core" "$caddy_preserved" || had_conflict=1
+    _agsbx_plan_proto_nets_into "$p" "$selected" nets || return 2
+    _agsbx_proto_resolve_core_into "$p" "$selected" core || return 2
+    _agsbx_proto_field_into "$p" min_port min_port || min_port='1'
+    _agsbx_kv_get_into PREV "prev.port.${p}" prev_p || prev_p=''
+    if _agsbx_plan_pick_auto_port_into "$nets" "$p" "$core" "$caddy_preserved" "$min_port" 'no' "$prev_p" chosen; then
       agsbx_kv_set PLAN "port.${p}" "$chosen" || return 2
     else
       had_conflict=1
@@ -327,28 +325,28 @@ agsbx_port_plan_compute() {
   if [ "$sub_en" = 'yes' ]; then
     if [ "$sub_req" = 'auto' ]; then
       local sub_core cdn_only='no' prev_sub=''
-      sub_core=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_core='singbox'
+      sub_core=$(agsbx_core_sub_tls_provider "$spec_cores") || sub_core='singbox'
       [ -n "$cdnym" ] && cdn_only='yes'
-      prev_sub=$(agsbx_kv_get PREV 'prev.port.sub_proxy' 2>/dev/null) || prev_sub=''
-      if chosen=$(_agsbx_plan_pick_auto_port 'tcp' 'sub_proxy' "$sub_core" "$caddy_preserved" '1' "$cdn_only" "$prev_sub"); then
-        _agsbx_plan_reserve_port 'tcp' "$chosen" 'sub_proxy' "$sub_core" "$caddy_preserved" || had_conflict=1
+      _agsbx_kv_get_into PREV 'prev.port.sub_proxy' prev_sub || prev_sub=''
+      if _agsbx_plan_pick_auto_port_into 'tcp' 'sub_proxy' "$sub_core" "$caddy_preserved" '1' "$cdn_only" "$prev_sub" chosen; then
         agsbx_kv_set PLAN 'port.sub_proxy' "$chosen" || return 2
       else
         had_conflict=1
       fi
     fi
 
-    local prev_sub_be='' chosen_be='' be_cand='' be_rc=0
-    prev_sub_be=$(agsbx_kv_get PREV 'prev.port.sub_backend' 2>/dev/null) || prev_sub_be=''
-    if chosen_be=$(_agsbx_plan_pick_auto_port 'tcp' 'sub_backend' 'sub_httpd' "$caddy_preserved" '1025' 'no' "$prev_sub_be"); then
-      _agsbx_plan_reserve_port 'tcp' "$chosen_be" 'sub_backend' 'sub_httpd' "$caddy_preserved" || had_conflict=1
+    local prev_sub_be='' chosen_be='' be_cand='' be_rc=0 saved_conflicts="$AGSBX_PLAN_CONFLICTS"
+    _agsbx_kv_get_into PREV 'prev.port.sub_backend' prev_sub_be || prev_sub_be=''
+    if _agsbx_plan_pick_auto_port_into 'tcp' 'sub_backend' 'sub_httpd' "$caddy_preserved" '1025' 'no' "$prev_sub_be" chosen_be; then
       agsbx_kv_set PLAN 'port.sub_backend' "$chosen_be" || return 2
     else
       # Deterministic loopback fallback pool if host.candidate_ports exhausted (still honors #25 query gate)
+      AGSBX_PLAN_CONFLICTS="$saved_conflicts"
       for be_cand in 28443 28444 28445 28446 28447 28448 28449 28450; do
         be_rc=0
         _agsbx_plan_port_probe 'tcp' "$be_cand" 'sub_httpd' "$caddy_preserved" || be_rc=$?
         if [ "$be_rc" -eq 2 ]; then
+          _agsbx_plan_add_conflict "host_query_failed:sub_backend"
           had_conflict=1
           break
         elif [ "$be_rc" -eq 0 ]; then
@@ -359,20 +357,22 @@ agsbx_port_plan_compute() {
           break
         fi
       done
-      [ -n "$chosen_be" ] || had_conflict=1
+      if [ -z "$chosen_be" ]; then
+        _agsbx_plan_add_conflict "no_free_port:sub_backend"
+        had_conflict=1
+      fi
     fi
   fi
 
   # Pass 4: Bind UDP hop ranges to final allocated HY2 ports & reject UDP NAT hijack (#17)
   local hop_p hop_range target_port hs he other_p other_port other_nets op_start op_end
   local host_udp_ok='' host_udp_list='' u_entry u_port u_owner
-  host_udp_ok=$(agsbx_kv_get HOST 'host.udp_query_ok' 2>/dev/null) || host_udp_ok='no'
-  host_udp_list=$(agsbx_kv_get HOST 'host.udp_in_use' 2>/dev/null) || host_udp_list=''
+  _agsbx_kv_get_into HOST 'host.udp_query_ok' host_udp_ok || host_udp_ok='no'
+  _agsbx_kv_get_into HOST 'host.udp_in_use' host_udp_list || host_udp_list=''
 
   for hop_p in shypt xhypt; do
-    if agsbx_kv_has SPEC "hop.${hop_p}.range"; then
-      hop_range=$(agsbx_kv_get SPEC "hop.${hop_p}.range") || return 2
-      target_port=$(agsbx_kv_get PLAN "port.${hop_p}" 2>/dev/null) || target_port=''
+    if _agsbx_kv_get_into SPEC "hop.${hop_p}.range" hop_range; then
+      _agsbx_kv_get_into PLAN "port.${hop_p}" target_port || target_port=''
       if [ -z "$target_port" ]; then
         _agsbx_plan_add_conflict "hop_missing_target:${hop_p}"
         had_conflict=1
@@ -409,12 +409,12 @@ agsbx_port_plan_compute() {
       fi
       for other_p in $selected; do
         [ "$other_p" != "$hop_p" ] || continue
-        other_nets=$(_agsbx_plan_proto_nets "$other_p" "$selected" 2>/dev/null) || continue
+        _agsbx_plan_proto_nets_into "$other_p" "$selected" other_nets || continue
         case " $other_nets " in
           *' udp '*) ;;
           *) continue ;;
         esac
-        other_port=$(agsbx_kv_get PLAN "port.${other_p}" 2>/dev/null) || continue
+        _agsbx_kv_get_into PLAN "port.${other_p}" other_port || continue
         [ -n "$other_port" ] || continue
         case "$other_port" in
           *-*) op_start="${other_port%%-*}"; op_end="${other_port#*-}" ;;

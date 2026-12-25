@@ -185,17 +185,17 @@ agsbx_spec_normalize() {
 
   # 1. Normalize all 19 protocols
   for p in $AGSBX_PROTO_ALL; do
-    env_key=$(agsbx_proto_env_key "$p") || return 2
-    st=$(agsbx_opt_state "$env_key") || return 2
+    _agsbx_proto_env_key_into "$p" env_key || return 2
+    _agsbx_opt_state_into "$env_key" st || return 2
     val=''
     if [ "$st" = 'value' ]; then
-      val=$(agsbx_opt_get "$env_key") || return 2
+      _agsbx_opt_get_into "$env_key" val || return 2
     fi
 
     case "$p" in
       xdns|xicmp|xdrive)
         if [ "$st" != 'unset' ]; then
-          if ! bool_val=$(agsbx_parse_strict_bool "$val"); then
+          if ! _agsbx_parse_strict_bool_into "$val" bool_val; then
             agsbx_spec_add_error 2 "$env_key" "${env_key} requires strict boolean y or n"
           elif [ "$bool_val" = 'yes' ]; then
             selected="${selected}${selected:+ }${p}"
@@ -222,7 +222,7 @@ agsbx_spec_normalize() {
             if [ "$st" = 'empty' ] || [ "$val" = 'y' ]; then
               agsbx_kv_set SPEC 'naive.domain' '' || return 2
             elif agsbx_valid_domain "$val"; then
-              naive_dom=$(agsbx_normalize_domain "$val")
+              _agsbx_normalize_domain_into "$val" naive_dom
               agsbx_kv_set SPEC 'naive.domain' "$naive_dom" || return 2
             else
               agsbx_spec_add_error 2 'naive' "invalid Naive domain: ${val}"
@@ -233,9 +233,9 @@ agsbx_spec_normalize() {
       mieru)
         mierupt_st="$st"
         mierupt_val="$val"
-        mierurange_st=$(agsbx_opt_state 'mierurange') || return 2
+        _agsbx_opt_state_into 'mierurange' mierurange_st || return 2
         mierurange_val=''
-        [ "$mierurange_st" = 'value' ] && { mierurange_val=$(agsbx_opt_get 'mierurange') || return 2; }
+        [ "$mierurange_st" = 'value' ] && { _agsbx_opt_get_into 'mierurange' mierurange_val || return 2; }
 
         if [ "$mierupt_st" != 'unset' ] || [ "$mierurange_st" = 'value' ]; then
           has_mieru=yes
@@ -322,27 +322,24 @@ agsbx_spec_normalize() {
 
   # 2. Naive & Mieru protocol-specific validation
   if [ "$has_naive" = 'yes' ]; then
-    if [ "$(agsbx_opt_state 'naivesite')" = 'value' ]; then
-      naivesite_val=$(agsbx_opt_get 'naivesite') || return 2
+    if _agsbx_opt_value_into 'naivesite' naivesite_val; then
       if ! agsbx_valid_domain "$naivesite_val"; then
         agsbx_spec_add_error 2 'naivesite' "invalid naivesite domain"
       else
-        naivesite_val=$(agsbx_normalize_domain "$naivesite_val")
+        _agsbx_normalize_domain_into "$naivesite_val" naivesite_val
         if [ -n "$naive_dom" ] && agsbx_domains_equal "$naive_dom" "$naivesite_val"; then
           agsbx_spec_add_error 2 'naivesite' "naivesite must differ from naive domain"
         fi
         agsbx_kv_set SPEC 'naive.site' "$naivesite_val" || return 2
       fi
     fi
-    if [ "$(agsbx_opt_state 'naivebuild')" = 'value' ]; then
-      val=$(agsbx_opt_get 'naivebuild') || return 2
+    if _agsbx_opt_value_into 'naivebuild' val; then
       case "$val" in
         dl|build) agsbx_kv_set SPEC 'naive.build' "$val" || return 2 ;;
         *) agsbx_spec_add_error 2 'naivebuild' "naivebuild must be dl or build" ;;
       esac
     fi
-    if [ "$(agsbx_opt_state 'naiveuser')" = 'value' ]; then
-      val=$(agsbx_opt_get 'naiveuser') || return 2
+    if _agsbx_opt_value_into 'naiveuser' val; then
       rc_ctrl=0
       agsbx_str_has_ctrl "$val" || rc_ctrl=$?
       case "$val" in *:*|*\\*|*'{$'*) rc_ctrl=0 ;; esac
@@ -350,8 +347,7 @@ agsbx_spec_normalize() {
         agsbx_spec_add_error 2 'naiveuser' "naiveuser contains forbidden characters"
       fi
     fi
-    if [ "$(agsbx_opt_state 'naivepass')" = 'value' ]; then
-      val=$(agsbx_opt_get 'naivepass') || return 2
+    if _agsbx_opt_value_into 'naivepass' val; then
       rc_ctrl=0
       agsbx_str_has_ctrl "$val" || rc_ctrl=$?
       case "$val" in *\\*|*'{$'*) rc_ctrl=0 ;; esac
@@ -363,39 +359,36 @@ agsbx_spec_normalize() {
 
   if [ "$has_mieru" = 'yes' ]; then
     mierutrans_val='tcp'
-    if [ "$(agsbx_opt_state 'mierutrans')" = 'value' ]; then
-      mierutrans_val=$(agsbx_opt_get 'mierutrans') || return 2
+    if _agsbx_opt_value_into 'mierutrans' mierutrans_val; then
       case "$mierutrans_val" in
         tcp|udp) ;;
         *) agsbx_spec_add_error 2 'mierutrans' "mierutrans must be tcp or udp" ;;
       esac
+    else
+      mierutrans_val='tcp'
     fi
     agsbx_kv_set SPEC 'mieru.trans' "$mierutrans_val" || return 2
 
-    if [ "$(agsbx_opt_state 'mierumux')" = 'value' ]; then
-      val=$(agsbx_opt_get 'mierumux') || return 2
+    if _agsbx_opt_value_into 'mierumux' val; then
       case "$val" in
         low|off|middle|high) agsbx_kv_set SPEC 'mieru.mux' "$val" || return 2 ;;
         *) agsbx_spec_add_error 2 'mierumux' "mierumux must be off, low, middle, or high" ;;
       esac
     fi
-    if [ "$(agsbx_opt_state 'mieruhs')" = 'value' ]; then
-      val=$(agsbx_opt_get 'mieruhs') || return 2
+    if _agsbx_opt_value_into 'mieruhs' val; then
       case "$val" in
         standard|no-wait) agsbx_kv_set SPEC 'mieru.hs' "$val" || return 2 ;;
         *) agsbx_spec_add_error 2 'mieruhs' "mieruhs must be standard or no-wait" ;;
       esac
     fi
-    if [ "$(agsbx_opt_state 'mierumtu')" = 'value' ]; then
-      val=$(agsbx_opt_get 'mierumtu') || return 2
+    if _agsbx_opt_value_into 'mierumtu' val; then
       if [[ "$val" =~ $re_int ]] && [ "$val" -ge 1280 ] && [ "$val" -le 1400 ]; then
         agsbx_kv_set SPEC 'mieru.mtu' "$val" || return 2
       else
         agsbx_spec_add_error 2 'mierumtu' "mierumtu must be an integer in 1280..1400"
       fi
     fi
-    if [ "$(agsbx_opt_state 'mieruidle')" = 'value' ]; then
-      val=$(agsbx_opt_get 'mieruidle') || return 2
+    if _agsbx_opt_value_into 'mieruidle' val; then
       if [ "$mierutrans_val" != 'tcp' ]; then
         agsbx_spec_add_error 2 'mieruidle' "mieruidle applies only to tcp transport"
       elif _agsbx_spec_valid_mieru_idle "$val"; then
@@ -405,9 +398,10 @@ agsbx_spec_normalize() {
       fi
     fi
     for p in mieruunlock mieruhint; do
-      if [ "$(agsbx_opt_state "$p")" != 'unset' ]; then
-        val=$(agsbx_opt_get "$p") || return 2
-        if ! bool_val=$(agsbx_parse_strict_bool "$val"); then
+      _agsbx_opt_state_into "$p" st || return 2
+      if [ "$st" != 'unset' ]; then
+        _agsbx_opt_get_into "$p" val || return 2
+        if ! _agsbx_parse_strict_bool_into "$val" bool_val; then
           agsbx_spec_add_error 2 "$p" "${p} requires strict boolean y or n"
         else
           agsbx_kv_set SPEC "mieru.${p#mieru}" "$bool_val" || return 2
@@ -415,12 +409,12 @@ agsbx_spec_normalize() {
       fi
     done
     for p in mieruuser mierupass; do
-      if [ "$(agsbx_opt_state "$p")" = 'value' ]; then
-        val=$(agsbx_opt_get "$p") || return 2
+      if _agsbx_opt_value_into "$p" val; then
         rc_ctrl=0
         agsbx_str_has_ctrl "$val" || rc_ctrl=$?
         local byte_len
-        byte_len=$(printf '%s' "$val" | LC_ALL=C wc -c | LC_ALL=C tr -d ' \t\r\n') || byte_len=0
+        byte_len=$(printf '%s' "$val" | LC_ALL=C wc -c) || byte_len=0
+        byte_len="${byte_len//[[:space:]]/}"
         if [ "$rc_ctrl" -ne 1 ] || ! [[ "$byte_len" =~ $re_int ]] || [ "$byte_len" -lt 1 ] || [ "$byte_len" -gt 64 ]; then
           agsbx_spec_add_error 2 "$p" "${p} must be 1..64 UTF-8 bytes without control chars"
         fi
@@ -430,18 +424,18 @@ agsbx_spec_normalize() {
 
   # 3. XDNS & XDRIVE protocol-specific validation
   if [ "$has_xdns" = 'yes' ]; then
-    if [ "$(agsbx_opt_state 'xdnsym')" != 'value' ]; then
+    if ! _agsbx_opt_value_into 'xdnsym' val; then
       agsbx_spec_add_error 2 'xdnsym' "xdnsym is required when xdns=y"
     else
-      val=$(agsbx_opt_get 'xdnsym') || return 2
       if ! agsbx_valid_domain "$val" || [ "${#val}" -gt 100 ]; then
         agsbx_spec_add_error 2 'xdnsym' "xdnsym must be a valid domain <=100 chars"
       else
-        agsbx_kv_set SPEC 'xdns.domain' "$(agsbx_normalize_domain "$val")" || return 2
+        local xdns_norm=''
+        _agsbx_normalize_domain_into "$val" xdns_norm
+        agsbx_kv_set SPEC 'xdns.domain' "$xdns_norm" || return 2
       fi
     fi
-    if [ "$(agsbx_opt_state 'xdnsres')" = 'value' ]; then
-      val=$(agsbx_opt_get 'xdnsres') || return 2
+    if _agsbx_opt_value_into 'xdnsres' val; then
       if ! agsbx_valid_host_port "$val"; then
         agsbx_spec_add_error 2 'xdnsres' "xdnsres must be IP:port, [IPv6]:port, or domain:port"
       else
@@ -453,19 +447,17 @@ agsbx_spec_normalize() {
   fi
 
   if [ "$has_xdrive" = 'yes' ]; then
-    xdrv_svc='Google Drive'
-    if [ "$(agsbx_opt_state 'xdriveservice')" = 'value' ]; then
-      xdrv_svc=$(agsbx_opt_get 'xdriveservice') || return 2
+    if ! _agsbx_opt_value_into 'xdriveservice' xdrv_svc; then
+      xdrv_svc='Google Drive'
     fi
     case "$xdrv_svc" in
       'Google Drive'|local) agsbx_kv_set SPEC 'xdrive.service' "$xdrv_svc" || return 2 ;;
       *) agsbx_spec_add_error 2 'xdriveservice' "xdriveservice must be 'Google Drive' or 'local'" ;;
     esac
 
-    if [ "$(agsbx_opt_state 'xdrivefolder')" != 'value' ]; then
+    if ! _agsbx_opt_value_into 'xdrivefolder' xdrv_dir; then
       agsbx_spec_add_error 2 'xdrivefolder' "xdrivefolder is required when xdrive=y"
     else
-      xdrv_dir=$(agsbx_opt_get 'xdrivefolder') || return 2
       if [ "$xdrv_svc" = 'Google Drive' ]; then
         if ! [[ "$xdrv_dir" =~ $re_id ]] || [ "${#xdrv_dir}" -gt 256 ]; then
           agsbx_spec_add_error 2 'xdrivefolder' "Google Drive folder ID must be 1..256 [A-Za-z0-9_-]"
@@ -482,13 +474,12 @@ agsbx_spec_normalize() {
     fi
 
     if [ "$xdrv_svc" = 'Google Drive' ]; then
-      if [ "$(agsbx_opt_state 'xdriveclientfolder')" = 'value' ]; then
+      if _agsbx_opt_value_into 'xdriveclientfolder' xdrv_cdir; then
         agsbx_spec_add_error 2 'xdriveclientfolder' "xdriveclientfolder applies only to local xdrive backend"
       fi
-      if [ "$(agsbx_opt_state 'xdriveauthfile')" != 'value' ]; then
+      if ! _agsbx_opt_value_into 'xdriveauthfile' xdrv_auth; then
         agsbx_spec_add_error 2 'xdriveauthfile' "xdriveauthfile is required for Google Drive xdrive"
       else
-        xdrv_auth=$(agsbx_opt_get 'xdriveauthfile') || return 2
         if ! agsbx_fs_is_safe_abs_path "$xdrv_auth" || [ "$xdrv_auth" = '/' ]; then
           agsbx_spec_add_error 2 'xdriveauthfile' "xdriveauthfile must be a safe absolute file path"
         else
@@ -496,11 +487,10 @@ agsbx_spec_normalize() {
         fi
       fi
     else
-      if [ "$(agsbx_opt_state 'xdriveauthfile')" = 'value' ]; then
+      if _agsbx_opt_value_into 'xdriveauthfile' xdrv_auth; then
         agsbx_spec_add_error 2 'xdriveauthfile' "local xdrive backend does not accept xdriveauthfile"
       fi
-      if [ "$(agsbx_opt_state 'xdriveclientfolder')" = 'value' ]; then
-        xdrv_cdir=$(agsbx_opt_get 'xdriveclientfolder') || return 2
+      if _agsbx_opt_value_into 'xdriveclientfolder' xdrv_cdir; then
         if ! agsbx_fs_is_safe_abs_path "$xdrv_cdir" || [ "${#xdrv_cdir}" -gt 2048 ] || _agsbx_spec_is_forbidden_xdrive_dir "$xdrv_cdir"; then
           agsbx_spec_add_error 2 'xdriveclientfolder' "xdriveclientfolder must be a dedicated safe absolute path"
         else
@@ -511,12 +501,11 @@ agsbx_spec_normalize() {
   fi
 
   # 4. CDN & Argo rules
-  if [ "$(agsbx_opt_state 'cdnym')" = 'value' ]; then
-    cdnym_val=$(agsbx_opt_get 'cdnym') || return 2
+  if _agsbx_opt_value_into 'cdnym' cdnym_val; then
     if ! agsbx_valid_domain "$cdnym_val"; then
       agsbx_spec_add_error 2 'cdnym' "invalid CDN domain: ${cdnym_val}"
     else
-      cdnym_val=$(agsbx_normalize_domain "$cdnym_val")
+      _agsbx_normalize_domain_into "$cdnym_val" cdnym_val
       agsbx_kv_set SPEC 'cdn.domain' "$cdnym_val" || return 2
     fi
   fi
@@ -524,14 +513,13 @@ agsbx_spec_normalize() {
     if [ -z "$cdnym_val" ]; then
       agsbx_spec_add_error 2 'cdnym' "cdnym is required when xvcdnpt is enabled"
     fi
-    val=$(agsbx_kv_get SPEC 'proto.xvcdnpt.port_req' 2>/dev/null) || val=''
+    _agsbx_kv_get_into SPEC 'proto.xvcdnpt.port_req' val || val=''
     if [ -n "$val" ] && [ "$val" != 'auto' ] && ! agsbx_port_is_cdn_https "$val"; then
       agsbx_spec_add_error 2 'xvcdnpt' "xvcdnpt port must be a Cloudflare HTTPS port (443,2053,2083,2087,2096,8443)"
     fi
   fi
 
-  if [ "$(agsbx_opt_state 'argo')" = 'value' ]; then
-    argo_val=$(agsbx_opt_get 'argo') || return 2
+  if _agsbx_opt_value_into 'argo' argo_val; then
     case "$argo_val" in
       vmpt|vwpt|xvargopt)
         if ! agsbx_kv_has SPEC "proto.${argo_val}.enabled"; then
@@ -555,8 +543,8 @@ agsbx_spec_normalize() {
     agsbx_kv_set SPEC 'argo.enabled' 'no' || return 2
   fi
 
-  [ "$(agsbx_opt_state 'agn')" = 'value' ] && { agn_val=$(agsbx_opt_get 'agn') || return 2; }
-  [ "$(agsbx_opt_state 'agk')" = 'value' ] && { agk_val=$(agsbx_opt_get 'agk') || return 2; }
+  _agsbx_opt_value_into 'agn' agn_val || true
+  _agsbx_opt_value_into 'agk' agk_val || true
   if { [ -n "$agn_val" ] && [ -z "$agk_val" ]; } || { [ -z "$agn_val" ] && [ -n "$agk_val" ]; }; then
     agsbx_spec_add_error 2 'agn' "agn and agk must be supplied together for fixed Argo tunnel"
   elif [ -n "$agn_val" ] && [ -n "$agk_val" ]; then
@@ -571,16 +559,18 @@ agsbx_spec_normalize() {
     if [ "$rc_ctrl" -ne 1 ]; then
       agsbx_spec_add_error 2 'agk' "Argo token must not contain control characters"
     fi
+    local agn_norm=''
+    _agsbx_normalize_domain_into "$agn_val" agn_norm
     agsbx_kv_set SPEC 'argo.mode' 'fixed' || return 2
-    agsbx_kv_set SPEC 'argo.domain' "$(agsbx_normalize_domain "$agn_val")" || return 2
+    agsbx_kv_set SPEC 'argo.domain' "$agn_norm" || return 2
   elif [ -n "$argo_val" ]; then
     agsbx_kv_set SPEC 'argo.mode' 'temporary' || return 2
   fi
 
   # 5. UDP port hopping rules (#17 redline: reject before touching host)
-  [ "$(agsbx_opt_state 'hyjpt')" = 'value' ] && { hyjpt_val=$(agsbx_opt_get 'hyjpt') || return 2; }
-  [ "$(agsbx_opt_state 'shyjpt')" = 'value' ] && { shyjpt_val=$(agsbx_opt_get 'shyjpt') || return 2; }
-  [ "$(agsbx_opt_state 'xhyjpt')" = 'value' ] && { xhyjpt_val=$(agsbx_opt_get 'xhyjpt') || return 2; }
+  _agsbx_opt_value_into 'hyjpt' hyjpt_val || true
+  _agsbx_opt_value_into 'shyjpt' shyjpt_val || true
+  _agsbx_opt_value_into 'xhyjpt' xhyjpt_val || true
 
   if [ -n "$shyjpt_val" ]; then
     if [ "$has_shypt" != 'yes' ]; then
@@ -617,8 +607,7 @@ agsbx_spec_normalize() {
   [ -n "$eff_xhyjpt" ] && { agsbx_kv_set SPEC 'hop.xhypt.range' "$eff_xhyjpt" || return 2; }
 
   # 6. Outbound: WARP and B1..B16 Secondary Proxy mutual exclusion
-  if [ "$(agsbx_opt_state 'warp')" = 'value' ]; then
-    warp_val=$(agsbx_opt_get 'warp') || return 2
+  if _agsbx_opt_value_into 'warp' warp_val; then
     if ! _agsbx_spec_valid_warp_rule "$warp_val"; then
       agsbx_spec_add_error 2 'warp' "invalid WARP rule: ${warp_val}"
     else
@@ -626,12 +615,12 @@ agsbx_spec_normalize() {
     fi
   fi
 
-  if [ "$(agsbx_opt_state 'secp')" = 'value' ] || [ "$(agsbx_opt_state 'securl')" = 'value' ]; then
+  if _agsbx_opt_value_into 'secp' val || _agsbx_opt_value_into 'securl' val; then
     sec_has_legacy=yes
   fi
   idx=1
   while [ "$idx" -le 16 ]; do
-    if [ "$(agsbx_opt_state "secp${idx}")" = 'value' ] || [ "$(agsbx_opt_state "securl${idx}")" = 'value' ]; then
+    if _agsbx_opt_value_into "secp${idx}" val || _agsbx_opt_value_into "securl${idx}" val; then
       sec_has_indexed=yes
       break
     fi
@@ -641,109 +630,113 @@ agsbx_spec_normalize() {
     agsbx_spec_add_error 2 'secp' "legacy secp/securl cannot be mixed with indexed secp1..secp16"
   fi
 
-  idx=1
-  while [ "$idx" -le 16 ]; do
-    secp_val=''
-    securl_val=''
-    secuot_val='off'
-    if [ "$sec_has_legacy" = 'yes' ] && [ "$sec_has_indexed" = 'no' ] && [ "$idx" -eq 1 ]; then
-      [ "$(agsbx_opt_state 'secp')" = 'value' ] && { secp_val=$(agsbx_opt_get 'secp') || return 2; }
-      [ "$(agsbx_opt_state 'securl')" = 'value' ] && { securl_val=$(agsbx_opt_get 'securl') || return 2; }
-      [ "$(agsbx_opt_state 'secuot')" = 'value' ] && { secuot_val=$(agsbx_opt_get 'secuot') || return 2; }
-    else
-      [ "$(agsbx_opt_state "secp${idx}")" = 'value' ] && { secp_val=$(agsbx_opt_get "secp${idx}") || return 2; }
-      [ "$(agsbx_opt_state "securl${idx}")" = 'value' ] && { securl_val=$(agsbx_opt_get "securl${idx}") || return 2; }
-      [ "$(agsbx_opt_state "secuot${idx}")" = 'value' ] && { secuot_val=$(agsbx_opt_get "secuot${idx}") || return 2; }
-    fi
-
-    if [ -n "$secp_val" ] || [ -n "$securl_val" ]; then
-      if [ -z "$secp_val" ]; then
-        agsbx_spec_add_error 2 "secp${idx}" "secp${idx} must specify target inbounds when securl${idx} is set"
+  if [ "$sec_has_legacy" = 'yes' ] || [ "$sec_has_indexed" = 'yes' ]; then
+    local sec_pol='' cur_owner=''
+    idx=1
+    while [ "$idx" -le 16 ]; do
+      secp_val=''
+      securl_val=''
+      secuot_val='off'
+      if [ "$sec_has_legacy" = 'yes' ] && [ "$sec_has_indexed" = 'no' ] && [ "$idx" -eq 1 ]; then
+        _agsbx_opt_value_into 'secp' secp_val || true
+        _agsbx_opt_value_into 'securl' securl_val || true
+        _agsbx_opt_value_into 'secuot' secuot_val || secuot_val='off'
+      else
+        _agsbx_opt_value_into "secp${idx}" secp_val || true
+        _agsbx_opt_value_into "securl${idx}" securl_val || true
+        _agsbx_opt_value_into "secuot${idx}" secuot_val || secuot_val='off'
       fi
-      case "$secuot_val" in
-        off|on) ;;
-        *) agsbx_spec_add_error 2 "secuot${idx}" "secuot${idx} must be off or on" ;;
-      esac
-      if [ -n "$securl_val" ]; then
-        rc_ctrl=0
-        agsbx_str_has_ctrl "$securl_val" || rc_ctrl=$?
-        if [ "$rc_ctrl" -ne 1 ] || [ "${#securl_val}" -gt 4096 ]; then
-          agsbx_spec_add_error 2 "securl${idx}" "securl${idx} exceeds 4096 chars or contains control chars"
+
+      if [ -n "$secp_val" ] || [ -n "$securl_val" ]; then
+        if [ -z "$secp_val" ]; then
+          agsbx_spec_add_error 2 "secp${idx}" "secp${idx} must specify target inbounds when securl${idx} is set"
         fi
-      fi
-      agsbx_kv_set SPEC "secondary.b${idx}.enabled" 'yes' || return 2
-      agsbx_kv_set SPEC "secondary.b${idx}.uot" "$secuot_val" || return 2
-
-      # Validate protocol tokens in secpN (comma-separated: all|xray|singbox|<proto_id>)
-      case "$secp_val" in
-        ,*|*,|*,,*)
-          agsbx_spec_add_error 2 "secp${idx}" "secp${idx} must not contain empty comma-separated tokens"
-          ;;
-      esac
-      local sec_rest="$secp_val" sec_tok_list=''
-      while [ -n "$sec_rest" ]; do
-        case "$sec_rest" in
-          *,*) tok="${sec_rest%%,*}"; sec_rest="${sec_rest#*,}" ;;
-          *)   tok="$sec_rest"; sec_rest='' ;;
+        case "$secuot_val" in
+          off|on) ;;
+          *) agsbx_spec_add_error 2 "secuot${idx}" "secuot${idx} must be off or on" ;;
         esac
-        case "$tok" in
-          all)
-            for p in $selected; do
-              if [ "$(agsbx_proto_field "$p" secondary_policy)" = 'group_or_explicit' ]; then
-                sec_tok_list="${sec_tok_list}${sec_tok_list:+ }${p}"
-              fi
-            done
-            ;;
-          xray|singbox)
-            for p in $selected; do
-              if [ "$(agsbx_proto_field "$p" secondary_policy)" = 'group_or_explicit' ]; then
-                resolved_core=$(agsbx_proto_resolve_core "$p" "$selected") || return 2
-                [ "$resolved_core" = "$tok" ] && sec_tok_list="${sec_tok_list}${sec_tok_list:+ }${p}"
-              fi
-            done
-            ;;
-          *)
-            if agsbx_proto_exists "$tok"; then
-              if ! agsbx_kv_has SPEC "proto.${tok}.enabled"; then
-                agsbx_spec_add_error 2 "secp${idx}" "secondary target ${tok} is not enabled"
-              else
-                sec_tok_list="${sec_tok_list}${sec_tok_list:+ }${tok}"
-              fi
-            else
-              agsbx_spec_add_error 2 "secp${idx}" "unknown secondary target token: ${tok}"
-            fi
-            ;;
-        esac
-      done
-
-      if [ -n "$secp_val" ] && [ -z "$sec_tok_list" ]; then
-        agsbx_spec_add_error 2 "secp${idx}" "secp${idx} matched no eligible enabled inbounds"
-      fi
-
-      for p in $sec_tok_list; do
-        owner_var="secondary.owner.${p}"
-        if agsbx_kv_has SPEC "$owner_var"; then
-          if [ "$(agsbx_kv_get SPEC "$owner_var")" != "b${idx}" ]; then
-            agsbx_spec_add_error 2 "secp${idx}" "inbound ${p} cannot be assigned to multiple secondary groups"
+        if [ -n "$securl_val" ]; then
+          rc_ctrl=0
+          agsbx_str_has_ctrl "$securl_val" || rc_ctrl=$?
+          if [ "$rc_ctrl" -ne 1 ] || [ "${#securl_val}" -gt 4096 ]; then
+            agsbx_spec_add_error 2 "securl${idx}" "securl${idx} exceeds 4096 chars or contains control chars"
           fi
-          continue
         fi
-        resolved_core=$(agsbx_proto_resolve_core "$p" "$selected") || return 2
-        if [ -n "$warp_val" ] && _agsbx_spec_warp_covers_core "$warp_val" "$resolved_core"; then
-          agsbx_spec_add_error 2 "secp${idx}" "inbound ${p} (${resolved_core}) conflicts with WARP rule ${warp_val}"
+        agsbx_kv_set SPEC "secondary.b${idx}.enabled" 'yes' || return 2
+        agsbx_kv_set SPEC "secondary.b${idx}.uot" "$secuot_val" || return 2
+
+        # Validate protocol tokens in secpN (comma-separated: all|xray|singbox|<proto_id>)
+        case "$secp_val" in
+          ,*|*,|*,,*)
+            agsbx_spec_add_error 2 "secp${idx}" "secp${idx} must not contain empty comma-separated tokens"
+            ;;
+        esac
+        local sec_rest="$secp_val" sec_tok_list=''
+        while [ -n "$sec_rest" ]; do
+          case "$sec_rest" in
+            *,*) tok="${sec_rest%%,*}"; sec_rest="${sec_rest#*,}" ;;
+            *)   tok="$sec_rest"; sec_rest='' ;;
+          esac
+          case "$tok" in
+            all)
+              for p in $selected; do
+                _agsbx_proto_field_into "$p" secondary_policy sec_pol || sec_pol=''
+                if [ "$sec_pol" = 'group_or_explicit' ]; then
+                  sec_tok_list="${sec_tok_list}${sec_tok_list:+ }${p}"
+                fi
+              done
+              ;;
+            xray|singbox)
+              for p in $selected; do
+                _agsbx_proto_field_into "$p" secondary_policy sec_pol || sec_pol=''
+                if [ "$sec_pol" = 'group_or_explicit' ]; then
+                  _agsbx_proto_resolve_core_into "$p" "$selected" resolved_core || return 2
+                  [ "$resolved_core" = "$tok" ] && sec_tok_list="${sec_tok_list}${sec_tok_list:+ }${p}"
+                fi
+              done
+              ;;
+            *)
+              if agsbx_proto_exists "$tok"; then
+                if ! agsbx_kv_has SPEC "proto.${tok}.enabled"; then
+                  agsbx_spec_add_error 2 "secp${idx}" "secondary target ${tok} is not enabled"
+                else
+                  sec_tok_list="${sec_tok_list}${sec_tok_list:+ }${tok}"
+                fi
+              else
+                agsbx_spec_add_error 2 "secp${idx}" "unknown secondary target token: ${tok}"
+              fi
+              ;;
+          esac
+        done
+
+        if [ -n "$secp_val" ] && [ -z "$sec_tok_list" ]; then
+          agsbx_spec_add_error 2 "secp${idx}" "secp${idx} matched no eligible enabled inbounds"
         fi
-        agsbx_kv_set SPEC "$owner_var" "b${idx}" || return 2
-        if [ "$p" = 'naive' ] || [ "$secuot_val" = 'on' ]; then
-          sec_needs_sb='yes'
-        fi
-      done
-    fi
-    idx=$(( idx + 1 ))
-  done
+
+        for p in $sec_tok_list; do
+          owner_var="secondary.owner.${p}"
+          if _agsbx_kv_get_into SPEC "$owner_var" cur_owner; then
+            if [ "$cur_owner" != "b${idx}" ]; then
+              agsbx_spec_add_error 2 "secp${idx}" "inbound ${p} cannot be assigned to multiple secondary groups"
+            fi
+            continue
+          fi
+          _agsbx_proto_resolve_core_into "$p" "$selected" resolved_core || return 2
+          if [ -n "$warp_val" ] && _agsbx_spec_warp_covers_core "$warp_val" "$resolved_core"; then
+            agsbx_spec_add_error 2 "secp${idx}" "inbound ${p} (${resolved_core}) conflicts with WARP rule ${warp_val}"
+          fi
+          agsbx_kv_set SPEC "$owner_var" "b${idx}" || return 2
+          if [ "$p" = 'naive' ] || [ "$secuot_val" = 'on' ]; then
+            sec_needs_sb='yes'
+          fi
+        done
+      fi
+      idx=$(( idx + 1 ))
+    done
+  fi
 
   # 7. Common, IP policy (tri-state preserved), certs, and EAB
-  if [ "$(agsbx_opt_state 'name')" = 'value' ]; then
-    val=$(agsbx_opt_get 'name') || return 2
+  if _agsbx_opt_value_into 'name' val; then
     rc_ctrl=0
     agsbx_str_has_ctrl "$val" || rc_ctrl=$?
     if [ "$rc_ctrl" -ne 1 ] || [ "${#val}" -gt 128 ]; then
@@ -752,24 +745,23 @@ agsbx_spec_normalize() {
       agsbx_kv_set SPEC 'common.name' "$val" || return 2
     fi
   fi
-  if [ "$(agsbx_opt_state 'uuid')" = 'value' ]; then
-    val=$(agsbx_opt_get 'uuid') || return 2
+  if _agsbx_opt_value_into 'uuid' val; then
     if ! agsbx_valid_uuid "$val"; then
       agsbx_spec_add_error 2 'uuid' "invalid UUID format"
     else
       agsbx_kv_set SPEC 'common.uuid' "$val" || return 2
     fi
   fi
-  if [ "$(agsbx_opt_state 'reym')" = 'value' ]; then
-    val=$(agsbx_opt_get 'reym') || return 2
+  if _agsbx_opt_value_into 'reym' val; then
     if ! agsbx_valid_domain "$val"; then
       agsbx_spec_add_error 2 'reym' "invalid REALITY target domain"
     else
-      agsbx_kv_set SPEC 'common.reym' "$(agsbx_normalize_domain "$val")" || return 2
+      local reym_norm=''
+      _agsbx_normalize_domain_into "$val" reym_norm
+      agsbx_kv_set SPEC 'common.reym' "$reym_norm" || return 2
     fi
   fi
-  if [ "$(agsbx_opt_state 'obfs_pass')" = 'value' ]; then
-    val=$(agsbx_opt_get 'obfs_pass') || return 2
+  if _agsbx_opt_value_into 'obfs_pass' val; then
     rc_ctrl=0
     agsbx_str_has_ctrl "$val" || rc_ctrl=$?
     if [ "$rc_ctrl" -ne 1 ] || [ "${#val}" -lt 1 ] || [ "${#val}" -gt 256 ]; then
@@ -779,7 +771,7 @@ agsbx_spec_normalize() {
     fi
   fi
 
-  ipv_st=$(agsbx_opt_state 'ipv') || return 2
+  _agsbx_opt_state_into 'ipv' ipv_st || return 2
   case "$ipv_st" in
     unset)
       agsbx_kv_set SPEC 'ipv.action' 'keep' || return 2
@@ -788,7 +780,7 @@ agsbx_spec_normalize() {
       agsbx_kv_set SPEC 'ipv.action' 'restore' || return 2
       ;;
     value)
-      ipv_val=$(agsbx_opt_get 'ipv') || return 2
+      _agsbx_opt_get_into 'ipv' ipv_val || return 2
       case "$ipv_val" in
         4|6|'4;6'|'6;4')
           agsbx_kv_set SPEC 'ipv.action' 'apply' || return 2
@@ -801,26 +793,27 @@ agsbx_spec_normalize() {
       ;;
   esac
 
-  if [ "$(agsbx_opt_state 'cert')" = 'value' ]; then
-    cert_mode=$(agsbx_opt_get 'cert') || return 2
+  if _agsbx_opt_value_into 'cert' cert_mode; then
     case "$cert_mode" in
       auto|http|alpn|dns|ip|external|interactive) ;;
       *) agsbx_spec_add_error 2 'cert' "invalid cert mode: ${cert_mode}" ;;
     esac
+  else
+    cert_mode='auto'
   fi
   agsbx_kv_set SPEC 'cert.mode' "$cert_mode" || return 2
 
-  if [ "$(agsbx_opt_state 'acmeca')" = 'value' ]; then
-    acmeca_val=$(agsbx_opt_get 'acmeca') || return 2
+  if _agsbx_opt_value_into 'acmeca' acmeca_val; then
     case "$acmeca_val" in
       auto|letsencrypt|zerossl|sslcom) ;;
       *) agsbx_spec_add_error 2 'acmeca' "invalid acmeca: ${acmeca_val}" ;;
     esac
+  else
+    acmeca_val='auto'
   fi
   agsbx_kv_set SPEC 'cert.ca' "$acmeca_val" || return 2
 
-  if [ "$(agsbx_opt_state 'acmetimeout')" = 'value' ]; then
-    val=$(agsbx_opt_get 'acmetimeout') || return 2
+  if _agsbx_opt_value_into 'acmetimeout' val; then
     if ! [[ "$val" =~ $re_int ]] || [ "$val" -lt 5 ] || [ "$val" -gt 600 ]; then
       agsbx_spec_add_error 2 'acmetimeout' "acmetimeout must be 5..600 seconds"
     else
@@ -830,25 +823,24 @@ agsbx_spec_normalize() {
 
   local cert_wild_val='no' cert_dns_val='' cert_ym_val='' cert_ip_raw='' cert_ip_clean=''
   local crt_val='' key_val='' acmem_val=''
-  if [ "$(agsbx_opt_state 'certdns')" = 'value' ]; then
-    cert_dns_val=$(agsbx_opt_get 'certdns') || return 2
+  if _agsbx_opt_value_into 'certdns' cert_dns_val; then
     case "$cert_dns_val" in
       cf) agsbx_kv_set SPEC 'cert.dns' 'cf' || return 2 ;;
       *)  agsbx_spec_add_error 2 'certdns' "unsupported certdns provider: ${cert_dns_val} (supported: cf)" ;;
     esac
   fi
-  if [ "$(agsbx_opt_state 'certwild')" != 'unset' ]; then
-    val=$(agsbx_opt_get 'certwild') || return 2
-    if ! bool_val=$(agsbx_parse_strict_bool "$val"); then
+  _agsbx_opt_state_into 'certwild' st || return 2
+  if [ "$st" != 'unset' ]; then
+    _agsbx_opt_get_into 'certwild' val || return 2
+    if ! _agsbx_parse_strict_bool_into "$val" bool_val; then
       agsbx_spec_add_error 2 'certwild' "certwild requires strict boolean y or n"
     else
       cert_wild_val="$bool_val"
       agsbx_kv_set SPEC 'cert.wild' "$bool_val" || return 2
     fi
   fi
-  if [ "$(agsbx_opt_state 'certym')" = 'value' ]; then
-    cert_ym_val=$(agsbx_opt_get 'certym') || return 2
-    cert_ym_val=$(printf '%s' "$cert_ym_val" | LC_ALL=C tr -d ' \t\r\n')
+  if _agsbx_opt_value_into 'certym' cert_ym_val; then
+    cert_ym_val="${cert_ym_val//[[:space:]]/}"
     case "$cert_ym_val" in
       \*.*)
         if [ "$cert_mode" != 'dns' ] && [ "$cert_dns_val" != 'cf' ]; then
@@ -863,14 +855,13 @@ agsbx_spec_normalize() {
     if ! agsbx_valid_domain "$cert_ym_val"; then
       agsbx_spec_add_error 2 'certym' "invalid certym domain: ${cert_ym_val}"
     else
-      cert_ym_val=$(agsbx_normalize_domain "$cert_ym_val")
+      _agsbx_normalize_domain_into "$cert_ym_val" cert_ym_val
       agsbx_kv_set SPEC 'cert.ym' "$cert_ym_val" || return 2
     fi
   fi
-  if [ "$(agsbx_opt_state 'certip')" = 'value' ]; then
+  if _agsbx_opt_value_into 'certip' cert_ip_raw; then
     local ip_tok ip_cnt=0 ip_norm=''
-    cert_ip_raw=$(agsbx_opt_get 'certip') || return 2
-    cert_ip_raw=$(printf '%s' "$cert_ip_raw" | LC_ALL=C tr ',' ' ')
+    cert_ip_raw="${cert_ip_raw//,/ }"
     for ip_tok in $cert_ip_raw; do
       ip_tok="${ip_tok#[}"
       ip_tok="${ip_tok%]}"
@@ -899,9 +890,8 @@ agsbx_spec_normalize() {
     && { [ "$acmeca_val" = 'zerossl' ] || [ "$acmeca_val" = 'sslcom' ]; }; then
     agsbx_spec_add_error 2 'acmeca' "cert=${cert_mode} only supports letsencrypt CA (got: ${acmeca_val})"
   fi
-  if [ "$(agsbx_opt_state 'acmem')" = 'value' ]; then
+  if _agsbx_opt_value_into 'acmem' acmem_val; then
     local re_email='^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$'
-    acmem_val=$(agsbx_opt_get 'acmem') || return 2
     if ! [[ "$acmem_val" =~ $re_email ]]; then
       agsbx_spec_add_error 2 'acmem' "invalid acmem email address"
     else
@@ -909,8 +899,8 @@ agsbx_spec_normalize() {
     fi
   fi
 
-  [ "$(agsbx_opt_state 'certcrt')" = 'value' ] && { crt_val=$(agsbx_opt_get 'certcrt') || return 2; }
-  [ "$(agsbx_opt_state 'certkey')" = 'value' ] && { key_val=$(agsbx_opt_get 'certkey') || return 2; }
+  _agsbx_opt_value_into 'certcrt' crt_val || true
+  _agsbx_opt_value_into 'certkey' key_val || true
   if [ "$cert_mode" = 'external' ] || [ -n "$crt_val" ] || [ -n "$key_val" ]; then
     if ! agsbx_fs_is_safe_abs_path "$crt_val" || [ "$crt_val" = '/' ]; then
       agsbx_spec_add_error 2 'certcrt' "external cert requires safe absolute certcrt path"
@@ -939,8 +929,8 @@ agsbx_spec_normalize() {
   esac
 
   local cf_k_st cf_e_st
-  cf_k_st=$(agsbx_opt_state 'CF_Key') || return 2
-  cf_e_st=$(agsbx_opt_state 'CF_Email') || return 2
+  _agsbx_opt_state_into 'CF_Key' cf_k_st || return 2
+  _agsbx_opt_state_into 'CF_Email' cf_e_st || return 2
   if { [ "$cf_k_st" = 'value' ] && [ "$cf_e_st" != 'value' ]; } \
     || { [ "$cf_k_st" != 'value' ] && [ "$cf_e_st" = 'value' ]; }; then
     agsbx_spec_add_error 2 'CF_Key' "CF_Key and CF_Email must be provided together"
@@ -951,8 +941,8 @@ agsbx_spec_normalize() {
   for p in zerossl sslcom; do
     kid_val=''
     hmac_val=''
-    [ "$(agsbx_opt_state "${p}_eab_kid")" = 'value' ] && { kid_val=$(agsbx_opt_get "${p}_eab_kid") || return 2; }
-    [ "$(agsbx_opt_state "${p}_eab_hmac")" = 'value' ] && { hmac_val=$(agsbx_opt_get "${p}_eab_hmac") || return 2; }
+    _agsbx_opt_value_into "${p}_eab_kid" kid_val || true
+    _agsbx_opt_value_into "${p}_eab_hmac" hmac_val || true
     if { [ -n "$kid_val" ] && [ -z "$hmac_val" ]; } || { [ -z "$kid_val" ] && [ -n "$hmac_val" ]; }; then
       agsbx_spec_add_error 2 "${p}_eab_kid" "${p} EAB Key ID and HMAC must be provided as a pair"
     elif [ -n "$kid_val" ]; then
@@ -963,27 +953,27 @@ agsbx_spec_normalize() {
   done
 
   # 8. Subscription & deferred aead-v2 contract (mutex exit 2 > deferred exit 6)
-  if [ "$(agsbx_opt_state 'sub')" != 'unset' ]; then
-    val=$(agsbx_opt_get 'sub') || return 2
-    if ! sub_en=$(agsbx_parse_strict_bool "$val"); then
+  _agsbx_opt_state_into 'sub' st || return 2
+  if [ "$st" != 'unset' ]; then
+    _agsbx_opt_get_into 'sub' val || return 2
+    if ! _agsbx_parse_strict_bool_into "$val" sub_en; then
       agsbx_spec_add_error 2 'sub' "sub requires strict boolean y or n"
       sub_en='no'
     fi
   fi
   agsbx_kv_set SPEC 'sub.enabled' "$sub_en" || return 2
 
-  st=$(agsbx_opt_state 'subauth') || return 2
+  _agsbx_opt_state_into 'subauth' st || return 2
   if [ "$st" != 'unset' ]; then
-    val=$(agsbx_opt_get 'subauth') || return 2
-    if ! subauth_state=$(agsbx_parse_strict_bool "$val"); then
+    _agsbx_opt_get_into 'subauth' val || return 2
+    if ! _agsbx_parse_strict_bool_into "$val" subauth_state; then
       agsbx_spec_add_error 2 'subauth' "subauth requires strict boolean y or n"
       subauth_state='invalid'
     fi
   fi
   agsbx_kv_set SPEC 'sub.auth_state' "$subauth_state" || return 2
 
-  if [ "$(agsbx_opt_state 'subcipher')" = 'value' ]; then
-    subcipher_val=$(agsbx_opt_get 'subcipher') || return 2
+  if _agsbx_opt_value_into 'subcipher' subcipher_val; then
     case "$subcipher_val" in
       plain-v1|aes-v1|aead-v2) ;;
       *) agsbx_spec_add_error 2 'subcipher' "unknown subcipher: ${subcipher_val}" ;;
@@ -999,8 +989,7 @@ agsbx_spec_normalize() {
     fi
   fi
 
-  if [ "$(agsbx_opt_state 'subpt')" = 'value' ]; then
-    subpt_val=$(agsbx_opt_get 'subpt') || return 2
+  if _agsbx_opt_value_into 'subpt' subpt_val; then
     if ! agsbx_valid_port "$subpt_val"; then
       agsbx_spec_add_error 2 'subpt' "invalid subscription port: ${subpt_val}"
     elif [ -n "$cdnym_val" ] && ! agsbx_port_is_cdn_https "$subpt_val"; then
@@ -1012,14 +1001,12 @@ agsbx_spec_normalize() {
     agsbx_kv_set SPEC 'sub.port_req' 'auto' || return 2
   fi
 
-  if [ "$(agsbx_opt_state 'subid')" = 'value' ]; then
-    subid_val=$(agsbx_opt_get 'subid') || return 2
+  if _agsbx_opt_value_into 'subid' subid_val; then
     if ! [[ "$subid_val" =~ $re_id ]] || [ "${#subid_val}" -lt 16 ] || [ "${#subid_val}" -gt 128 ]; then
       agsbx_spec_add_error 2 'subid' "subid must be 16..128 chars [A-Za-z0-9_-]"
     fi
   fi
-  if [ "$(agsbx_opt_state 'subpass')" = 'value' ]; then
-    subpass_val=$(agsbx_opt_get 'subpass') || return 2
+  if _agsbx_opt_value_into 'subpass' subpass_val; then
     if [ "$subauth_state" = 'no' ] || [ "$subcipher_val" = 'plain-v1' ]; then
       agsbx_spec_add_error 2 'subpass' "subpass cannot be combined with subauth=n or subcipher=plain-v1"
     elif ! [[ "$subpass_val" =~ $re_pass ]] || [ "${#subpass_val}" -lt 16 ] || [ "${#subpass_val}" -gt 128 ]; then
@@ -1030,23 +1017,23 @@ agsbx_spec_normalize() {
   fi
 
   # 9. Runtime policy defaults (D-1 showlinks=auto, D-2 systune=off)
-  showlinks_val="${AGSBX_DEFAULT_SHOWLINKS:-auto}"
-  if [ "$(agsbx_opt_state 'showlinks')" = 'value' ]; then
-    showlinks_val=$(agsbx_opt_get 'showlinks') || return 2
+  if _agsbx_opt_value_into 'showlinks' showlinks_val; then
     case "$showlinks_val" in
       auto|y|n) ;;
       *) agsbx_spec_add_error 2 'showlinks' "showlinks must be auto, y, or n" ;;
     esac
+  else
+    showlinks_val="${AGSBX_DEFAULT_SHOWLINKS:-auto}"
   fi
   agsbx_kv_set SPEC 'policy.showlinks' "$showlinks_val" || return 2
 
-  systune_val="${AGSBX_DEFAULT_SYSTUNE:-off}"
-  if [ "$(agsbx_opt_state 'systune')" = 'value' ]; then
-    systune_val=$(agsbx_opt_get 'systune') || return 2
+  if _agsbx_opt_value_into 'systune' systune_val; then
     case "$systune_val" in
       off|net|journald|all) ;;
       *) agsbx_spec_add_error 2 'systune' "systune must be off, net, journald, or all" ;;
     esac
+  else
+    systune_val="${AGSBX_DEFAULT_SYSTUNE:-off}"
   fi
   agsbx_kv_set SPEC 'policy.systune' "$systune_val" || return 2
 
@@ -1057,11 +1044,13 @@ agsbx_spec_normalize() {
 
   # 10. Derive complete required core set (only if no protocol errors)
   if [ "$AGSBX_SPEC_EXIT_CODE" -eq 0 ] && [ "$selected_cnt" -gt 0 ]; then
+    local argo_en_val=''
+    _agsbx_kv_get_into SPEC 'argo.enabled' argo_en_val || argo_en_val='no'
     derived_cores=$(agsbx_core_derive_required \
       "$selected" \
       "$sec_needs_sb" \
       "$sub_en" \
-      "$(agsbx_kv_get SPEC 'argo.enabled')") || return 2
+      "$argo_en_val") || return 2
     # Join lines into canonical space-separated list for KV1 storage
     local core_csv='' c_line
     while IFS= read -r c_line; do

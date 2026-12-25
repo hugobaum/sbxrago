@@ -153,13 +153,19 @@ agsbx_valid_ip() {
 }
 
 # Lowercase and strip a single trailing dot for canonical comparison (R3-25)
-agsbx_normalize_domain() {
-  local dom="${1:-}"
-  dom=$(agsbx_to_lower "$dom")
-  case "$dom" in
-    *.) dom="${dom%.}" ;;
+_agsbx_normalize_domain_into() {
+  local _nv_dom=''
+  _agsbx_to_lower_into "${1:-}" _nv_dom
+  case "$_nv_dom" in
+    *.) _nv_dom="${_nv_dom%.}" ;;
   esac
-  printf '%s\n' "$dom"
+  printf -v "$2" '%s' "$_nv_dom"
+}
+
+agsbx_normalize_domain() {
+  local _nv_out=''
+  _agsbx_normalize_domain_into "${1:-}" _nv_out
+  printf '%s\n' "$_nv_out"
 }
 
 agsbx_valid_domain() {
@@ -173,7 +179,7 @@ agsbx_valid_domain() {
   case "$raw" in
     *..*|.*|*[[:space:]]*) return 1 ;;
   esac
-  dom=$(agsbx_normalize_domain "$raw")
+  _agsbx_normalize_domain_into "$raw" dom
   [ -n "$dom" ] && [ "${#dom}" -le 253 ] || return 1
 
   rest="$dom"
@@ -201,9 +207,9 @@ agsbx_valid_domain() {
 }
 
 agsbx_domains_equal() {
-  local a b
-  a=$(agsbx_normalize_domain "${1:-}")
-  b=$(agsbx_normalize_domain "${2:-}")
+  local a='' b=''
+  _agsbx_normalize_domain_into "${1:-}" a
+  _agsbx_normalize_domain_into "${2:-}" b
   [ -n "$a" ] && [ "$a" = "$b" ]
 }
 
@@ -229,7 +235,7 @@ agsbx_valid_host_port() {
       case "$host" in
         *:*) return 1 ;;
       esac
-      ( agsbx_valid_ipv4 "$host" || agsbx_valid_domain "$host" ) && agsbx_valid_port "$port"
+      { agsbx_valid_ipv4 "$host" || agsbx_valid_domain "$host"; } && agsbx_valid_port "$port"
       ;;
     *)
       return 1
@@ -244,6 +250,14 @@ agsbx_valid_uuid() {
 }
 
 # Strict boolean parser for dev2 toggles (y -> yes, n -> no; rejects ambiguous values)
+_agsbx_parse_strict_bool_into() {
+  case "${1:-}" in
+    y) printf -v "$2" '%s' 'yes'; return 0 ;;
+    n) printf -v "$2" '%s' 'no'; return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 agsbx_parse_strict_bool() {
   case "${1:-}" in
     y) printf 'yes\n'; return 0 ;;

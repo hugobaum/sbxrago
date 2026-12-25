@@ -41,20 +41,27 @@ agsbx_sub_valid_generation() {
   [[ "$gen" =~ $re ]]
 }
 
-agsbx_sub_sha256_str() {
-  local val="${1:-}"
-  local raw='' out=''
-  local re_sha='^[0-9a-f]{64}$'
+_agsbx_sub_sha256_str_into() {
+  local _ss_val="${1:-}"
+  local _ss_raw='' _ss_out=''
+  local _ss_re='^[0-9a-f]{64}$'
   if command -v sha256sum >/dev/null 2>&1; then
-    raw=$(printf '%s' "$val" | sha256sum 2>/dev/null) || return 1
+    _ss_raw=$(printf '%s' "$_ss_val" | sha256sum 2>/dev/null) || return 1
   elif command -v shasum >/dev/null 2>&1; then
-    raw=$(printf '%s' "$val" | shasum -a 256 2>/dev/null) || return 1
+    _ss_raw=$(printf '%s' "$_ss_val" | shasum -a 256 2>/dev/null) || return 1
   else
     return 1
   fi
-  out=$(agsbx_to_lower "${raw%%[[:space:]]*}")
-  [[ "$out" =~ $re_sha ]] || return 1
-  printf '%s\n' "$out"
+  _agsbx_to_lower_into "${_ss_raw%%[[:space:]]*}" _ss_out
+  [[ "$_ss_out" =~ $_ss_re ]] || return 1
+  printf -v "$2" '%s' "$_ss_out"
+  return 0
+}
+
+agsbx_sub_sha256_str() {
+  local _ss_res=''
+  _agsbx_sub_sha256_str_into "${1:-}" _ss_res || return 1
+  printf '%s\n' "$_ss_res"
 }
 
 # Generate 256-bit (64 lowercase hex chars) CSPRNG password (never weak $RANDOM)
@@ -103,14 +110,15 @@ agsbx_sub_is_pending() {
 
 _agsbx_sub_read_secret_pass_file() {
   local pass_file="${1:-}"
-  local val='' extra=''
-  if ! agsbx_fs_check_owner_and_mode "$pass_file" file 0; then
-    return 1
-  fi
-  local st='' perm=''
-  st=$(agsbx_fs_stat_uid_mode "$pass_file") || return 1
+  local val='' extra='' st='' uid='' perm=''
+  local re_uid='^[0-9]+$' re_perm='^[0-7]{3,4}$'
+  agsbx_fs_is_safe_abs_path "$pass_file" || return 1
+  [ -f "$pass_file" ] && [ ! -L "$pass_file" ] && [ ! -d "$pass_file" ] || return 1
+  _agsbx_fs_stat_uid_mode_into "$pass_file" st || return 1
+  uid="${st%% *}"
   perm="${st##* }"
-  [ $(( 8#$perm & 077 )) -eq 0 ] || return 1
+  [[ "$uid" =~ $re_uid ]] && [[ "$perm" =~ $re_perm ]] || return 1
+  [ "$uid" = '0' ] && [ $(( 8#$perm & 077 )) -eq 0 ] || return 1
   local nul_rc=0
   agsbx_file_has_nul "$pass_file" || nul_rc=$?
   [ "$nul_rc" -eq 1 ] || return 1
@@ -233,9 +241,11 @@ agsbx_sub_encrypt_aes_v1() {
     agsbx_log_err "OpenSSL CSPRNG failed generating 16-byte IV for aes-v1"
     return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
   fi
-  iv_sz=$(wc -c < "$iv_raw" 2>/dev/null | LC_ALL=C tr -d ' \t\r\n') || iv_sz='0'
-  iv_hex=$(od -An -tx1 "$iv_raw" 2>/dev/null | LC_ALL=C tr -d ' \t\r\n') || iv_hex=''
-  iv_hex=$(agsbx_to_lower "$iv_hex")
+  iv_sz=$(wc -c < "$iv_raw" 2>/dev/null) || iv_sz='0'
+  iv_sz="${iv_sz//[[:space:]]/}"
+  iv_hex=$(od -An -tx1 "$iv_raw" 2>/dev/null) || iv_hex=''
+  iv_hex="${iv_hex//[[:space:]]/}"
+  _agsbx_to_lower_into "$iv_hex" iv_hex
   if [ "$iv_sz" != '16' ] || ! [[ "$iv_hex" =~ $re_iv ]]; then
     rm -rf -- "$tmp_dir"
     agsbx_log_err "invalid 16-byte IV generated for aes-v1"
@@ -262,8 +272,9 @@ agsbx_sub_encrypt_aes_v1() {
     agsbx_log_err "aes-v1 round-trip base64/IV unpack failed"
     return 1
   fi
-  rt_iv_hex=$(od -An -tx1 "$rt_iv" 2>/dev/null | LC_ALL=C tr -d ' \t\r\n') || rt_iv_hex=''
-  rt_iv_hex=$(agsbx_to_lower "$rt_iv_hex")
+  rt_iv_hex=$(od -An -tx1 "$rt_iv" 2>/dev/null) || rt_iv_hex=''
+  rt_iv_hex="${rt_iv_hex//[[:space:]]/}"
+  _agsbx_to_lower_into "$rt_iv_hex" rt_iv_hex
   if [ "$rt_iv_hex" != "$iv_hex" ] \
     || ! agsbx_http_run_clean_env openssl enc -d -aes-128-cbc -nosalt -md md5 \
       -iv "$rt_iv_hex" -pass "file:${pass_file}" -in "$rt_ct" -out "$rt_plain" >/dev/null 2>&1 \
@@ -318,7 +329,7 @@ agsbx_sub_tree_is_owned() {
   if [ ! -e "$websbx" ] && [ ! -L "$websbx" ]; then
     return "${AGSBX_TRI_NO:-1}"
   fi
-  if ! agsbx_fs_check_owner_and_mode "$websbx" dir 0 || [ "$(agsbx_fs_stat_uid_mode "$websbx")" != '0 700' ]; then
+  if ! agsbx_fs_check_owner_and_mode "$websbx" dir 0 700; then
     return "${AGSBX_TRI_FOREIGN:-3}"
   fi
   local links
@@ -467,7 +478,7 @@ agsbx_sub_pending_load() {
 
   agsbx_kv_clear "$out_ns" || return 1
   if ! agsbx_fs_deepest_existing_parent "${src%/*}" >/dev/null \
-    || ! agsbx_fs_check_owner_and_mode "$src" file 0 || [ "$(agsbx_fs_stat_uid_mode "$src")" != '0 600' ]; then
+    || ! agsbx_fs_check_owner_and_mode "$src" file 0 600; then
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
   agsbx_kv_load "$src" "$out_ns" 'sub_pending' 1 || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
@@ -524,6 +535,40 @@ agsbx_sub_pending_load() {
   return 0
 }
 
+_agsbx_sub_verify_httpd_conf_exact() {
+  local f="${1:-}" policy="${2:-closed}"
+  local l1='' l2='' l3='' l4=''
+  case "$policy" in
+    closed)
+      {
+        IFS= read -r l1 || return 1
+        IFS= read -r l2 || return 1
+        if IFS= read -r l3 || [ -n "$l3" ]; then return 1; fi
+      } < "$f"
+      [ "$l1" = '# AIRGOSBX_SUBSCRIPTION_CLOSED_PENDING' ] && [ "$l2" = 'D:*' ]
+      ;;
+    aes-v1)
+      {
+        IFS= read -r l1 || return 1
+        IFS= read -r l2 || return 1
+        IFS= read -r l3 || return 1
+        if IFS= read -r l4 || [ -n "$l4" ]; then return 1; fi
+      } < "$f"
+      [ "$l1" = '# AIRGOSBX_SUBSCRIPTION_CIPHER_V1' ] && [ "$l2" = 'A:127.0.0.1' ] && [ "$l3" = 'D:*' ]
+      ;;
+    plain-v1)
+      {
+        IFS= read -r l1 || return 1
+        IFS= read -r l2 || return 1
+        IFS= read -r l3 || return 1
+        if IFS= read -r l4 || [ -n "$l4" ]; then return 1; fi
+      } < "$f"
+      [ "$l1" = '# AIRGOSBX_SUBSCRIPTION_AUTH_DISABLED' ] && [ "$l2" = 'A:127.0.0.1' ] && [ "$l3" = 'D:*' ]
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 # Core consistency verifier shared by pending verification, open verification, and rollback check.
 # Args: $1=sub_dir, $2=secrets_dir, $3=websbx_dir, $4=expected_state(open|closed|any)
 _agsbx_sub_verify_tree_consistent() {
@@ -533,7 +578,7 @@ _agsbx_sub_verify_tree_consistent() {
   local exp_state="${4:-open}"
   local token='' mode='' fmt='' suite='' gen='' pub_state='' auth_sha=''
   local jh_sha='' jh_plain_sha='' clmi_sha='' clmi_plain_sha='' has_clmi='no'
-  local bport='' own_rc=0 ml1='' ml2='' cur_sha='' exp_marker='' h1=''
+  local bport='' own_rc=0 ml1='' ml2='' cur_sha='' exp_marker=''
   local cur_pass='' cur_auth_sha='' pdir='' comp='' psha='' rec_sha=''
   local re_sha='^[0-9a-f]{64}$'
 
@@ -541,7 +586,7 @@ _agsbx_sub_verify_tree_consistent() {
     agsbx_log_err "subscription consistency check failed: ${sub_dir}/pending.kv still exists"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
-  if ! agsbx_fs_check_owner_and_mode "$sub_dir" dir 0 || [ "$(agsbx_fs_stat_uid_mode "$sub_dir")" != '0 700' ]; then
+  if ! agsbx_fs_check_owner_and_mode "$sub_dir" dir 0 700; then
     agsbx_log_err "subscription dir missing or unsafe: ${sub_dir}"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
@@ -550,8 +595,7 @@ _agsbx_sub_verify_tree_consistent() {
   agsbx_fs_deepest_existing_parent "$secrets_dir" >/dev/null || return 3
   links=$(LC_ALL=C find "$sub_dir" -type l 2>/dev/null) || return 3
   [ -z "$links" ] || return 3
-  agsbx_fs_check_owner_and_mode "${sub_dir}/config.kv" file 0 || return 3
-  [ "$(agsbx_fs_stat_uid_mode "${sub_dir}/config.kv")" = '0 600' ] || return 3
+  agsbx_fs_check_owner_and_mode "${sub_dir}/config.kv" file 0 600 || return 3
   agsbx_kv_load "${sub_dir}/config.kv" SUB_VER_CFG 'sub_config' 1 || {
     agsbx_log_err "subscription config.kv missing or corrupt: ${sub_dir}/config.kv"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
@@ -628,23 +672,22 @@ _agsbx_sub_verify_tree_consistent() {
     agsbx_log_err "subscription httpd.conf missing"
     return 3
   fi
-  IFS= read -r h1 < "${sub_dir}/httpd.conf" || true
   local policy="$fmt"
   [ "$pub_state" != closed ] || policy=closed
-  if [ "$h1" != "$exp_marker" ] || ! cmp -s -- "${sub_dir}/httpd.conf" "${websbx_dir}/${token}/httpd.conf" \
-    || ! agsbx_sub_assets_httpd_conf "$policy" | cmp -s -- - "${sub_dir}/httpd.conf"; then
+  if ! _agsbx_sub_verify_httpd_conf_exact "${sub_dir}/httpd.conf" "$policy" \
+    || ! _agsbx_sub_verify_httpd_conf_exact "${websbx_dir}/${token}/httpd.conf" "$policy"; then
     agsbx_log_err "subscription httpd.conf state mismatch (expected marker '${exp_marker}')"
     return 3
   fi
 
-  cur_sha=$(agsbx_fs_sha256_file "${websbx_dir}/${token}/jhsub.txt") || return 3
+  _agsbx_fs_sha256_file_into "${websbx_dir}/${token}/jhsub.txt" cur_sha || return 3
   if [ "$cur_sha" != "$jh_sha" ]; then
     agsbx_log_err "subscription jhsub.txt digest mismatch"
     return 3
   fi
   if [ "$has_clmi" = 'yes' ]; then
     [[ "$clmi_sha" =~ $re_sha ]] || return 3
-    cur_sha=$(agsbx_fs_sha256_file "${websbx_dir}/${token}/clmi.yaml") || return 3
+    _agsbx_fs_sha256_file_into "${websbx_dir}/${token}/clmi.yaml" cur_sha || return 3
     [ "$cur_sha" = "$clmi_sha" ] || { agsbx_log_err "subscription clmi.yaml digest mismatch"; return 3; }
   else
     [ ! -e "${websbx_dir}/${token}/clmi.yaml" ] || { agsbx_log_err "unexpected clmi.yaml in docroot"; return 3; }
@@ -656,7 +699,7 @@ _agsbx_sub_verify_tree_consistent() {
       return 3
     }
     [ "$cur_pass" != "$token" ] || return 3
-    cur_auth_sha=$(agsbx_fs_sha256_file "${secrets_dir}/sub.pass") || return 3
+    _agsbx_fs_sha256_file_into "${secrets_dir}/sub.pass" cur_auth_sha || return 3
     if [ "$cur_auth_sha" != "$auth_sha" ]; then
       agsbx_log_err "secrets/sub.pass digest does not match sub/config.kv"
       return 3
@@ -672,7 +715,7 @@ _agsbx_sub_verify_tree_consistent() {
     agsbx_fs_check_owner_and_mode "${pdir}/password.sha256" file 0 || return 3
     IFS= read -r psha < "${pdir}/password.sha256" || true
     [ "$psha" = "$auth_sha" ] || { agsbx_log_err "sub/plain password.sha256 mismatch"; return 3; }
-    cur_sha=$(agsbx_fs_sha256_file "${pdir}/jhsub.txt") || return 3
+    _agsbx_fs_sha256_file_into "${pdir}/jhsub.txt" cur_sha || return 3
     IFS= read -r rec_sha < "${pdir}/jhsub.txt.sha256" || true
     if [ "$cur_sha" != "$jh_plain_sha" ] || [ "$rec_sha" != "$jh_plain_sha" ]; then
       agsbx_log_err "sub/plain jhsub.txt digest mismatch"
@@ -680,7 +723,7 @@ _agsbx_sub_verify_tree_consistent() {
     fi
     if [ "$has_clmi" = 'yes' ]; then
       [[ "$clmi_plain_sha" =~ $re_sha ]] || return 3
-      cur_sha=$(agsbx_fs_sha256_file "${pdir}/clmi.yaml") || return 3
+      _agsbx_fs_sha256_file_into "${pdir}/clmi.yaml" cur_sha || return 3
       IFS= read -r rec_sha < "${pdir}/clmi.yaml.sha256" || true
       if [ "$cur_sha" != "$clmi_plain_sha" ] || [ "$rec_sha" != "$clmi_plain_sha" ]; then
         agsbx_log_err "sub/plain clmi.yaml digest mismatch"
@@ -867,8 +910,8 @@ agsbx_sub_resolve_plan() {
     agsbx_sub_check_aes_v1_capable || return $?
   fi
 
-  subid_st=$(agsbx_opt_state 'subid' 2>/dev/null) || subid_st='unset'
-  subpass_st=$(agsbx_opt_state 'subpass' 2>/dev/null) || subpass_st='unset'
+  _agsbx_opt_state_into 'subid' subid_st || subid_st='unset'
+  _agsbx_opt_state_into 'subpass' subpass_st || subpass_st='unset'
 
   if [ "$eff_mode" = 'no' ] && [ "$subpass_st" = 'value' ]; then
     agsbx_log_err "subpass cannot be combined with plain-v1 / subauth=n"
@@ -876,11 +919,11 @@ agsbx_sub_resolve_plan() {
   fi
 
   if [ "$subpass_st" = 'value' ]; then
-    exp_pass=$(agsbx_opt_get 'subpass') || return 2
+    _agsbx_opt_get_into 'subpass' exp_pass || return 2
   fi
 
   if [ "$subid_st" = 'value' ]; then
-    tok=$(agsbx_opt_get 'subid') || return 2
+    _agsbx_opt_get_into 'subid' tok || return 2
     agsbx_sub_valid_token "$tok" || return 2
   elif [ "$subid_st" = 'unset' ] && [ "$op" = 'rep' ] && agsbx_sub_valid_token "$prev_tok"; then
     tok="$prev_tok"
@@ -936,7 +979,8 @@ _agsbx_sub_invoke_cgi() {
   local clen=''
 
   if [ -n "$body_file" ] && [ -f "$body_file" ]; then
-    clen=$(wc -c < "$body_file" 2>/dev/null | LC_ALL=C tr -d ' \t\r\n') || clen='0'
+    clen=$(wc -c < "$body_file" 2>/dev/null) || clen='0'
+    clen="${clen//[[:space:]]/}"
     REQUEST_METHOD="$method" PATH_INFO="$path_info" CONTENT_TYPE="$ctype" CONTENT_LENGTH="$clen" \
       SCRIPT_NAME='/cgi-bin/sub' "$gw" < "$body_file" > "$raw_out" 2>/dev/null || return 1
   else
@@ -945,18 +989,18 @@ _agsbx_sub_invoke_cgi() {
   fi
 
   # Split HTTP CGI headers from exact binary body at first blank line (\r\n\r\n or \n\n)
-  local sep_line=''
-  sep_line=$(LC_ALL=C awk '
-    {
-      l = $0
-      sub(/\r$/, "", l)
-      if (l == "") { print NR; exit }
-    }
-  ' "$raw_out")
-  if [ -z "$sep_line" ]; then
-    return 1
-  fi
-  head -n "$(( sep_line - 1 ))" "$raw_out" | LC_ALL=C tr -d '\r' > "$hdr_out"
+  local sep_line=0 found_sep=0 hline='' cr=$'\r' hdr_buf=''
+  while IFS= read -r hline; do
+    sep_line=$(( sep_line + 1 ))
+    hline="${hline%"$cr"}"
+    if [ -z "$hline" ]; then
+      found_sep=1
+      break
+    fi
+    hdr_buf="${hdr_buf}${hline}"$'\n'
+  done < "$raw_out"
+  [ "$found_sep" -eq 1 ] || return 1
+  printf '%s' "$hdr_buf" > "$hdr_out"
   tail -n "+$(( sep_line + 1 ))" "$raw_out" > "$bdy_out"
   return 0
 }
@@ -1186,7 +1230,7 @@ agsbx_sub_stage_and_verify_candidate() {
       return "${AGSBX_EXIT_INPUT_ERR:-2}"
     fi
     printf '%s' "$pass_val" | agsbx_fs_atomic_write_file "${c_sec}/sub.pass" 0600 || return 1
-    auth_sha=$(agsbx_sub_sha256_str "$pass_val") || return 1
+    _agsbx_sub_sha256_str_into "$pass_val" auth_sha || return 1
     unset pass_val
 
     c_plain="${c_sub}/plain/${tok}"
@@ -1194,27 +1238,27 @@ agsbx_sub_stage_and_verify_candidate() {
     agsbx_fs_ensure_dir "$c_plain" 0700 "$c_base" || return 1
 
     agsbx_fs_atomic_write_file "${c_plain}/jhsub.txt" 0600 < "$jh_src" || return 1
-    jh_plain_sha=$(agsbx_fs_sha256_file "${c_plain}/jhsub.txt") || return 1
+    _agsbx_fs_sha256_file_into "${c_plain}/jhsub.txt" jh_plain_sha || return 1
     printf '%s\n' "$jh_plain_sha" | agsbx_fs_atomic_write_file "${c_plain}/jhsub.txt.sha256" 0600 || return 1
     agsbx_sub_encrypt_aes_v1 "${c_plain}/jhsub.txt" "${c_web}/${tok}/jhsub.txt" "${c_sec}/sub.pass" || return $?
-    jh_sha=$(agsbx_fs_sha256_file "${c_web}/${tok}/jhsub.txt") || return 1
+    _agsbx_fs_sha256_file_into "${c_web}/${tok}/jhsub.txt" jh_sha || return 1
 
     if [ "$has_clmi" = 'yes' ]; then
       agsbx_fs_atomic_write_file "${c_plain}/clmi.yaml" 0600 < "$clmi_src" || return 1
-      clmi_plain_sha=$(agsbx_fs_sha256_file "${c_plain}/clmi.yaml") || return 1
+      _agsbx_fs_sha256_file_into "${c_plain}/clmi.yaml" clmi_plain_sha || return 1
       printf '%s\n' "$clmi_plain_sha" | agsbx_fs_atomic_write_file "${c_plain}/clmi.yaml.sha256" 0600 || return 1
       agsbx_sub_encrypt_aes_v1 "${c_plain}/clmi.yaml" "${c_web}/${tok}/clmi.yaml" "${c_sec}/sub.pass" || return $?
-      clmi_sha=$(agsbx_fs_sha256_file "${c_web}/${tok}/clmi.yaml") || return 1
+      _agsbx_fs_sha256_file_into "${c_web}/${tok}/clmi.yaml" clmi_sha || return 1
     fi
     printf '%s\n' "$auth_sha" | agsbx_fs_atomic_write_file "${c_plain}/password.sha256" 0600 || return 1
     printf 'AIRGOSBX_SUBSCRIPTION_PLAIN_V2 generation=%s\n' "$gen" | agsbx_fs_atomic_write_file "${c_plain}/.complete" 0600 || return 1
   else
     agsbx_fs_atomic_write_file "${c_web}/${tok}/jhsub.txt" 0600 < "$jh_src" || return 1
-    jh_sha=$(agsbx_fs_sha256_file "${c_web}/${tok}/jhsub.txt") || return 1
+    _agsbx_fs_sha256_file_into "${c_web}/${tok}/jhsub.txt" jh_sha || return 1
     jh_plain_sha="$jh_sha"
     if [ "$has_clmi" = 'yes' ]; then
       agsbx_fs_atomic_write_file "${c_web}/${tok}/clmi.yaml" 0600 < "$clmi_src" || return 1
-      clmi_sha=$(agsbx_fs_sha256_file "${c_web}/${tok}/clmi.yaml") || return 1
+      _agsbx_fs_sha256_file_into "${c_web}/${tok}/clmi.yaml" clmi_sha || return 1
       clmi_plain_sha="$clmi_sha"
     fi
   fi
@@ -1236,8 +1280,7 @@ agsbx_sub_stage_and_verify_candidate() {
   [ -s "${c_sub}/http-start.sh" ] && [ -s "${c_sub}/gateway.sh" ] \
     && [ -s "${c_web}/index.html" ] && [ -s "${c_web}/cgi-bin/sub" ] || return 1
   # Guarantee offline boot helper & gateway have ZERO reference to app/releases/ and valid Bash syntax
-  if LC_ALL=C awk '/app\/releases\// { found=1; exit } END { exit (found ? 0 : 1) }' "${c_sub}/http-start.sh" \
-    || LC_ALL=C awk '/app\/releases\// { found=1; exit } END { exit (found ? 0 : 1) }' "${c_sub}/gateway.sh" \
+  if LC_ALL=C awk '/app\/releases\// { found=1; exit } END { exit (found ? 0 : 1) }' "${c_sub}/http-start.sh" "${c_sub}/gateway.sh" \
     || ! bash -n "${c_sub}/http-start.sh" 2>/dev/null \
     || ! bash -n "${c_sub}/gateway.sh" 2>/dev/null; then
     agsbx_log_err "generated subscription gateway or offline boot helper failed isolation/syntax audit"

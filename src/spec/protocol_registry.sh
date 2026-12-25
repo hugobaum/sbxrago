@@ -40,14 +40,20 @@ agsbx_proto_from_env_key() {
   esac
 }
 
+_agsbx_proto_env_key_into() {
+  local _pr_id="${1:-}"
+  agsbx_proto_exists "$_pr_id" || return 1
+  case "$_pr_id" in
+    mieru) printf -v "$2" '%s' 'mierupt' ;;
+    *)     printf -v "$2" '%s' "$_pr_id" ;;
+  esac
+}
+
 # Maps canonical protocol ID to CLI/env variable name (mieru -> mierupt)
 agsbx_proto_env_key() {
-  local id="${1:-}"
-  agsbx_proto_exists "$id" || return 1
-  case "$id" in
-    mieru) printf 'mierupt\n' ;;
-    *)     printf '%s\n' "$id" ;;
-  esac
+  local _pr_out=''
+  _agsbx_proto_env_key_into "${1:-}" _pr_out || return 1
+  printf '%s\n' "$_pr_out"
 }
 
 agsbx_proto_list_by_group() {
@@ -62,238 +68,258 @@ agsbx_proto_list_by_group() {
   esac
 }
 
-agsbx_proto_field() {
-  local id="${1:-}"
-  local attr="${2:-}"
-  agsbx_proto_exists "$id" || return 1
+_agsbx_proto_field_into() {
+  local _pr_id="${1:-}"
+  local _pr_attr="${2:-}"
+  local _pr_val=''
+  agsbx_proto_exists "$_pr_id" || return 1
 
-  case "$attr" in
+  case "$_pr_attr" in
     port_key)
-      agsbx_proto_env_key "$id"
+      _agsbx_proto_env_key_into "$_pr_id" _pr_val || return 1
       ;;
     core_policy)
-      case "$id" in
-        vlpt|xhpt|xhypt|vxpt|vwpt|xvcdnpt|xvargopt|xdns|xicmp|xdrive) printf 'xray\n' ;;
-        shypt|tupt|anpt|arpt|sspt)                                     printf 'singbox\n' ;;
-        vmpt|sopt)                                                     printf 'auto\n' ;;
-        naive)                                                         printf 'caddy\n' ;;
-        mieru)                                                         printf 'mita\n' ;;
+      case "$_pr_id" in
+        vlpt|xhpt|xhypt|vxpt|vwpt|xvcdnpt|xvargopt|xdns|xicmp|xdrive) _pr_val='xray' ;;
+        shypt|tupt|anpt|arpt|sspt)                                     _pr_val='singbox' ;;
+        vmpt|sopt)                                                     _pr_val='auto' ;;
+        naive)                                                         _pr_val='caddy' ;;
+        mieru)                                                         _pr_val='mita' ;;
       esac
       ;;
     transport)
-      case "$id" in
-        vlpt|xhpt|vxpt|vwpt|xvcdnpt|xvargopt|anpt|arpt|vmpt) printf 'tcp\n' ;;
-        xhypt|xdns|shypt|tupt)                                printf 'udp\n' ;;
-        sspt|sopt|naive)                                      printf 'both\n' ;;
-        mieru)                                                printf 'dynamic\n' ;;
-        xicmp|xdrive)                                         printf 'none\n' ;;
+      case "$_pr_id" in
+        vlpt|xhpt|vxpt|vwpt|xvcdnpt|xvargopt|anpt|arpt|vmpt) _pr_val='tcp' ;;
+        xhypt|xdns|shypt|tupt)                                _pr_val='udp' ;;
+        sspt|sopt|naive)                                      _pr_val='both' ;;
+        mieru)                                                _pr_val='dynamic' ;;
+        xicmp|xdrive)                                         _pr_val='none' ;;
       esac
       ;;
     port_mode)
-      case "$id" in
-        xdns|naive)   printf 'fixed\n' ;;
-        xicmp|xdrive) printf 'none\n' ;;
-        mieru)        printf 'single_or_range\n' ;;
-        *)            printf 'ephemeral\n' ;;
+      case "$_pr_id" in
+        xdns|naive)   _pr_val='fixed' ;;
+        xicmp|xdrive) _pr_val='none' ;;
+        mieru)        _pr_val='single_or_range' ;;
+        *)            _pr_val='ephemeral' ;;
       esac
       ;;
     fixed_port)
-      case "$id" in
-        xdns)  printf '53\n' ;;
-        naive) printf '443\n' ;;
-        *)     printf '\n' ;;
+      case "$_pr_id" in
+        xdns)  _pr_val='53' ;;
+        naive) _pr_val='443' ;;
+        *)     _pr_val='' ;;
       esac
       ;;
     default_port)
-      case "$id" in
-        xvcdnpt) printf '2087\n' ;;
-        *)       printf '\n' ;;
+      case "$_pr_id" in
+        xvcdnpt) _pr_val='2087' ;;
+        *)       _pr_val='' ;;
       esac
       ;;
     min_port)
-      case "$id" in
-        mieru) printf '1025\n' ;;
-        *)     printf '1\n' ;;
+      case "$_pr_id" in
+        mieru) _pr_val='1025' ;;
+        *)     _pr_val='1' ;;
       esac
       ;;
     tls_mode)
-      case "$id" in
-        vlpt|xhpt|arpt)              printf 'reality\n' ;;
-        xhypt|xvcdnpt|shypt|tupt|anpt) printf 'shared_tls\n' ;;
-        naive)                       printf 'caddy_auto\n' ;;
-        *)                           printf 'none\n' ;;
+      case "$_pr_id" in
+        vlpt|xhpt|arpt)                _pr_val='reality' ;;
+        xhypt|xvcdnpt|shypt|tupt|anpt) _pr_val='shared_tls' ;;
+        naive)                         _pr_val='caddy_auto' ;;
+        *)                             _pr_val='none' ;;
       esac
       ;;
     cdn)
-      case "$id" in
-        vxpt|vwpt|vmpt) printf 'http\n' ;;
-        xvcdnpt)        printf 'https\n' ;;
-        *)              printf 'none\n' ;;
+      case "$_pr_id" in
+        vxpt|vwpt|vmpt) _pr_val='http' ;;
+        xvcdnpt)        _pr_val='https' ;;
+        *)              _pr_val='none' ;;
       esac
       ;;
     argo)
-      case "$id" in
-        vwpt|vmpt) printf 'ws_http\n' ;;
-        xvargopt)  printf 'xhttp_http\n' ;;
-        *)         printf 'no\n' ;;
+      case "$_pr_id" in
+        vwpt|vmpt) _pr_val='ws_http' ;;
+        xvargopt)  _pr_val='xhttp_http' ;;
+        *)         _pr_val='no' ;;
       esac
       ;;
     hop)
-      case "$id" in
-        xhypt|shypt) printf 'udp_nat\n' ;;
-        *)           printf 'no\n' ;;
+      case "$_pr_id" in
+        xhypt|shypt) _pr_val='udp_nat' ;;
+        *)           _pr_val='no' ;;
       esac
       ;;
     secondary_policy)
-      case "$id" in
-        naive|mieru) printf 'explicit_only\n' ;;
-        *)           printf 'group_or_explicit\n' ;;
+      case "$_pr_id" in
+        naive|mieru) _pr_val='explicit_only' ;;
+        *)           _pr_val='group_or_explicit' ;;
       esac
       ;;
     subscription)
-      case "$id" in
-        xdns|xicmp|xdrive|sspt|sopt) printf 'no\n' ;;
-        *)                           printf 'yes\n' ;;
+      case "$_pr_id" in
+        xdns|xicmp|xdrive|sspt|sopt) _pr_val='no' ;;
+        *)                           _pr_val='yes' ;;
       esac
       ;;
     strict_bool)
-      case "$id" in
-        xdns|xicmp|xdrive) printf 'yes\n' ;;
-        *)                 printf 'no\n' ;;
+      case "$_pr_id" in
+        xdns|xicmp|xdrive) _pr_val='yes' ;;
+        *)                 _pr_val='no' ;;
       esac
       ;;
     export_formats)
-      case "$id" in
-        vlpt|xhypt|vmpt)   printf 'uri,mihomo_yaml_no_fm\n' ;;
-        shypt|tupt|mieru)  printf 'uri,mihomo_yaml\n' ;;
-        naive)             printf 'uri,shadowrocket_uri\n' ;;
-        xdns|xicmp|xdrive) printf 'client_json\n' ;;
-        sspt|sopt)         printf 'secondary_url\n' ;;
-        *)                 printf 'uri\n' ;;
+      case "$_pr_id" in
+        vlpt|xhypt|vmpt)   _pr_val='uri,mihomo_yaml_no_fm' ;;
+        shypt|tupt|mieru)  _pr_val='uri,mihomo_yaml' ;;
+        naive)             _pr_val='uri,shadowrocket_uri' ;;
+        xdns|xicmp|xdrive) _pr_val='client_json' ;;
+        sspt|sopt)         _pr_val='secondary_url' ;;
+        *)                 _pr_val='uri' ;;
       esac
       ;;
     listener_check)
-      case "$id" in
-        vlpt|xhpt|vxpt|vwpt|xvcdnpt|xvargopt|anpt|arpt|vmpt) printf 'tcp\n' ;;
-        xhypt|xdns|shypt|tupt)                                printf 'udp\n' ;;
-        sspt)                                                 printf 'tcp+udp\n' ;;
-        sopt)                                                 printf 'tcp_on_sb_both_on_xr\n' ;;
-        naive)                                                printf 'caddy_443\n' ;;
-        mieru)                                                printf 'mita_bindings\n' ;;
-        xicmp|xdrive)                                         printf 'none\n' ;;
+      case "$_pr_id" in
+        vlpt|xhpt|vxpt|vwpt|xvcdnpt|xvargopt|anpt|arpt|vmpt) _pr_val='tcp' ;;
+        xhypt|xdns|shypt|tupt)                                _pr_val='udp' ;;
+        sspt)                                                 _pr_val='tcp+udp' ;;
+        sopt)                                                 _pr_val='tcp_on_sb_both_on_xr' ;;
+        naive)                                                _pr_val='caddy_443' ;;
+        mieru)                                                _pr_val='mita_bindings' ;;
+        xicmp|xdrive)                                         _pr_val='none' ;;
       esac
       ;;
     inbound_tags)
-      case "$id" in
-        vlpt)     printf 'xr:reality-vision\n' ;;
-        xhpt)     printf 'xr:xhttp-reality\n' ;;
-        xhypt)    printf 'xr:hy2-xr\n' ;;
-        vxpt)     printf 'xr:vless-xhttp\n' ;;
-        vwpt)     printf 'xr:vless-ws\n' ;;
-        xvcdnpt)  printf 'xr:vlessenc-xhttp-cdn\n' ;;
-        xvargopt) printf 'xr:vlessenc-xhttp-argo\n' ;;
-        xdns)     printf 'xr:vless-kcp-xdns\n' ;;
-        xicmp)    printf 'xr:vless-kcp-xicmp\n' ;;
-        xdrive)   printf 'xr:vless-xdrive\n' ;;
-        shypt)    printf 'sb:hy2-sb\n' ;;
-        tupt)     printf 'sb:tuic5-sb\n' ;;
-        anpt)     printf 'sb:anytls-sb\n' ;;
-        arpt)     printf 'sb:anyreality-sb\n' ;;
-        sspt)     printf 'sb:ss-2022\n' ;;
-        vmpt)     printf 'xr:vmess-xr,sb:vmess-sb\n' ;;
-        sopt)     printf 'xr:socks5-xr,sb:socks5-sb\n' ;;
-        naive)    printf 'caddy:naive,sb:naive-secondary-in\n' ;;
-        mieru)    printf 'mita:server\n' ;;
+      case "$_pr_id" in
+        vlpt)     _pr_val='xr:reality-vision' ;;
+        xhpt)     _pr_val='xr:xhttp-reality' ;;
+        xhypt)    _pr_val='xr:hy2-xr' ;;
+        vxpt)     _pr_val='xr:vless-xhttp' ;;
+        vwpt)     _pr_val='xr:vless-ws' ;;
+        xvcdnpt)  _pr_val='xr:vlessenc-xhttp-cdn' ;;
+        xvargopt) _pr_val='xr:vlessenc-xhttp-argo' ;;
+        xdns)     _pr_val='xr:vless-kcp-xdns' ;;
+        xicmp)    _pr_val='xr:vless-kcp-xicmp' ;;
+        xdrive)   _pr_val='xr:vless-xdrive' ;;
+        shypt)    _pr_val='sb:hy2-sb' ;;
+        tupt)     _pr_val='sb:tuic5-sb' ;;
+        anpt)     _pr_val='sb:anytls-sb' ;;
+        arpt)     _pr_val='sb:anyreality-sb' ;;
+        sspt)     _pr_val='sb:ss-2022' ;;
+        vmpt)     _pr_val='xr:vmess-xr,sb:vmess-sb' ;;
+        sopt)     _pr_val='xr:socks5-xr,sb:socks5-sb' ;;
+        naive)    _pr_val='caddy:naive,sb:naive-secondary-in' ;;
+        mieru)    _pr_val='mita:server' ;;
       esac
       ;;
     xray_prefix)
-      case "$id" in
-        vlpt)     printf 'vl\n' ;;
-        xhpt)     printf 'xh\n' ;;
-        vxpt)     printf 'vx\n' ;;
-        vwpt)     printf 'vw\n' ;;
-        vmpt)     printf 'vm\n' ;;
-        xhypt)    printf 'hy\n' ;;
-        xvcdnpt)  printf 'xvd\n' ;;
-        xvargopt) printf 'xva\n' ;;
-        *)        printf '\n' ;;
+      case "$_pr_id" in
+        vlpt)     _pr_val='vl' ;;
+        xhpt)     _pr_val='xh' ;;
+        vxpt)     _pr_val='vx' ;;
+        vwpt)     _pr_val='vw' ;;
+        vmpt)     _pr_val='vm' ;;
+        xhypt)    _pr_val='hy' ;;
+        xvcdnpt)  _pr_val='xvd' ;;
+        xvargopt) _pr_val='xva' ;;
+        *)        _pr_val='' ;;
       esac
       ;;
     xray_kind)
-      case "$id" in
-        vlpt|xhpt)    printf 'reality\n' ;;
-        vxpt|vwpt|vmpt) printf 'plain\n' ;;
-        xhypt)        printf 'udp\n' ;;
-        xvcdnpt)      printf 'cdn\n' ;;
-        xvargopt)     printf 'tunnel\n' ;;
-        *)            printf '\n' ;;
+      case "$_pr_id" in
+        vlpt|xhpt)      _pr_val='reality' ;;
+        vxpt|vwpt|vmpt) _pr_val='plain' ;;
+        xhypt)          _pr_val='udp' ;;
+        xvcdnpt)        _pr_val='cdn' ;;
+        xvargopt)       _pr_val='tunnel' ;;
+        *)              _pr_val='' ;;
       esac
       ;;
     xray_extra_var)
-      case "$id" in
-        xhpt)     printf 'xhextra\n' ;;
-        vxpt)     printf 'vxextra\n' ;;
-        xvcdnpt)  printf 'xvcdnextra\n' ;;
-        xvargopt) printf 'xvargoextra\n' ;;
-        *)        printf '\n' ;;
+      case "$_pr_id" in
+        xhpt)     _pr_val='xhextra' ;;
+        vxpt)     _pr_val='vxextra' ;;
+        xvcdnpt)  _pr_val='xvcdnextra' ;;
+        xvargopt) _pr_val='xvargoextra' ;;
+        *)        _pr_val='' ;;
       esac
       ;;
     xray_mode_var)
-      case "$id" in
-        xhpt)    printf 'xhmode\n' ;;
-        vxpt)    printf 'vxmode\n' ;;
-        xvcdnpt) printf 'xvcdnmode\n' ;;
-        *)       printf '\n' ;;
+      case "$_pr_id" in
+        xhpt)    _pr_val='xhmode' ;;
+        vxpt)    _pr_val='vxmode' ;;
+        xvcdnpt) _pr_val='xvcdnmode' ;;
+        *)       _pr_val='' ;;
       esac
       ;;
     xray_fm_var)
-      case "$id" in
-        vlpt)     printf 'vlfm\n' ;;
-        xhpt)     printf 'xhfm\n' ;;
-        vxpt)     printf 'vxfm\n' ;;
-        vwpt)     printf 'vwfm\n' ;;
-        vmpt)     printf 'vmfm\n' ;;
-        xhypt)    printf 'xhyfm\n' ;;
-        xvcdnpt)  printf 'xvcdnfm\n' ;;
-        xvargopt) printf 'xvargofm\n' ;;
-        *)        printf '\n' ;;
+      case "$_pr_id" in
+        vlpt)     _pr_val='vlfm' ;;
+        xhpt)     _pr_val='xhfm' ;;
+        vxpt)     _pr_val='vxfm' ;;
+        vwpt)     _pr_val='vwfm' ;;
+        vmpt)     _pr_val='vmfm' ;;
+        xhypt)    _pr_val='xhyfm' ;;
+        xvcdnpt)  _pr_val='xvcdnfm' ;;
+        xvargopt) _pr_val='xvargofm' ;;
+        *)        _pr_val='' ;;
       esac
       ;;
     *)
       return 1
       ;;
   esac
+  printf -v "$3" '%s' "$_pr_val"
+}
+
+agsbx_proto_field() {
+  local _pr_out=''
+  _agsbx_proto_field_into "${1:-}" "${2:-}" _pr_out || return 1
+  printf '%s\n' "$_pr_out"
 }
 
 # Exact parity with airgosbx-gui.html commonCore() (L2422):
 # Returns singbox iff >=1 singbox-pinned protocol AND 0 xray-pinned protocols are selected; else xray.
-agsbx_proto_common_core() {
+_agsbx_proto_common_core_into() {
   local IFS=$' \t\n'
-  local selected_list="${1:-}"
-  local p policy has_xr=0 has_sb=0
-  for p in $selected_list; do
-    policy=$(agsbx_proto_field "$p" core_policy) || return 1
-    case "$policy" in
-      xray)    has_xr=1 ;;
-      singbox) has_sb=1 ;;
+  local _pr_list="${1:-}"
+  local _pr_p _pr_pol _pr_has_xr=0 _pr_has_sb=0
+  for _pr_p in $_pr_list; do
+    _agsbx_proto_field_into "$_pr_p" core_policy _pr_pol || return 1
+    case "$_pr_pol" in
+      xray)    _pr_has_xr=1 ;;
+      singbox) _pr_has_sb=1 ;;
     esac
   done
-  if [ "$has_sb" -eq 1 ] && [ "$has_xr" -eq 0 ]; then
-    printf 'singbox\n'
+  if [ "$_pr_has_sb" -eq 1 ] && [ "$_pr_has_xr" -eq 0 ]; then
+    printf -v "$2" '%s' 'singbox'
   else
-    printf 'xray\n'
+    printf -v "$2" '%s' 'xray'
   fi
 }
 
+agsbx_proto_common_core() {
+  local _pr_out=''
+  _agsbx_proto_common_core_into "${1:-}" _pr_out || return 1
+  printf '%s\n' "$_pr_out"
+}
+
 # Resolves effective core for a protocol given the full space-separated selected protocol list
-agsbx_proto_resolve_core() {
-  local id="${1:-}"
-  local selected_list="${2:-}"
-  local policy
-  policy=$(agsbx_proto_field "$id" core_policy) || return 1
-  if [ "$policy" = 'auto' ]; then
-    agsbx_proto_common_core "$selected_list"
+_agsbx_proto_resolve_core_into() {
+  local _pr_id="${1:-}"
+  local _pr_list="${2:-}"
+  local _pr_pol=''
+  _agsbx_proto_field_into "$_pr_id" core_policy _pr_pol || return 1
+  if [ "$_pr_pol" = 'auto' ]; then
+    _agsbx_proto_common_core_into "$_pr_list" "$3"
   else
-    printf '%s\n' "$policy"
+    printf -v "$3" '%s' "$_pr_pol"
   fi
+}
+
+agsbx_proto_resolve_core() {
+  local _pr_out=''
+  _agsbx_proto_resolve_core_into "${1:-}" "${2:-}" _pr_out || return 1
+  printf '%s\n' "$_pr_out"
 }

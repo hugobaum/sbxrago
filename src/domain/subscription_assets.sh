@@ -293,6 +293,9 @@ agsbx_sub_assets_gateway_handler() {
 umask 077
 unset BASH_ENV ENV CDPATH
 
+GW_STAT_STYLE=''
+GW_SHA_TOOL=''
+
 gw_send_err() {
   local status_line="${1:-503 Service Unavailable}"
   local msg="${2:-service unavailable}"
@@ -308,28 +311,210 @@ gw_send_err() {
   exit 0
 }
 
+gw_sha256_file_into() {
+  local LC_ALL=C
+  local _f="${1:-}" _out_var="${2:-}"
+  local _raw='' _out=''
+  local _re_sha='^[0-9a-f]{64}$'
+  [ -f "$_f" ] && [ -r "$_f" ] || return 1
+  [ "$_f" = /proc/self/fd/7 ] || [ ! -L "$_f" ] || return 1
+  if [ -z "$GW_SHA_TOOL" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then
+      GW_SHA_TOOL='sha256sum'
+    elif command -v shasum >/dev/null 2>&1; then
+      GW_SHA_TOOL='shasum'
+    else
+      return 1
+    fi
+  fi
+  if [ "$GW_SHA_TOOL" = 'sha256sum' ]; then
+    _raw=$(sha256sum -- "$_f" 2>/dev/null) || return 1
+  else
+    _raw=$(shasum -a 256 -- "$_f" 2>/dev/null) || return 1
+  fi
+  _out="${_raw%%[[:space:]]*}"
+  case "$_out" in
+    *[A-Z]*) _out=$(printf '%s' "$_out" | LC_ALL=C tr 'A-Z' 'a-z') ;;
+  esac
+  [[ "$_out" =~ $_re_sha ]] || return 1
+  printf -v "$_out_var" '%s' "$_out"
+  return 0
+}
+
+gw_sha256_str_into() {
+  local LC_ALL=C
+  local _s="${1:-}" _out_var="${2:-}"
+  local _raw='' _out=''
+  local _re_sha='^[0-9a-f]{64}$'
+  if [ -z "$GW_SHA_TOOL" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then
+      GW_SHA_TOOL='sha256sum'
+    elif command -v shasum >/dev/null 2>&1; then
+      GW_SHA_TOOL='shasum'
+    else
+      return 1
+    fi
+  fi
+  if [ "$GW_SHA_TOOL" = 'sha256sum' ]; then
+    _raw=$(printf '%s' "$_s" | sha256sum 2>/dev/null) || return 1
+  else
+    _raw=$(printf '%s' "$_s" | shasum -a 256 2>/dev/null) || return 1
+  fi
+  _out="${_raw%%[[:space:]]*}"
+  case "$_out" in
+    *[A-Z]*) _out=$(printf '%s' "$_out" | LC_ALL=C tr 'A-Z' 'a-z') ;;
+  esac
+  [[ "$_out" =~ $_re_sha ]] || return 1
+  printf -v "$_out_var" '%s' "$_out"
+  return 0
+}
+
+gw_stat_batch_into() {
+  local _out_var="$1"
+  shift || return 1
+  local _res=''
+  if [ -z "$GW_STAT_STYLE" ] || [ "$GW_STAT_STYLE" = 'gnu' ]; then
+    if _res=$(stat -c '%u %a' -- "$@" 2>/dev/null); then
+      GW_STAT_STYLE='gnu'
+      printf -v "$_out_var" '%s' "$_res"
+      return 0
+    fi
+    [ "$GW_STAT_STYLE" != 'gnu' ] || return 1
+  fi
+  if _res=$(stat -f '%u %Lp' -- "$@" 2>/dev/null); then
+    GW_STAT_STYLE='bsd'
+    printf -v "$_out_var" '%s' "$_res"
+    return 0
+  fi
+  return 1
+}
+
+# Batch ownership, non-symlink (full parent chain), type, and mode check.
+# Args: "file|dir:yes|no:/abs/path" ...
+gw_check_safe_batch() {
+  local _spec='' _kind='' _rest='' _strict='' _p='' _parent=''
+  local _paths=() _stricts=()
+  local _stat_out='' _line='' _idx=0 _uid='' _perm=''
+  local _re_num='^[0-9]+$'
+  local _re_oct='^[0-7]{3,4}$'
+
+  for _spec in "$@"; do
+    _kind="${_spec%%:*}"
+    _rest="${_spec#*:}"
+    _strict="${_rest%%:*}"
+    _p="${_rest#*:}"
+
+    [ -n "$_p" ] && [ ! -L "$_p" ] || return 1
+    _parent="${_p%/*}"
+    while [ -n "$_parent" ]; do
+      [ ! -L "$_parent" ] || return 1
+      _parent="${_parent%/*}"
+    done
+    if [ "$_kind" = 'dir' ]; then
+      [ -d "$_p" ] || return 1
+    else
+      [ -f "$_p" ] && [ ! -d "$_p" ] || return 1
+    fi
+    _paths+=( "$_p" )
+    _stricts+=( "$_strict" )
+  done
+  [ "${#_paths[@]}" -gt 0 ] || return 0
+  gw_stat_batch_into _stat_out "${_paths[@]}" || return 1
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    [ "$_idx" -lt "${#_paths[@]}" ] || return 1
+    _uid="${_line%% *}"
+    _perm="${_line##* }"
+    [[ "$_uid" =~ $_re_num ]] && [[ "$_perm" =~ $_re_oct ]] || return 1
+    [ "$_uid" = '0' ] || return 1
+    if [ "${_stricts[$_idx]}" = 'yes' ]; then
+      [ $(( 8#$_perm & 077 )) -eq 0 ] || return 1
+    else
+      [ $(( 8#$_perm & 022 )) -eq 0 ] || return 1
+    fi
+    _idx=$(( _idx + 1 ))
+  done <<EOF_GW_STAT
+$_stat_out
+EOF_GW_STAT
+  [ "$_idx" -eq "${#_paths[@]}" ]
+}
+
+# Pure-Bash strict KV1 validator & reader (zero eval, zero source, zero external awk)
+gw_kv_validate_and_read_into() {
+  local LC_ALL=C || return 1
+  local _f="${1:-}"
+  local _req_schema="${2:-sub_config}"
+  local _out_var="${3:-}"
+  local _want="# AIRGOSBX_KV_V1 schema=${_req_schema} version=1"
+  local _line='' _lineno=0 _k='' _v='' _seen='|' _buf=''
+  local _re_k='^[a-z][a-z0-9_.]*$'
+
+  [ -f "$_f" ] && [ ! -L "$_f" ] && [ -r "$_f" ] || return 1
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    _lineno=$(( _lineno + 1 ))
+    if [ "$_lineno" -eq 1 ]; then
+      [ "$_line" = "$_want" ] || return 1
+      continue
+    fi
+    [ -n "$_line" ] || return 1
+    [[ "$_line" != *[[:cntrl:]]* ]] || return 1
+    case "$_line" in
+      *=*)
+        _k="${_line%%=*}"
+        _v="${_line#*=}"
+        ;;
+      *) return 1 ;;
+    esac
+    [[ "$_k" =~ $_re_k ]] || return 1
+    case "$_seen" in
+      *"|${_k}|"*) return 1 ;;
+    esac
+    _seen="${_seen}${_k}|"
+    _buf="${_buf}${_k}=${_v}"$'\n'
+  done < "$_f"
+  [ "$_lineno" -ge 1 ] || return 1
+  printf -v "$_out_var" '%s' "$_buf"
+  return 0
+}
+
+gw_check_exact_open_httpd_conf() {
+  local _f="${1:-}" _exp_l1="${2:-}"
+  local _l1='' _l2='' _l3='' _l4=''
+  {
+    IFS= read -r _l1 || return 1
+    IFS= read -r _l2 || return 1
+    IFS= read -r _l3 || return 1
+    if IFS= read -r _l4 || [ -n "$_l4" ]; then return 1; fi
+  } < "$_f"
+  [ "$_l1" = "$_exp_l1" ] && [ "$_l2" = 'A:127.0.0.1' ] && [ "$_l3" = 'D:*' ]
+}
+
 gw_send_file() {
   local fpath="${1:-}"
   local method="${2:-GET}"
   local hdr1="${3:-}"
   local hdr2="${4:-}"
+  local already_pinned="${5:-no}"
   local fsize='' digest='' expected="$exp_pub_sha" current=''
 
-  if [ ! -f "$fpath" ] || [ -L "$fpath" ] || [ ! -r "$fpath" ] || [ ! -s "$fpath" ]; then
-    gw_send_err '503 Service Unavailable' 'subscription payload unavailable'
-  fi
   # Pin the inode before checking it. A rotation may replace the same token path
   # while a request is waiting for its POST body.
-  [ "$method" != POST ] || expected="$exp_plain_sha"
-  exec 7< "$fpath" || gw_send_err '503 Service Unavailable' 'payload unavailable'
-  digest=$(gw_sha256_file /proc/self/fd/7) || gw_send_err '503 Service Unavailable' 'payload unreadable'
-  [ "$digest" = "$expected" ] || gw_send_err '503 Service Unavailable' 'payload changed'
-  fsize=$(wc -c < /proc/self/fd/7 2>/dev/null | LC_ALL=C tr -d ' \t\r\n') || gw_send_err '503 Service Unavailable' 'payload stat failed'
+  if [ "$already_pinned" != 'yes' ]; then
+    if [ ! -f "$fpath" ] || [ -L "$fpath" ] || [ ! -r "$fpath" ] || [ ! -s "$fpath" ]; then
+      gw_send_err '503 Service Unavailable' 'subscription payload unavailable'
+    fi
+    [ "$method" != POST ] || expected="$exp_plain_sha"
+    exec 7< "$fpath" || gw_send_err '503 Service Unavailable' 'payload unavailable'
+    gw_sha256_file_into /proc/self/fd/7 digest || gw_send_err '503 Service Unavailable' 'payload unreadable'
+    [ "$digest" = "$expected" ] || gw_send_err '503 Service Unavailable' 'payload changed'
+  fi
+
+  fsize=$(wc -c < /proc/self/fd/7 2>/dev/null) || gw_send_err '503 Service Unavailable' 'payload stat failed'
+  fsize="${fsize//[[:space:]]/}"
   case "$fsize" in
     ''|*[!0-9]*|0) gw_send_err '503 Service Unavailable' 'payload size invalid' ;;
   esac
 
-  current=$(gw_kv_validate_and_read "${SUB_DIR}/config.kv" sub_config) || gw_send_err '503 Service Unavailable' 'configuration changed'
+  gw_kv_validate_and_read_into "${SUB_DIR}/config.kv" sub_config current || gw_send_err '503 Service Unavailable' 'configuration changed'
   if [ "$current" != "$cfg_dump" ] || [ -e "${SUB_DIR}/pending.kv" ] || [ -L "${SUB_DIR}/pending.kv" ]; then
     gw_send_err '503 Service Unavailable' 'subscription update pending'
   fi
@@ -347,130 +532,22 @@ gw_send_file() {
   exit 0
 }
 
-gw_sha256_file() {
-  local f="${1:-}"
-  local raw='' out=''
-  local re_sha='^[0-9a-f]{64}$'
-  [ -f "$f" ] && [ -r "$f" ] || return 1
-  [ "$f" = /proc/self/fd/7 ] || [ ! -L "$f" ] || return 1
-  if command -v sha256sum >/dev/null 2>&1; then
-    raw=$(sha256sum -- "$f" 2>/dev/null) || return 1
-  elif command -v shasum >/dev/null 2>&1; then
-    raw=$(shasum -a 256 -- "$f" 2>/dev/null) || return 1
-  else
-    return 1
-  fi
-  out=$(printf '%s' "${raw%%[[:space:]]*}" | LC_ALL=C tr 'A-Z' 'a-z')
-  [[ "$out" =~ $re_sha ]] || return 1
-  printf '%s\n' "$out"
-}
-
-gw_sha256_str() {
-  local s="${1:-}"
-  local raw='' out=''
-  local re_sha='^[0-9a-f]{64}$'
-  if command -v sha256sum >/dev/null 2>&1; then
-    raw=$(printf '%s' "$s" | sha256sum 2>/dev/null) || return 1
-  elif command -v shasum >/dev/null 2>&1; then
-    raw=$(printf '%s' "$s" | shasum -a 256 2>/dev/null) || return 1
-  else
-    return 1
-  fi
-  out=$(printf '%s' "${raw%%[[:space:]]*}" | LC_ALL=C tr 'A-Z' 'a-z')
-  [[ "$out" =~ $re_sha ]] || return 1
-  printf '%s\n' "$out"
-}
-
-gw_stat_uid_mode() {
-  local p="${1:-}"
-  local out=''
-  if out=$(stat -c '%u %a' -- "$p" 2>/dev/null); then
-    printf '%s\n' "$out"
-    return 0
-  fi
-  if out=$(stat -f '%u %Lp' -- "$p" 2>/dev/null); then
-    printf '%s\n' "$out"
-    return 0
-  fi
-  return 1
-}
-
-gw_check_safe_node() {
-  local p="${1:-}"
-  local kind="${2:-file}"
-  local strict_private="${3:-no}"
-  local st='' uid='' perm=''
-  local re_num='^[0-9]+$'
-  local re_oct='^[0-7]{3,4}$'
-
-  local parent="${p%/*}"
-  while [ -n "$parent" ]; do
-    [ ! -L "$parent" ] || return 1
-    parent="${parent%/*}"
-  done
-  [ -n "$p" ] && [ ! -L "$p" ] || return 1
-  if [ "$kind" = 'dir' ]; then
-    [ -d "$p" ] || return 1
-  else
-    [ -f "$p" ] && [ ! -d "$p" ] || return 1
-  fi
-  st=$(gw_stat_uid_mode "$p") || return 1
-  uid="${st%% *}"
-  perm="${st##* }"
-  [[ "$uid" =~ $re_num ]] && [[ "$perm" =~ $re_oct ]] || return 1
-  [ "$uid" = '0' ] || return 1
-  if [ "$strict_private" = 'yes' ]; then
-    [ $(( 8#$perm & 077 )) -eq 0 ] || return 1
-  else
-    [ $(( 8#$perm & 022 )) -eq 0 ] || return 1
-  fi
-  return 0
-}
-
-# Strict KV1 validator & reader (no eval, no source, no awk -v)
-gw_kv_validate_and_read() {
-  local f="${1:-}"
-  local req_schema="${2:-sub_config}"
-  [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ] || return 1
-  GW_SCHEMA="$req_schema" LC_ALL=C awk '
-    BEGIN {
-      want = "# AIRGOSBX_KV_V1 schema=" ENVIRON["GW_SCHEMA"] " version=1"
-      ok = 0
-    }
-    NR == 1 {
-      if ($0 != want) exit 1
-      ok = 1
-      next
-    }
-    {
-      if ($0 == "" || $0 ~ /[[:cntrl:]]/) exit 1
-      eq = index($0, "=")
-      if (eq <= 1) exit 1
-      k = substr($0, 1, eq - 1)
-      v = substr($0, eq + 1)
-      if (k !~ /^[a-z][a-z0-9_.]*$/) exit 1
-      if (k in seen) exit 1
-      seen[k] = 1
-      print k "=" v
-    }
-    END { if (!ok) exit 1 }
-  ' "$f"
-}
-
 # 1. Fail-closed immediately whenever sub/pending.kv exists (or is a symlink)
 if [ -e "${SUB_DIR}/pending.kv" ] || [ -L "${SUB_DIR}/pending.kv" ]; then
   gw_send_err '503 Service Unavailable' 'subscription update pending'
 fi
 
-# 2. Validate storage & docroot safety
-gw_check_safe_node "$SUB_DIR" dir yes || gw_send_err '503 Service Unavailable' 'subscription state dir unsafe'
-gw_check_safe_node "${SUB_DIR}/config.kv" file yes || gw_send_err '503 Service Unavailable' 'subscription config missing'
-gw_check_safe_node "${SUB_DIR}/httpd.conf" file yes || gw_send_err '503 Service Unavailable' 'httpd config missing'
-gw_check_safe_node "$WEBSBX_DIR" dir no || gw_send_err '503 Service Unavailable' 'docroot unsafe'
-gw_check_safe_node "${WEBSBX_DIR}/.airgosbx-subscription" file no || gw_send_err '503 Service Unavailable' 'docroot marker missing'
+# 2. Validate storage & docroot safety in a single batched stat
+gw_check_safe_batch \
+  "dir:yes:${SUB_DIR}" \
+  "file:yes:${SUB_DIR}/config.kv" \
+  "file:yes:${SUB_DIR}/httpd.conf" \
+  "dir:no:${WEBSBX_DIR}" \
+  "file:no:${WEBSBX_DIR}/.airgosbx-subscription" \
+  || gw_send_err '503 Service Unavailable' 'subscription storage or docroot unsafe'
 
 cfg_dump=''
-cfg_dump=$(gw_kv_validate_and_read "${SUB_DIR}/config.kv" 'sub_config') || gw_send_err '503 Service Unavailable' 'subscription config corrupt'
+gw_kv_validate_and_read_into "${SUB_DIR}/config.kv" 'sub_config' cfg_dump || gw_send_err '503 Service Unavailable' 'subscription config corrupt'
 
 cfg_token=''
 cfg_auth_mode=''
@@ -554,21 +631,14 @@ if [ "$marker_l1" != 'AIRGOSBX_SUBSCRIPTION_V2' ] || [ "$marker_l2" != "generati
   gw_send_err '503 Service Unavailable' 'subscription generation mismatch'
 fi
 
-gw_check_safe_node "${WEBSBX_DIR}/${cfg_token}" dir no || gw_send_err '503 Service Unavailable' 'token dir unsafe'
-gw_check_safe_node "${WEBSBX_DIR}/${cfg_token}/httpd.conf" file no || gw_send_err '503 Service Unavailable' 'token httpd.conf missing'
+gw_check_safe_batch \
+  "dir:no:${WEBSBX_DIR}/${cfg_token}" \
+  "file:no:${WEBSBX_DIR}/${cfg_token}/httpd.conf" \
+  || gw_send_err '503 Service Unavailable' 'token dir or httpd.conf unsafe'
 
-httpd_h1=''
-tok_httpd_h1=''
-IFS= read -r httpd_h1 < "${SUB_DIR}/httpd.conf" || true
-IFS= read -r tok_httpd_h1 < "${WEBSBX_DIR}/${cfg_token}/httpd.conf" || true
-if [ "$httpd_h1" != "$expected_httpd_marker" ] || [ "$tok_httpd_h1" != "$expected_httpd_marker" ]; then
-  gw_send_err '503 Service Unavailable' 'httpd access policy closed or mismatched'
-fi
-if ! cmp -s -- "${SUB_DIR}/httpd.conf" "${WEBSBX_DIR}/${cfg_token}/httpd.conf"; then
-  gw_send_err '503 Service Unavailable' 'httpd access policy drift'
-fi
-printf '%s\nA:127.0.0.1\nD:*\n' "$expected_httpd_marker" | cmp -s -- - "${SUB_DIR}/httpd.conf" \
-  || gw_send_err '503 Service Unavailable' 'unexpected httpd policy'
+gw_check_exact_open_httpd_conf "${SUB_DIR}/httpd.conf" "$expected_httpd_marker" \
+  && gw_check_exact_open_httpd_conf "${WEBSBX_DIR}/${cfg_token}/httpd.conf" "$expected_httpd_marker" \
+  || gw_send_err '503 Service Unavailable' 'httpd access policy closed or drifted'
 
 # 4. Parse & validate PATH_INFO (/<token>/<jhsub.txt|clmi.yaml>)
 req_path="${PATH_INFO:-}"
@@ -592,57 +662,73 @@ if [ "$req_file" = 'clmi.yaml' ]; then
   exp_plain_sha="$cfg_clmi_plain_sha"
 fi
 
+# 5. Validate public payload + auth storage consistency in one batched stat before servicing ANY method
 pub_file="${WEBSBX_DIR}/${cfg_token}/${req_file}"
-gw_check_safe_node "$pub_file" file no || gw_send_err '503 Service Unavailable' 'public payload unsafe'
+req_method="${REQUEST_METHOD:-GET}"
+stored_pass=''
+if [ "$cfg_auth_mode" = 'yes' ]; then
+  pass_file="${SECRETS_DIR}/sub.pass"
+  plain_dir="${SUB_DIR}/plain/${cfg_token}"
+  gw_check_safe_batch \
+    "file:no:${pub_file}" \
+    "file:yes:${pass_file}" \
+    "dir:yes:${plain_dir}" \
+    "file:yes:${plain_dir}/.complete" \
+    "file:yes:${plain_dir}/password.sha256" \
+    || gw_send_err '503 Service Unavailable' 'public payload or auth storage unsafe'
+else
+  gw_check_safe_batch "file:no:${pub_file}" \
+    || gw_send_err '503 Service Unavailable' 'public payload unsafe'
+  if [ -e "${SECRETS_DIR}/sub.pass" ] || [ -L "${SECRETS_DIR}/sub.pass" ]; then
+    gw_send_err '503 Service Unavailable' 'stale password file present in plain mode'
+  fi
+fi
+
+# Pin FD 7 for GET/HEAD so pub_file is hashed once on the exact served inode
+pub_pinned='no'
 cur_pub_sha=''
-cur_pub_sha=$(gw_sha256_file "$pub_file") || gw_send_err '503 Service Unavailable' 'public payload unreadable'
+if [ "$req_method" = 'GET' ] || [ "$req_method" = 'HEAD' ]; then
+  [ -s "$pub_file" ] || gw_send_err '503 Service Unavailable' 'subscription payload unavailable'
+  exec 7< "$pub_file" || gw_send_err '503 Service Unavailable' 'payload unavailable'
+  gw_sha256_file_into /proc/self/fd/7 cur_pub_sha || gw_send_err '503 Service Unavailable' 'public payload unreadable'
+  pub_pinned='yes'
+else
+  gw_sha256_file_into "$pub_file" cur_pub_sha || gw_send_err '503 Service Unavailable' 'public payload unreadable'
+fi
 if [ "$cur_pub_sha" != "$exp_pub_sha" ]; then
   gw_send_err '503 Service Unavailable' 'public payload digest mismatch'
 fi
 
-# 5. Verify auth storage consistency before servicing ANY method
-stored_pass=''
 if [ "$cfg_auth_mode" = 'yes' ]; then
-  pass_file="${SECRETS_DIR}/sub.pass"
-  gw_check_safe_node "$pass_file" file yes || gw_send_err '503 Service Unavailable' 'subscription password missing'
   IFS= read -r stored_pass < "$pass_file" || true
   stored_pass="${stored_pass%$'\r'}"
   if ! [[ "$stored_pass" =~ $re_pass ]] || [ "$stored_pass" = "$cfg_token" ]; then
     gw_send_err '503 Service Unavailable' 'subscription password invalid'
   fi
   cur_auth_sha=''
-  cur_auth_sha=$(gw_sha256_file "$pass_file") || gw_send_err '503 Service Unavailable' 'auth hash failed'
+  gw_sha256_file_into "$pass_file" cur_auth_sha || gw_send_err '503 Service Unavailable' 'auth hash failed'
   if [ "$cur_auth_sha" != "$cfg_auth_sha" ]; then
     gw_send_err '503 Service Unavailable' 'subscription auth digest mismatch'
   fi
-  plain_dir="${SUB_DIR}/plain/${cfg_token}"
-  gw_check_safe_node "$plain_dir" dir yes || gw_send_err '503 Service Unavailable' 'plain store missing'
-  gw_check_safe_node "${plain_dir}/.complete" file yes || gw_send_err '503 Service Unavailable' 'plain marker missing'
   comp_line=''
   IFS= read -r comp_line < "${plain_dir}/.complete" || true
   if [ "$comp_line" != "AIRGOSBX_SUBSCRIPTION_PLAIN_V2 generation=${cfg_gen}" ]; then
     gw_send_err '503 Service Unavailable' 'plain store generation mismatch'
   fi
-  gw_check_safe_node "${plain_dir}/password.sha256" file yes || gw_send_err '503 Service Unavailable' 'plain password digest missing'
   plain_pass_sha=''
   IFS= read -r plain_pass_sha < "${plain_dir}/password.sha256" || true
   if [ "$plain_pass_sha" != "$cfg_auth_sha" ]; then
     gw_send_err '503 Service Unavailable' 'plain store auth mismatch'
   fi
-else
-  if [ -e "${SECRETS_DIR}/sub.pass" ] || [ -L "${SECRETS_DIR}/sub.pass" ]; then
-    gw_send_err '503 Service Unavailable' 'stale password file present in plain mode'
-  fi
 fi
 
 # 6. Dispatch HTTP method
-req_method="${REQUEST_METHOD:-GET}"
 case "$req_method" in
   GET|HEAD)
     if [ "$cfg_auth_mode" = 'yes' ]; then
-      gw_send_file "$pub_file" "$req_method" 'subscription-encryption: true' "X-Airgosbx-Sub-Format: ${cfg_format}"
+      gw_send_file "$pub_file" "$req_method" 'subscription-encryption: true' "X-Airgosbx-Sub-Format: ${cfg_format}" "$pub_pinned"
     else
-      gw_send_file "$pub_file" "$req_method" "X-Airgosbx-Sub-Format: ${cfg_format}" ''
+      gw_send_file "$pub_file" "$req_method" "X-Airgosbx-Sub-Format: ${cfg_format}" '' "$pub_pinned"
     fi
     ;;
   POST)
@@ -650,10 +736,16 @@ case "$req_method" in
       gw_send_err '405 Method Not Allowed' 'password auth not enabled'
     fi
     ct_raw="${CONTENT_TYPE:-}"
-    ct_norm=$(printf '%s' "$ct_raw" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C tr -d ' \t')
+    ct_norm="${ct_raw//[[:blank:]]/}"
     case "$ct_norm" in
-      'text/plain'|'text/plain;charset=utf-8') ;;
-      *) gw_send_err '415 Unsupported Media Type' 'text/plain required' ;;
+      'text/plain'|'text/plain;charset=utf-8'|'text/plain;charset=UTF-8') ;;
+      *)
+        ct_norm=$(printf '%s' "$ct_norm" | LC_ALL=C tr 'A-Z' 'a-z')
+        case "$ct_norm" in
+          'text/plain'|'text/plain;charset=utf-8') ;;
+          *) gw_send_err '415 Unsupported Media Type' 'text/plain required' ;;
+        esac
+        ;;
     esac
     clen="${CONTENT_LENGTH:-}"
     case "$clen" in
@@ -668,23 +760,24 @@ case "$req_method" in
       gw_send_err '400 Bad Request' 'invalid password syntax'
     fi
     posted_sha=''
-    posted_sha=$(gw_sha256_str "$posted_pass") || gw_send_err '503 Service Unavailable' 'hash error'
+    gw_sha256_str_into "$posted_pass" posted_sha || gw_send_err '503 Service Unavailable' 'hash error'
     if [ "$posted_sha" != "$cfg_auth_sha" ] || [ "$posted_pass" != "$stored_pass" ]; then
       gw_send_err '403 Forbidden' 'invalid password'
     fi
 
     plain_file="${SUB_DIR}/plain/${cfg_token}/${req_file}"
     plain_sha_file="${plain_file}.sha256"
-    gw_check_safe_node "$plain_file" file yes || gw_send_err '503 Service Unavailable' 'plaintext payload missing'
-    gw_check_safe_node "$plain_sha_file" file yes || gw_send_err '503 Service Unavailable' 'plaintext digest file missing'
+    gw_check_safe_batch \
+      "file:yes:${plain_file}" \
+      "file:yes:${plain_sha_file}" \
+      || gw_send_err '503 Service Unavailable' 'plaintext payload or digest file missing'
     rec_plain_sha=''
     IFS= read -r rec_plain_sha < "$plain_sha_file" || true
-    cur_plain_sha=''
-    cur_plain_sha=$(gw_sha256_file "$plain_file") || gw_send_err '503 Service Unavailable' 'plaintext unreadable'
-    if ! [[ "$exp_plain_sha" =~ $re_sha ]] || [ "$cur_plain_sha" != "$exp_plain_sha" ] || [ "$rec_plain_sha" != "$exp_plain_sha" ]; then
+    if ! [[ "$exp_plain_sha" =~ $re_sha ]] || [ "$rec_plain_sha" != "$exp_plain_sha" ]; then
       gw_send_err '503 Service Unavailable' 'plaintext digest mismatch'
     fi
-    gw_send_file "$plain_file" 'POST' "X-Airgosbx-Sub-Format: ${cfg_format}" ''
+    # gw_send_file pins FD 7 on plain_file and verifies SHA-256 == exp_plain_sha on the served inode
+    gw_send_file "$plain_file" 'POST' "X-Airgosbx-Sub-Format: ${cfg_format}" '' 'no'
     ;;
   *)
     gw_send_err '405 Method Not Allowed' 'method not allowed'
@@ -728,93 +821,156 @@ unset BASH_ENV ENV CDPATH
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
+BH_STAT_STYLE=''
+BH_SHA_TOOL=''
+
 bh_fail() {
   printf '[agsbx-sub-boot] ERROR: %s\n' "${1:-verification failed}" >&2
   exit 1
 }
 
-bh_sha256_file() {
-  local f="${1:-}"
-  local raw='' out=''
-  local re_sha='^[0-9a-f]{64}$'
-  [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ] || return 1
-  if command -v sha256sum >/dev/null 2>&1; then
-    raw=$(sha256sum -- "$f" 2>/dev/null) || return 1
-  elif command -v shasum >/dev/null 2>&1; then
-    raw=$(shasum -a 256 -- "$f" 2>/dev/null) || return 1
-  else
-    return 1
+bh_sha256_file_into() {
+  local LC_ALL=C
+  local _f="${1:-}" _out_var="${2:-}"
+  local _raw='' _out=''
+  local _re_sha='^[0-9a-f]{64}$'
+  [ -f "$_f" ] && [ ! -L "$_f" ] && [ -r "$_f" ] || return 1
+  if [ -z "$BH_SHA_TOOL" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then
+      BH_SHA_TOOL='sha256sum'
+    elif command -v shasum >/dev/null 2>&1; then
+      BH_SHA_TOOL='shasum'
+    else
+      return 1
+    fi
   fi
-  out=$(printf '%s' "${raw%%[[:space:]]*}" | LC_ALL=C tr 'A-Z' 'a-z')
-  [[ "$out" =~ $re_sha ]] || return 1
-  printf '%s\n' "$out"
+  if [ "$BH_SHA_TOOL" = 'sha256sum' ]; then
+    _raw=$(sha256sum -- "$_f" 2>/dev/null) || return 1
+  else
+    _raw=$(shasum -a 256 -- "$_f" 2>/dev/null) || return 1
+  fi
+  _out="${_raw%%[[:space:]]*}"
+  case "$_out" in
+    *[A-Z]*) _out=$(printf '%s' "$_out" | LC_ALL=C tr 'A-Z' 'a-z') ;;
+  esac
+  [[ "$_out" =~ $_re_sha ]] || return 1
+  printf -v "$_out_var" '%s' "$_out"
+  return 0
 }
 
-bh_stat_uid_mode() {
-  local p="${1:-}"
-  local out=''
-  if out=$(stat -c '%u %a' -- "$p" 2>/dev/null); then
-    printf '%s\n' "$out"
-    return 0
+bh_stat_batch_into() {
+  local _out_var="$1"
+  shift || return 1
+  local _res=''
+  if [ -z "$BH_STAT_STYLE" ] || [ "$BH_STAT_STYLE" = 'gnu' ]; then
+    if _res=$(stat -c '%u %a' -- "$@" 2>/dev/null); then
+      BH_STAT_STYLE='gnu'
+      printf -v "$_out_var" '%s' "$_res"
+      return 0
+    fi
+    [ "$BH_STAT_STYLE" != 'gnu' ] || return 1
   fi
-  if out=$(stat -f '%u %Lp' -- "$p" 2>/dev/null); then
-    printf '%s\n' "$out"
+  if _res=$(stat -f '%u %Lp' -- "$@" 2>/dev/null); then
+    BH_STAT_STYLE='bsd'
+    printf -v "$_out_var" '%s' "$_res"
     return 0
   fi
   return 1
 }
 
-bh_check_node() {
-  local p="${1:-}"
-  local kind="${2:-file}"
-  local strict_priv="${3:-no}"
-  local st='' uid='' perm=''
-  local re_num='^[0-9]+$'
-  local re_oct='^[0-7]{3,4}$'
+bh_check_batch() {
+  local _spec='' _kind='' _rest='' _strict='' _p='' _parent=''
+  local _paths=() _stricts=()
+  local _stat_out='' _line='' _idx=0 _uid='' _perm=''
+  local _re_num='^[0-9]+$'
+  local _re_oct='^[0-7]{3,4}$'
 
-  local parent="${p%/*}"
-  while [ -n "$parent" ]; do
-    [ ! -L "$parent" ] || return 1
-    parent="${parent%/*}"
+  for _spec in "$@"; do
+    _kind="${_spec%%:*}"
+    _rest="${_spec#*:}"
+    _strict="${_rest%%:*}"
+    _p="${_rest#*:}"
+
+    [ -n "$_p" ] && [ ! -L "$_p" ] || return 1
+    _parent="${_p%/*}"
+    while [ -n "$_parent" ]; do
+      [ ! -L "$_parent" ] || return 1
+      _parent="${_parent%/*}"
+    done
+    if [ "$_kind" = 'dir' ]; then
+      [ -d "$_p" ] || return 1
+    else
+      [ -f "$_p" ] && [ ! -d "$_p" ] || return 1
+    fi
+    _paths+=( "$_p" )
+    _stricts+=( "$_strict" )
   done
-  [ -n "$p" ] && [ ! -L "$p" ] || return 1
-  if [ "$kind" = 'dir' ]; then
-    [ -d "$p" ] || return 1
-  else
-    [ -f "$p" ] && [ ! -d "$p" ] || return 1
-  fi
-  st=$(bh_stat_uid_mode "$p") || return 1
-  uid="${st%% *}"
-  perm="${st##* }"
-  [[ "$uid" =~ $re_num ]] && [[ "$perm" =~ $re_oct ]] || return 1
-  [ "$uid" = '0' ] || return 1
-  if [ "$strict_priv" = 'yes' ]; then
-    [ $(( 8#$perm & 077 )) -eq 0 ] || return 1
-  else
-    [ $(( 8#$perm & 022 )) -eq 0 ] || return 1
-  fi
+  [ "${#_paths[@]}" -gt 0 ] || return 0
+  bh_stat_batch_into _stat_out "${_paths[@]}" || return 1
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    [ "$_idx" -lt "${#_paths[@]}" ] || return 1
+    _uid="${_line%% *}"
+    _perm="${_line##* }"
+    [[ "$_uid" =~ $_re_num ]] && [[ "$_perm" =~ $_re_oct ]] || return 1
+    [ "$_uid" = '0' ] || return 1
+    if [ "${_stricts[$_idx]}" = 'yes' ]; then
+      [ $(( 8#$_perm & 077 )) -eq 0 ] || return 1
+    else
+      [ $(( 8#$_perm & 022 )) -eq 0 ] || return 1
+    fi
+    _idx=$(( _idx + 1 ))
+  done <<EOF_BH_STAT
+$_stat_out
+EOF_BH_STAT
+  [ "$_idx" -eq "${#_paths[@]}" ]
+}
+
+bh_kv_read_into() {
+  local LC_ALL=C || return 1
+  local _f="${1:-}"
+  local _out_var="${2:-}"
+  local _want='# AIRGOSBX_KV_V1 schema=sub_config version=1'
+  local _line='' _lineno=0 _k='' _v='' _seen='|' _buf=''
+  local _re_k='^[a-z][a-z0-9_.]*$'
+
+  [ -f "$_f" ] && [ ! -L "$_f" ] && [ -r "$_f" ] || return 1
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    _lineno=$(( _lineno + 1 ))
+    if [ "$_lineno" -eq 1 ]; then
+      [ "$_line" = "$_want" ] || return 1
+      continue
+    fi
+    [ -n "$_line" ] || return 1
+    [[ "$_line" != *[[:cntrl:]]* ]] || return 1
+    case "$_line" in
+      *=*)
+        _k="${_line%%=*}"
+        _v="${_line#*=}"
+        ;;
+      *) return 1 ;;
+    esac
+    [[ "$_k" =~ $_re_k ]] || return 1
+    case "$_seen" in
+      *"|${_k}|"*) return 1 ;;
+    esac
+    _seen="${_seen}${_k}|"
+    _buf="${_buf}${_k}=${_v}"$'\n'
+  done < "$_f"
+  [ "$_lineno" -ge 1 ] || return 1
+  printf -v "$_out_var" '%s' "$_buf"
   return 0
 }
 
-bh_kv_read() {
-  local f="${1:-}"
-  [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ] || return 1
-  LC_ALL=C awk '
-    BEGIN { want = "# AIRGOSBX_KV_V1 schema=sub_config version=1"; ok = 0 }
-    NR == 1 { if ($0 != want) exit 1; ok = 1; next }
-    {
-      if ($0 == "" || $0 ~ /[[:cntrl:]]/) exit 1
-      eq = index($0, "=")
-      if (eq <= 1) exit 1
-      k = substr($0, 1, eq - 1)
-      v = substr($0, eq + 1)
-      if (k !~ /^[a-z][a-z0-9_.]*$/) exit 1
-      if (k in seen) exit 1
-      seen[k] = 1
-      print k "=" v
-    }
-    END { if (!ok) exit 1 }
-  ' "$f"
+bh_check_exact_open_httpd_conf() {
+  local _f="${1:-}" _exp_l1="${2:-}"
+  local _l1='' _l2='' _l3='' _l4=''
+  {
+    IFS= read -r _l1 || return 1
+    IFS= read -r _l2 || return 1
+    IFS= read -r _l3 || return 1
+    if IFS= read -r _l4 || [ -n "$_l4" ]; then return 1; fi
+  } < "$_f"
+  [ "$_l1" = "$_exp_l1" ] && [ "$_l2" = 'A:127.0.0.1' ] && [ "$_l3" = 'D:*' ]
 }
 
 # 1. Fail closed whenever pending.kv exists
@@ -832,19 +988,26 @@ if [ ! -x "$HTTPD_BIN" ] || [ -d "$HTTPD_BIN" ]; then
   bh_fail "httpd binary missing or not executable: ${HTTPD_BIN}"
 fi
 
-# 3. Verify private sub/ files & strict docroot isolation (zero symlinks!)
-bh_check_node "$SUB_DIR" dir yes || bh_fail "unsafe sub dir: ${SUB_DIR}"
-bh_check_node "${SUB_DIR}/config.kv" file yes || bh_fail "missing or unsafe config.kv"
-bh_check_node "${SUB_DIR}/httpd.conf" file yes || bh_fail "missing or unsafe httpd.conf"
-bh_check_node "${SUB_DIR}/gateway.sh" file yes || bh_fail "missing or unsafe gateway.sh"
+# 3. Verify private sub/ files & strict docroot isolation in one batched stat (zero symlinks!)
+bh_check_batch \
+  "dir:yes:${SUB_DIR}" \
+  "file:yes:${SUB_DIR}/config.kv" \
+  "file:yes:${SUB_DIR}/httpd.conf" \
+  "file:yes:${SUB_DIR}/gateway.sh" \
+  "dir:no:${WEBSBX_DIR}" \
+  "file:no:${WEBSBX_DIR}/.airgosbx-subscription" \
+  "file:no:${WEBSBX_DIR}/index.html" \
+  "dir:no:${WEBSBX_DIR}/cgi-bin" \
+  "file:no:${WEBSBX_DIR}/cgi-bin/sub" \
+  || bh_fail "unsafe or missing subscription state/docroot files"
 [ -x "${SUB_DIR}/gateway.sh" ] || bh_fail "gateway.sh is not executable"
-bh_check_node "$WEBSBX_DIR" dir no || bh_fail "unsafe docroot: ${WEBSBX_DIR}"
+[ -x "${WEBSBX_DIR}/cgi-bin/sub" ] || bh_fail "cgi-bin/sub not executable"
 
 links=$(LC_ALL=C find "$WEBSBX_DIR" "$SUB_DIR" -type l 2>/dev/null) || bh_fail "cannot inspect subscription directories"
 [ -z "$links" ] || bh_fail "symlink detected in subscription directories"
 
 cfg_dump=''
-cfg_dump=$(bh_kv_read "${SUB_DIR}/config.kv") || bh_fail "corrupt ${SUB_DIR}/config.kv"
+bh_kv_read_into "${SUB_DIR}/config.kv" cfg_dump || bh_fail "corrupt ${SUB_DIR}/config.kv"
 
 cfg_token=''
 cfg_port=''
@@ -920,8 +1083,7 @@ case "${cfg_auth_mode}:${cfg_format}:${cfg_cipher_suite}" in
     ;;
 esac
 
-# 4. Verify docroot ownership marker, allowlisted top-level entries, httpd.conf & payload digests
-bh_check_node "${WEBSBX_DIR}/.airgosbx-subscription" file no || bh_fail "missing .airgosbx-subscription"
+# 4. Verify docroot ownership marker, allowlisted entries, httpd.conf, token dir & auth store
 ml1=''
 ml2=''
 {
@@ -932,10 +1094,6 @@ if [ "$ml1" != 'AIRGOSBX_SUBSCRIPTION_V2' ] || [ "$ml2" != "generation=${cfg_gen
   bh_fail "docroot generation mismatch"
 fi
 
-bh_check_node "${WEBSBX_DIR}/index.html" file no || bh_fail "missing index.html"
-bh_check_node "${WEBSBX_DIR}/cgi-bin" dir no || bh_fail "missing cgi-bin"
-bh_check_node "${WEBSBX_DIR}/cgi-bin/sub" file no || bh_fail "missing cgi-bin/sub"
-[ -x "${WEBSBX_DIR}/cgi-bin/sub" ] || bh_fail "cgi-bin/sub not executable"
 for entry in "${WEBSBX_DIR}/cgi-bin"/* "${WEBSBX_DIR}/cgi-bin"/.[!.]* "${WEBSBX_DIR}/cgi-bin"/..?*; do
   [ ! -e "$entry" ] || [ "${entry##*/}" = sub ] || bh_fail "unexpected CGI entry"
 done
@@ -953,9 +1111,32 @@ done
 [ "$tok_count" -eq 1 ] || bh_fail "token directory absent in docroot"
 
 tok_dir="${WEBSBX_DIR}/${cfg_token}"
-bh_check_node "$tok_dir" dir no || bh_fail "unsafe token dir"
-bh_check_node "${tok_dir}/jhsub.txt" file no || bh_fail "missing jhsub.txt"
-bh_check_node "${tok_dir}/httpd.conf" file no || bh_fail "missing token httpd.conf"
+pdir="${SUB_DIR}/plain/${cfg_token}"
+batch_nodes=(
+  "dir:no:${tok_dir}"
+  "file:no:${tok_dir}/jhsub.txt"
+  "file:no:${tok_dir}/httpd.conf"
+)
+if [ "$cfg_has_clmi" = 'yes' ]; then
+  batch_nodes+=( "file:no:${tok_dir}/clmi.yaml" )
+fi
+if [ "$cfg_auth_mode" = 'yes' ]; then
+  batch_nodes+=(
+    "file:yes:${SECRETS_DIR}/sub.pass"
+    "dir:yes:${pdir}"
+    "file:yes:${pdir}/.complete"
+    "file:yes:${pdir}/password.sha256"
+    "file:yes:${pdir}/jhsub.txt"
+    "file:yes:${pdir}/jhsub.txt.sha256"
+  )
+  if [ "$cfg_has_clmi" = 'yes' ]; then
+    batch_nodes+=(
+      "file:yes:${pdir}/clmi.yaml"
+      "file:yes:${pdir}/clmi.yaml.sha256"
+    )
+  fi
+fi
+bh_check_batch "${batch_nodes[@]}" || bh_fail "unsafe or missing token/auth subscription files"
 
 for ent in "${tok_dir}"/* "${tok_dir}"/.[!.]* "${tok_dir}"/..?*; do
   [ -e "$ent" ] || [ -L "$ent" ] || continue
@@ -969,21 +1150,18 @@ for ent in "${tok_dir}"/* "${tok_dir}"/.[!.]* "${tok_dir}"/..?*; do
   esac
 done
 
-h1=''
-IFS= read -r h1 < "${SUB_DIR}/httpd.conf" || true
-[ "$h1" = "$exp_marker" ] || bh_fail "httpd.conf marker mismatch (closed or drifted)"
-cmp -s -- "${SUB_DIR}/httpd.conf" "${tok_dir}/httpd.conf" || bh_fail "token httpd.conf drift"
-printf '%s\nA:127.0.0.1\nD:*\n' "$exp_marker" | cmp -s -- - "${SUB_DIR}/httpd.conf" || bh_fail "unexpected httpd policy"
+bh_check_exact_open_httpd_conf "${SUB_DIR}/httpd.conf" "$exp_marker" \
+  && bh_check_exact_open_httpd_conf "${tok_dir}/httpd.conf" "$exp_marker" \
+  || bh_fail "httpd.conf marker mismatch, closed, or drifted"
 
 cur_jh_sha=''
-cur_jh_sha=$(bh_sha256_file "${tok_dir}/jhsub.txt") || bh_fail "cannot hash jhsub.txt"
+bh_sha256_file_into "${tok_dir}/jhsub.txt" cur_jh_sha || bh_fail "cannot hash jhsub.txt"
 [ "$cur_jh_sha" = "$cfg_jh_sha" ] || bh_fail "jhsub.txt digest mismatch"
 
 if [ "$cfg_has_clmi" = 'yes' ]; then
   [[ "$cfg_clmi_sha" =~ $re_sha ]] || bh_fail "invalid clmi_sha256"
-  bh_check_node "${tok_dir}/clmi.yaml" file no || bh_fail "missing clmi.yaml"
   cur_clmi_sha=''
-  cur_clmi_sha=$(bh_sha256_file "${tok_dir}/clmi.yaml") || bh_fail "cannot hash clmi.yaml"
+  bh_sha256_file_into "${tok_dir}/clmi.yaml" cur_clmi_sha || bh_fail "cannot hash clmi.yaml"
   [ "$cur_clmi_sha" = "$cfg_clmi_sha" ] || bh_fail "clmi.yaml digest mismatch"
 else
   [ ! -e "${tok_dir}/clmi.yaml" ] || bh_fail "stale clmi.yaml present"
@@ -991,36 +1169,33 @@ fi
 
 # 5. Verify auth secrets & plain store parity
 if [ "$cfg_auth_mode" = 'yes' ]; then
-  bh_check_node "${SECRETS_DIR}/sub.pass" file yes || bh_fail "missing or unsafe secrets/sub.pass"
   cur_pass=''
   IFS= read -r cur_pass < "${SECRETS_DIR}/sub.pass" || true
   cur_pass="${cur_pass%$'\r'}"
   [[ "$cur_pass" =~ $re_pass ]] && [ "$cur_pass" != "$cfg_token" ] || bh_fail "invalid secrets/sub.pass"
   cur_auth_sha=''
-  cur_auth_sha=$(bh_sha256_file "${SECRETS_DIR}/sub.pass") || bh_fail "cannot hash password"
+  bh_sha256_file_into "${SECRETS_DIR}/sub.pass" cur_auth_sha || bh_fail "cannot hash password"
   [ "$cur_auth_sha" = "$cfg_auth_sha" ] || bh_fail "secrets/sub.pass digest mismatch"
 
-  pdir="${SUB_DIR}/plain/${cfg_token}"
-  bh_check_node "$pdir" dir yes || bh_fail "missing plain store dir"
-  bh_check_node "${pdir}/.complete" file yes || bh_fail "missing plain .complete"
   comp=''
   IFS= read -r comp < "${pdir}/.complete" || true
   [ "$comp" = "AIRGOSBX_SUBSCRIPTION_PLAIN_V2 generation=${cfg_gen}" ] || bh_fail "plain store generation mismatch"
-  bh_check_node "${pdir}/password.sha256" file yes || bh_fail "missing plain password.sha256"
   psha=''
   IFS= read -r psha < "${pdir}/password.sha256" || true
   [ "$psha" = "$cfg_auth_sha" ] || bh_fail "plain password.sha256 mismatch"
-  bh_check_node "${pdir}/jhsub.txt" file yes || bh_fail "missing plain jhsub.txt"
   cur_pj=''
-  cur_pj=$(bh_sha256_file "${pdir}/jhsub.txt") || bh_fail "cannot hash plain jhsub.txt"
+  bh_sha256_file_into "${pdir}/jhsub.txt" cur_pj || bh_fail "cannot hash plain jhsub.txt"
   [ "$cur_pj" = "$cfg_jh_plain_sha" ] || bh_fail "plain jhsub.txt digest mismatch"
-  bh_check_node "${pdir}/jhsub.txt.sha256" file yes && [ "$(cat "${pdir}/jhsub.txt.sha256")" = "$cur_pj" ] || bh_fail "plain jhsub.txt metadata mismatch"
+  rec_pj=''
+  IFS= read -r rec_pj < "${pdir}/jhsub.txt.sha256" || true
+  [ "$rec_pj" = "$cur_pj" ] || bh_fail "plain jhsub.txt metadata mismatch"
   if [ "$cfg_has_clmi" = 'yes' ]; then
-    bh_check_node "${pdir}/clmi.yaml" file yes || bh_fail "missing plain clmi.yaml"
     cur_pc=''
-    cur_pc=$(bh_sha256_file "${pdir}/clmi.yaml") || bh_fail "cannot hash plain clmi.yaml"
+    bh_sha256_file_into "${pdir}/clmi.yaml" cur_pc || bh_fail "cannot hash plain clmi.yaml"
     [ "$cur_pc" = "$cfg_clmi_plain_sha" ] || bh_fail "plain clmi.yaml digest mismatch"
-    bh_check_node "${pdir}/clmi.yaml.sha256" file yes && [ "$(cat "${pdir}/clmi.yaml.sha256")" = "$cur_pc" ] || bh_fail "plain clmi.yaml metadata mismatch"
+    rec_pc=''
+    IFS= read -r rec_pc < "${pdir}/clmi.yaml.sha256" || true
+    [ "$rec_pc" = "$cur_pc" ] || bh_fail "plain clmi.yaml metadata mismatch"
   fi
 else
   if [ -e "${SECRETS_DIR}/sub.pass" ] || [ -L "${SECRETS_DIR}/sub.pass" ]; then
@@ -1037,7 +1212,7 @@ unset cur_pass
 [ ! -e "${SUB_DIR}/pending.kv" ] && [ ! -L "${SUB_DIR}/pending.kv" ] || bh_fail "subscription update pending"
 if [ "${1:-}" = --boot ]; then
   pid_dir="${SUB_DIR%/*}/run/pids"
-  bh_check_node "$pid_dir" dir yes || bh_fail "unsafe PID directory"
+  bh_check_batch "dir:yes:${pid_dir}" || bh_fail "unsafe PID directory"
   pid_file="${pid_dir}/sub_httpd.pid"
   [ ! -L "$pid_file" ] && [ ! -d "$pid_file" ] || bh_fail "unsafe PID file"
   if [ -f "$pid_file" ]; then

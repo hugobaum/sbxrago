@@ -280,16 +280,17 @@ jobs:
           for file in tests/unit/*.bats; do
             [[ -f "$file" ]] || exit 1
             case "${file##*/}" in
-              p1_core_spec.bats|p2_sys.bats|p2_update.bats) engines="mawk busybox" ;; # GNU and BusyBox tools
-              p2_deploy_e2e.bats|p2_xray_secrets.bats)     engines="mawk" ;;
-              p3_certs_upgrades.bats|p3_host_policies.bats) engines="gawk" ;;
-              p3_init_and_golden.bats|p3_protocols_dualcore.bats) engines="busybox" ;;
+              p1_core_spec.bats|p2_update.bats) engines="gawk busybox" ;; # GNU and BusyBox tools
+              p2_sys.bats)                      engines="mawk busybox" ;; # GNU and BusyBox tools
+              p2_deploy_e2e.bats|p2_xray_secrets.bats) engines="mawk" ;;
+              p3_certs_upgrades.bats|p3_host_policies.bats|p3_protocols_dualcore.bats) engines="gawk" ;;
+              p3_init_and_golden.bats)         engines="busybox" ;; # OpenRC/noinit & golden parity on Alpine
               p4_secondary_and_warp_argo.bats) engines="mawk busybox" ;; # URI/b64/od GNU & BusyBox parity
               p4_caddy_and_mita.bats)          engines="gawk" ;;
               p5_subscription.bats)            engines="mawk busybox" ;; # OpenSSL/stat/od/CGI GNU & BusyBox parity
-              p5_export_unified.bats)          engines="gawk busybox" ;; # Unified Mihomo YAML/export/refresh GNU & BusyBox parity
+              p5_export_unified.bats)          engines="gawk" ;; # Unified Mihomo YAML/export/refresh (full runs 3-AWK)
               p5_diag_and_daily.bats)          engines="gawk busybox" ;; # Diagnostics/stats/PQC/Doctor GNU & BusyBox parity
-              p5_tui.bats)                     engines="mawk busybox" ;; # Lightweight pure-Bash TUI GNU & BusyBox parity
+              p5_tui.bats)                     engines="mawk" ;; # Lightweight pure-Bash TUI
               *) engines="mawk gawk busybox" ;;
             esac
             if [[ "$BATS_SCOPE" == full || " $engines " == *" $AWK_ENGINE "* ]]; then

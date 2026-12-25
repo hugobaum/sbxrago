@@ -107,25 +107,34 @@ _agsbx_fs_probe_stat_style() {
   return 1
 }
 
-# Prints "<uid> <octal_perm>" without following symlinks
-agsbx_fs_stat_uid_mode() {
-  local target="${1:-}"
-  local out
-  [ -n "$target" ] || return 1
+# Internal *_into helper populates $2 in caller scope so _AGSBX_STAT_STYLE caches in parent shell.
+_agsbx_fs_stat_uid_mode_into() {
+  local _fs_target="${1:-}"
+  local _fs_out=''
+  [ -n "$_fs_target" ] || return 1
   _agsbx_fs_probe_stat_style || return 1
   if [ "$_AGSBX_STAT_STYLE" = 'gnu' ]; then
-    out=$(stat -c '%u %a' -- "$target" 2>/dev/null) || return 1
+    _fs_out=$(stat -c '%u %a' -- "$_fs_target" 2>/dev/null) || return 1
   else
-    out=$(stat -f '%u %Lp' -- "$target" 2>/dev/null) || return 1
+    _fs_out=$(stat -f '%u %Lp' -- "$_fs_target" 2>/dev/null) || return 1
   fi
-  printf '%s\n' "$out"
+  printf -v "$2" '%s' "$_fs_out"
+  return 0
 }
 
-# Strict ownership, non-symlink, type (file|dir), and no group/other write check (R3-24)
+# Prints "<uid> <octal_perm>" without following symlinks
+agsbx_fs_stat_uid_mode() {
+  local _fs_val=''
+  _agsbx_fs_stat_uid_mode_into "${1:-}" _fs_val || return 1
+  printf '%s\n' "$_fs_val"
+}
+
+# Strict ownership, non-symlink, type (file|dir), no group/other write, and optional exact octal mode (R3-24)
 agsbx_fs_check_owner_and_mode() {
   local target="${1:-}"
   local expected_type="${2:-file}"
   local required_uid="${3:-0}"
+  local required_mode="${4:-}"
   local stat_out uid perm
   local re_uid='^[0-9]+$'
   local re_perm='^[0-7]{3,4}$'
@@ -145,13 +154,17 @@ agsbx_fs_check_owner_and_mode() {
       ;;
   esac
 
-  stat_out=$(agsbx_fs_stat_uid_mode "$target") || return 1
+  _agsbx_fs_stat_uid_mode_into "$target" stat_out || return 1
   uid="${stat_out%% *}"
   perm="${stat_out##* }"
   [[ "$uid" =~ $re_uid ]] || return 1
   [[ "$perm" =~ $re_perm ]] || return 1
   [ "$uid" = "$required_uid" ] || return 1
   [ $(( 8#$perm & 022 )) -eq 0 ] || return 1
+  if [ -n "$required_mode" ]; then
+    [[ "$required_mode" =~ $re_perm ]] || return 1
+    [ $(( 8#$perm )) -eq $(( 8#$required_mode )) ] || return 1
+  fi
   return 0
 }
 
@@ -250,23 +263,30 @@ agsbx_fs_atomic_write_file() {
   return 0
 }
 
-# Single-file lowercase SHA-256 hash
-agsbx_fs_sha256_file() {
-  local file="${1:-}"
-  local raw hash
-  local re_sha='^[0-9a-f]{64}$'
+_agsbx_fs_sha256_file_into() {
+  local _fs_file="${1:-}"
+  local _fs_raw='' _fs_hash=''
+  local _fs_re_sha='^[0-9a-f]{64}$'
 
-  [ -n "$file" ] && [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 1
+  [ -n "$_fs_file" ] && [ -f "$_fs_file" ] && [ ! -L "$_fs_file" ] && [ -r "$_fs_file" ] || return 1
   if command -v sha256sum >/dev/null 2>&1; then
-    raw=$(sha256sum -- "$file" 2>/dev/null) || return 1
+    _fs_raw=$(sha256sum -- "$_fs_file" 2>/dev/null) || return 1
   elif command -v shasum >/dev/null 2>&1; then
-    raw=$(shasum -a 256 -- "$file" 2>/dev/null) || return 1
+    _fs_raw=$(shasum -a 256 -- "$_fs_file" 2>/dev/null) || return 1
   else
     return 1
   fi
-  hash=$(agsbx_to_lower "${raw%%[[:space:]]*}")
-  [[ "$hash" =~ $re_sha ]] || return 1
-  printf '%s\n' "$hash"
+  _agsbx_to_lower_into "${_fs_raw%%[[:space:]]*}" _fs_hash
+  [[ "$_fs_hash" =~ $_fs_re_sha ]] || return 1
+  printf -v "$2" '%s' "$_fs_hash"
+  return 0
+}
+
+# Single-file lowercase SHA-256 hash
+agsbx_fs_sha256_file() {
+  local _fs_val=''
+  _agsbx_fs_sha256_file_into "${1:-}" _fs_val || return 1
+  printf '%s\n' "$_fs_val"
 }
 
 agsbx_fs_safe_remove_file() {

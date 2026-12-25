@@ -156,7 +156,7 @@ agsbx_core_derive_required() {
   case "$argo_enabled" in yes|no) ;; *) return 1 ;; esac
 
   for p in $selected_protos; do
-    resolved=$(agsbx_proto_resolve_core "$p" "$selected_protos") || return 1
+    _agsbx_proto_resolve_core_into "$p" "$selected_protos" resolved || return 1
     case "$resolved" in
       xray)    need_xr=1 ;;
       singbox) need_sb=1 ;;

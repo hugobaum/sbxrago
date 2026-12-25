@@ -114,11 +114,13 @@ _agsbx_opt_init_known_keys() {
 }
 
 agsbx_opt_is_known_key() {
+  local LC_ALL=C
   local _opt_k="${1:-}"
-  local _opt_re='^[A-Za-z][A-Za-z0-9_]*$'
   local _opt_flag
-  _agsbx_opt_init_known_keys
-  [[ "$_opt_k" =~ $_opt_re ]] || return 1
+  [ "$_AGSBX_OPT_KNOWN_BUILT" -eq 1 ] || _agsbx_opt_init_known_keys
+  case "$_opt_k" in
+    ''|[0-9_]*|*[!A-Za-z0-9_]*) return 1 ;;
+  esac
   _opt_flag="_AGSBX_OPT_KNOWN__${_opt_k}"
   [ "${!_opt_flag:-}" = '1' ]
 }
@@ -206,22 +208,57 @@ EOF_OPT_ALL
   return 0
 }
 
-# Tri-state query: prints "unset", "empty", or "value"
-agsbx_opt_state() {
+# Internal *_into helpers avoid per-key subshells in spec hot paths.
+# The last argument must always be a literal caller-local variable name.
+_agsbx_opt_state_into() {
   local _opt_k="${1:-}"
   local _opt_svar _opt_vvar
   agsbx_opt_is_known_key "$_opt_k" || return 1
   _opt_svar="_AGSBX_RAW_SET__${_opt_k}"
   if [ "${!_opt_svar:-}" != '1' ]; then
-    printf 'unset\n'
+    printf -v "$2" '%s' 'unset'
     return 0
   fi
   _opt_vvar="_AGSBX_RAW_VAL__${_opt_k}"
   if [ -z "${!_opt_vvar:-}" ]; then
-    printf 'empty\n'
+    printf -v "$2" '%s' 'empty'
   else
-    printf 'value\n'
+    printf -v "$2" '%s' 'value'
   fi
+  return 0
+}
+
+_agsbx_opt_get_into() {
+  local _opt_k="${1:-}"
+  local _opt_svar _opt_vvar
+  agsbx_opt_is_known_key "$_opt_k" || return 1
+  _opt_svar="_AGSBX_RAW_SET__${_opt_k}"
+  [ "${!_opt_svar:-}" = '1' ] || return 1
+  _opt_vvar="_AGSBX_RAW_VAL__${_opt_k}"
+  printf -v "$2" '%s' "${!_opt_vvar:-}"
+  return 0
+}
+
+# Sets $2 to exact raw value and returns 0 iff key is set and non-empty; else sets $2='' and returns 1
+_agsbx_opt_value_into() {
+  local _opt_k="${1:-}"
+  local _opt_svar _opt_vvar _opt_val
+  printf -v "$2" '%s' ''
+  agsbx_opt_is_known_key "$_opt_k" || return 1
+  _opt_svar="_AGSBX_RAW_SET__${_opt_k}"
+  [ "${!_opt_svar:-}" = '1' ] || return 1
+  _opt_vvar="_AGSBX_RAW_VAL__${_opt_k}"
+  _opt_val="${!_opt_vvar:-}"
+  [ -n "$_opt_val" ] || return 1
+  printf -v "$2" '%s' "$_opt_val"
+  return 0
+}
+
+# Tri-state query: prints "unset", "empty", or "value"
+agsbx_opt_state() {
+  local _opt_st=''
+  _agsbx_opt_state_into "${1:-}" _opt_st || return 1
+  printf '%s\n' "$_opt_st"
   return 0
 }
 
@@ -233,28 +270,19 @@ agsbx_opt_is_set() {
   [ "${!_opt_svar:-}" = '1' ]
 }
 
-# Prints exact value (without adding extra newline when callers need lossless string?
-# No: prints value + newline; returns 0 if set (even empty), 1 if unset)
+# Prints exact value + newline; returns 0 if set (even empty), 1 if unset
 agsbx_opt_get() {
-  local _opt_k="${1:-}"
-  local _opt_svar _opt_vvar
-  agsbx_opt_is_known_key "$_opt_k" || return 1
-  _opt_svar="_AGSBX_RAW_SET__${_opt_k}"
-  [ "${!_opt_svar:-}" = '1' ] || return 1
-  _opt_vvar="_AGSBX_RAW_VAL__${_opt_k}"
-  printf '%s\n' "${!_opt_vvar:-}"
+  local _opt_val=''
+  _agsbx_opt_get_into "${1:-}" _opt_val || return 1
+  printf '%s\n' "$_opt_val"
   return 0
 }
 
 # Prints exact raw bytes without trailing newline (for multiline values like xheaders64)
 agsbx_opt_get_raw() {
-  local _opt_k="${1:-}"
-  local _opt_svar _opt_vvar
-  agsbx_opt_is_known_key "$_opt_k" || return 1
-  _opt_svar="_AGSBX_RAW_SET__${_opt_k}"
-  [ "${!_opt_svar:-}" = '1' ] || return 1
-  _opt_vvar="_AGSBX_RAW_VAL__${_opt_k}"
-  printf '%s' "${!_opt_vvar:-}"
+  local _opt_val=''
+  _agsbx_opt_get_into "${1:-}" _opt_val || return 1
+  printf '%s' "$_opt_val"
   return 0
 }
 

@@ -5,12 +5,34 @@ _AGSBX_MOD_LIB_ENCODE_LOADED=1
 
 _AGSBX_BASE64_DEC_FLAG=''
 
+_agsbx_to_lower_into() {
+  local LC_ALL=C
+  local _enc_s="${1:-}"
+  case "$_enc_s" in
+    *[A-Z]*)
+      _enc_s=$(printf '%sx' "$_enc_s" | LC_ALL=C tr 'A-Z' 'a-z')
+      _enc_s="${_enc_s%x}"
+      ;;
+  esac
+  printf -v "$2" '%s' "$_enc_s"
+}
+
 agsbx_to_lower() {
-  printf '%s' "${1:-}" | LC_ALL=C tr 'A-Z' 'a-z'
+  local LC_ALL=C
+  local _enc_s="${1:-}"
+  case "$_enc_s" in
+    *[A-Z]*) printf '%s' "$_enc_s" | LC_ALL=C tr 'A-Z' 'a-z' ;;
+    *)       printf '%s' "$_enc_s" ;;
+  esac
 }
 
 agsbx_to_upper() {
-  printf '%s' "${1:-}" | LC_ALL=C tr 'a-z' 'A-Z'
+  local LC_ALL=C
+  local _enc_s="${1:-}"
+  case "$_enc_s" in
+    *[a-z]*) printf '%s' "$_enc_s" | LC_ALL=C tr 'a-z' 'A-Z' ;;
+    *)       printf '%s' "$_enc_s" ;;
+  esac
 }
 
 agsbx_is_hex() {
@@ -28,13 +50,15 @@ agsbx_str_has_ctrl() {
 
 # Tri-state NUL byte check on file: 0=YES (has NUL), 1=NO (clean), 2=ERR
 agsbx_file_has_nul() {
+  local LC_ALL=C || return 2
   local file="${1:-}"
   local count
   local re_num='^[0-9]+$'
   if [ -z "$file" ] || [ ! -f "$file" ] || [ -L "$file" ] || [ ! -r "$file" ]; then
     return 2
   fi
-  count=$(LC_ALL=C tr -d -c '\000' < "$file" | LC_ALL=C wc -c | LC_ALL=C tr -d ' \t\r\n') || return 2
+  count=$(LC_ALL=C tr -d -c '\000' < "$file" | LC_ALL=C wc -c) || return 2
+  count="${count//[[:space:]]/}"
   [[ "$count" =~ $re_num ]] || return 2
   if [ "$count" -gt 0 ]; then
     return 0
@@ -44,13 +68,33 @@ agsbx_file_has_nul() {
 
 # Tri-state CR byte check on file: 0=YES (has \r), 1=NO (clean), 2=ERR
 agsbx_file_has_cr() {
+  local LC_ALL=C || return 2
   local file="${1:-}"
   local count
   local re_num='^[0-9]+$'
   if [ -z "$file" ] || [ ! -f "$file" ] || [ -L "$file" ] || [ ! -r "$file" ]; then
     return 2
   fi
-  count=$(LC_ALL=C tr -d -c '\015' < "$file" | LC_ALL=C wc -c | LC_ALL=C tr -d ' \t\r\n') || return 2
+  count=$(LC_ALL=C tr -d -c '\015' < "$file" | LC_ALL=C wc -c) || return 2
+  count="${count//[[:space:]]/}"
+  [[ "$count" =~ $re_num ]] || return 2
+  if [ "$count" -gt 0 ]; then
+    return 0
+  fi
+  return 1
+}
+
+# Tri-state combined NUL or CR byte check on file: 0=YES (has NUL or \r), 1=NO (clean), 2=ERR
+agsbx_file_has_nul_or_cr() {
+  local LC_ALL=C || return 2
+  local file="${1:-}"
+  local count
+  local re_num='^[0-9]+$'
+  if [ -z "$file" ] || [ ! -f "$file" ] || [ -L "$file" ] || [ ! -r "$file" ]; then
+    return 2
+  fi
+  count=$(LC_ALL=C tr -d -c '\000\015' < "$file" | LC_ALL=C wc -c) || return 2
+  count="${count//[[:space:]]/}"
   [[ "$count" =~ $re_num ]] || return 2
   if [ "$count" -gt 0 ]; then
     return 0

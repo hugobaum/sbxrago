@@ -121,15 +121,15 @@ agsbx_kv_set() {
 }
 
 _agsbx_kv_get_into() {
-  local ns="${1:-}"
-  local key="${2:-}"
-  local enc val_var set_var
-  _agsbx_kv_valid_ns "$ns" || return 1
-  _agsbx_kv_encode_key_into "$key" enc || return 1
-  set_var="_AGSBX_KV_S_${ns}__${enc}"
-  [ "${!set_var:-}" = '1' ] || return 1
-  val_var="_AGSBX_KV_V_${ns}__${enc}"
-  printf -v "$3" '%s' "${!val_var:-}"
+  local _kv_ns="${1:-}"
+  local _kv_key="${2:-}"
+  local _kv_enc _kv_vvar _kv_svar
+  _agsbx_kv_valid_ns "$_kv_ns" || return 1
+  _agsbx_kv_encode_key_into "$_kv_key" _kv_enc || return 1
+  _kv_svar="_AGSBX_KV_S_${_kv_ns}__${_kv_enc}"
+  [ "${!_kv_svar:-}" = '1' ] || return 1
+  _kv_vvar="_AGSBX_KV_V_${_kv_ns}__${_kv_enc}"
+  printf -v "$3" '%s' "${!_kv_vvar:-}"
 }
 
 # Prints value (even empty string) and returns 0 if key exists; returns 1 if absent
@@ -212,19 +212,15 @@ agsbx_kv_load() {
   local stage_ns='AGSBX_INTERNAL_STAGE'
   local header_re='^# AIRGOSBX_KV_V1 schema=([a-z][a-z0-9_.-]*) version=([1-9][0-9]*)$'
   local line lineno=0 file_schema file_ver raw_key raw_val
-  local rc_nul rc_cr stage_keys enc val_var stage_val
+  local rc_nul stage_keys enc val_var stage_val
 
   _agsbx_kv_valid_ns "$ns" || return 1
   [ "$ns" != "$stage_ns" ] || return 1
   [ -n "$file" ] && [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 1
 
   rc_nul=0
-  agsbx_file_has_nul "$file" || rc_nul=$?
+  agsbx_file_has_nul_or_cr "$file" || rc_nul=$?
   [ "$rc_nul" -eq 1 ] || return 1
-
-  rc_cr=0
-  agsbx_file_has_cr "$file" || rc_cr=$?
-  [ "$rc_cr" -eq 1 ] || return 1
 
   agsbx_kv_clear "$stage_ns" || return 1
 
