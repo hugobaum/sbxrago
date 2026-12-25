@@ -10,6 +10,15 @@ on:
       - 'main'
       - 'hugobaum/dev2'
   workflow_dispatch:
+    inputs:
+      bats_scope:
+        description: 'Bats matrix scope (full = all 19 suites across all 3 AWK engines for S6.3 release gate)'
+        required: false
+        default: 'full'
+        type: choice
+        options:
+          - full
+          - daily
 
 permissions:
   contents: read
@@ -346,7 +355,7 @@ jobs:
         env:
           ARCHIVE_NAME: ${{ needs.reproducible-package.outputs.archive_name }}
           AWK_ENGINE: ${{ matrix.engine }}
-          BATS_SCOPE: ${{ (github.event_name == 'workflow_dispatch' || github.base_ref == 'main') && 'full' || 'daily' }}
+          BATS_SCOPE: ${{ (github.event_name == 'workflow_dispatch' && (inputs.bats_scope || 'full')) || (github.base_ref == 'main' && 'full') || 'daily' }}
         run: |
           # Distribute integration suites across the existing isolated runners.
           # JSON/SemVer, transaction recovery and unclassified suites run everywhere.
@@ -366,6 +375,7 @@ jobs:
               p5_diag_and_daily.bats)          engines="gawk busybox" ;; # Diagnostics/stats/PQC/Doctor GNU & BusyBox parity
               p5_tui.bats)                     engines="mawk" ;; # Lightweight pure-Bash TUI
               p6_gui_parity.bats)              engines="mawk busybox" ;; # GUI contract parity, Boundary 14 & 3-way equivalence (GNU & BusyBox)
+              p6_s63_release_gate.bats)        engines="mawk gawk busybox" ;; # S6.3 frozen bundle, dual-track & v1 isolation gate on all 3 AWK engines
               *) engines="mawk gawk busybox" ;;
             esac
             if [[ "$BATS_SCOPE" == full || " $engines " == *" $AWK_ENGINE "* ]]; then
@@ -426,3 +436,8 @@ jobs:
               bash /tmp/ext-bundle/main.sh schema --json > /tmp/ext-schema.json
               cmp -s /bundle/cli-schema.json /tmp/ext-schema.json
             ' dev2-bats "${suites[@]}"
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            printf -- '- **%s** (`scope=%s`, `suites=%s`): frozen candidate `SHA256SUMS.candidate` + Bats + out-of-repo bundle verification passed.\n' \
+              "${{ matrix.label }}" "$BATS_SCOPE" "${#suites[@]}" >> "$GITHUB_STEP_SUMMARY"
+          fi
