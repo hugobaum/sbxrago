@@ -287,6 +287,7 @@ jobs:
               p4_secondary_and_warp_argo.bats) engines="mawk busybox" ;; # URI/b64/od GNU & BusyBox parity
               p4_caddy_and_mita.bats)          engines="gawk" ;;
               p5_subscription.bats)            engines="mawk busybox" ;; # OpenSSL/stat/od/CGI GNU & BusyBox parity
+              p5_export_unified.bats)          engines="gawk busybox" ;; # Unified Mihomo YAML/export/refresh GNU & BusyBox parity
               *) engines="mawk gawk busybox" ;;
             esac
             if [[ "$BATS_SCOPE" == full || " $engines " == *" $AWK_ENGINE "* ]]; then

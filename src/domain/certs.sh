@@ -841,7 +841,7 @@ _agsbx_cert_apply_generation_tx() {
   local IFS=$' \t\n'
 
   local protos cores server_addr node_name p core rc=0
-  local need_xr='no' need_sb='no' has_sub='no'
+  local need_xr='no' need_sb='no' has_sub='no' has_clash='no' clmi_rc=0 sub_en='no'
   local new_gen prev_gen new_sha new_sni new_cert_p new_key_p created_gen created_gen_dir=''
   local stage_active stage_ext='' xr_render xr_validate xr_health sb_render sb_validate sb_health
   local snap_ok=1 cut_ok=1 retries max_retries retry_interval health_ok='no' health_rc=0
@@ -851,6 +851,7 @@ _agsbx_cert_apply_generation_tx() {
   cores=$(agsbx_kv_get "$deploy_ns" 'cores') || return 3
   server_addr=$(agsbx_kv_get "$deploy_ns" 'server_addr' 2>/dev/null) || server_addr='127.0.0.1'
   node_name=$(agsbx_kv_get "$deploy_ns" 'node_name' 2>/dev/null) || node_name='Airgosbx'
+  sub_en=$(agsbx_kv_get "$deploy_ns" 'sub_enabled' 2>/dev/null) || sub_en='no'
 
   new_gen=$(agsbx_kv_get "$cand_ns" 'generation') || return 3
   prev_gen=$(agsbx_kv_get "$cand_ns" 'previous_generation' 2>/dev/null) || prev_gen=''
@@ -953,6 +954,19 @@ _agsbx_cert_apply_generation_tx() {
       agsbx_cert_cleanup_generation "$created_gen_dir"
       return "$rc"
     }
+    if declare -F agsbx_export_render_clash_yaml >/dev/null 2>&1; then
+      clmi_rc=0
+      agsbx_export_render_clash_yaml "${AGSBX_TX_STAGING_DIR}/clmi.yaml" "$server_addr" "$node_name" "${AGSBX_DIR_SECRETS}" \
+        PLAN "$protos" "${AGSBX_FILE_STATE_PATHS}" "${AGSBX_DIR_CERTS}" "$stage_active" "$deploy_ns" "$stg_sb" \
+        "${AGSBX_FILE_STATE_MITA:-}" || clmi_rc=$?
+      if [ "$clmi_rc" -eq 0 ]; then
+        has_clash='yes'
+      elif [ "$clmi_rc" -ne "${AGSBX_EXPORT_CLASH_NONE:-10}" ]; then
+        agsbx_tx_abort 'cert_stage_clmi_failed' "$clmi_rc" || rc=$?
+        agsbx_cert_cleanup_generation "$created_gen_dir"
+        return "${rc:-$clmi_rc}"
+      fi
+    fi
   fi
 
   # Stage 3: Complete pre-cutover snapshot
@@ -977,6 +991,7 @@ _agsbx_cert_apply_generation_tx() {
   fi
   if [ "$has_sub" = 'yes' ]; then
     agsbx_tx_snapshot_file 'export_jh' "${AGSBX_DIR_EXPORT}/jh.txt" || snap_ok=0
+    agsbx_tx_snapshot_file 'export_clmi' "${AGSBX_DIR_EXPORT}/clmi.yaml" || snap_ok=0
   fi
   if [ "$snap_ok" -ne 1 ]; then
     agsbx_tx_abort 'cert_snapshot_incomplete' 1 || rc=$?
@@ -1004,6 +1019,9 @@ _agsbx_cert_apply_generation_tx() {
   fi
   if [ "$cut_ok" -eq 1 ] && [ "$has_sub" = 'yes' ]; then
     agsbx_tx_apply_file 'export_jh' "${AGSBX_TX_STAGING_DIR}/jh.txt" "${AGSBX_DIR_EXPORT}/jh.txt" 0600 || cut_ok=0
+    if [ "$cut_ok" -eq 1 ] && [ "$has_clash" = 'yes' ]; then
+      agsbx_tx_apply_file 'export_clmi' "${AGSBX_TX_STAGING_DIR}/clmi.yaml" "${AGSBX_DIR_EXPORT}/clmi.yaml" 0600 || cut_ok=0
+    fi
   fi
   if [ "$cut_ok" -eq 1 ] && [ "$need_sb" = 'yes' ]; then
     agsbx_tx_apply_service_action 'svc_singbox' 'singbox' 'restart' || cut_ok=0
@@ -1069,7 +1087,17 @@ _agsbx_cert_apply_generation_tx() {
     return "$rc"
   }
   agsbx_cert_prune_old_generations "${AGSBX_DIR_CERTS}" "$new_gen" "$prev_gen" || true
-  agsbx_tx_finalize
+  agsbx_tx_finalize || return $?
+
+  # S5.2: Keep live subscription consistent after committed certificate rotation/rollback
+  if [ "$sub_en" = 'yes' ] && declare -F agsbx_sub_republish_committed >/dev/null 2>&1; then
+    local cert_pub_clmi=''
+    if [ -f "${AGSBX_DIR_EXPORT}/clmi.yaml" ] && [ ! -L "${AGSBX_DIR_EXPORT}/clmi.yaml" ] && [ -s "${AGSBX_DIR_EXPORT}/clmi.yaml" ]; then
+      cert_pub_clmi="${AGSBX_DIR_EXPORT}/clmi.yaml"
+    fi
+    agsbx_sub_republish_committed "${AGSBX_DIR_EXPORT}/jh.txt" "$cert_pub_clmi" || return $?
+  fi
+  return 0
 }
 
 # --- 5. Public CLI Engine Entrypoint: `agsbx cert <status|reload|rotate|rollback>` ---
@@ -1187,6 +1215,22 @@ agsbx_engine_cert_run() {
   cur_key=$(agsbx_kv_get CERT_CUR 'key_path') || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
   cores=$(agsbx_kv_get CERT_DEP 'cores') || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
   protos=$(agsbx_kv_get CERT_DEP 'protocols') || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
+
+  # R3-05: Refuse mutating cert rotate/rollback if live subscription auth state is broken
+  if [ "$action" = 'rotate' ] || [ "$action" = 'rollback' ]; then
+    local cert_sub_en=''
+    cert_sub_en=$(agsbx_kv_get CERT_DEP 'sub_enabled' 2>/dev/null) || cert_sub_en='no'
+    if [ "$cert_sub_en" = 'yes' ] && declare -F agsbx_sub_verify_live_consistent >/dev/null 2>&1; then
+      if ! agsbx_sub_verify_live_consistent "${AGSBX_DIR_SUB:-}" "${AGSBX_DIR_SECRETS:-}" "${AGSBX_WEBSBX_DIR:-}" 'yes'; then
+        if declare -F agsbx_sub_close_public_entry >/dev/null 2>&1; then
+          agsbx_sub_close_public_entry "${AGSBX_DIR_SUB:-}" "${AGSBX_WEBSBX_DIR:-}" || true
+        fi
+        agsbx_log_err "subscription auth/state inconsistent; closed public entry and refusing cert ${action} (R3-05)"
+        [ "$we_lock" = 'yes' ] && agsbx_lock_release
+        return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+      fi
+    fi
+  fi
 
   case "$action" in
     reload)

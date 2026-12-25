@@ -407,9 +407,26 @@ EOF
   [ -f "${exp_dir}/jh.txt" ]
   cmp -s "${fake_root}/export/jh.txt" "${exp_dir}/jh.txt"
 
-  # Deferred clash format returns exit 6 cleanly
+  # S5.2 enabled: clash format renders valid Mihomo YAML for vlpt directly to stdout
   run env PATH="${MOCK_BIN}:${PATH}" AGSBX_ROOT="$fake_root" AGSBX_LOCK_FILE="$fake_lock" \
     "$fake_launcher" export --format=clash
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'mixed-port: 7890'* ]]
+  [[ "$output" == *'type: vless'* ]]
+  [[ "$output" == *'Tokyo Edge 01-vlpt'* ]]
+
+  # Explicit unloaded clash handler fails closed with exit 6 in isolated subshell
+  run env PATH="${MOCK_BIN}:${PATH}" AGSBX_ROOT="$fake_root" AGSBX_LOCK_FILE="$fake_lock" \
+    bash -c '
+      while IFS= read -r rel || [ -n "$rel" ]; do
+        case "$rel" in ""|"#"*) continue ;; esac
+        . "${1}/${rel}" || exit 99
+      done < "${1}/scripts/modules.list"
+      unset -f agsbx_export_render_clash_yaml
+      agsbx_paths_init "$2" || exit 99
+      AGSBX_LOCK_FILE="$3"
+      agsbx_export_files_run --format=clash
+    ' _ "$REPO_ROOT" "$fake_root" "$fake_lock"
   [ "$status" -eq 6 ]
 }
 

@@ -233,12 +233,10 @@ agsbx_argo_sync_temp_domain() {
     fi
   fi
 
-  # Re-render export/jh.txt from committed state so node links never carry stale trycloudflare domain (R3-19)
+  # Re-render export/jh.txt, export/clmi.yaml & republish subscription in one pass (R3-19 / S5.2)
   if declare -F agsbx_export_refresh_committed >/dev/null 2>&1; then
-    agsbx_export_refresh_committed || return $?
-  fi
-  # Optional P5 subscription publisher hook (auto-wired when P5 loads)
-  if declare -F agsbx_sub_refresh_after_argo_sync >/dev/null 2>&1; then
+    agsbx_export_refresh_committed 'refresh' || return $?
+  elif declare -F agsbx_sub_refresh_after_argo_sync >/dev/null 2>&1; then
     agsbx_sub_refresh_after_argo_sync "$new_dom" || return $?
   fi
   return 0

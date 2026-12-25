@@ -1159,7 +1159,40 @@ agsbx_core_mita_reload() {
   fi
 
   rm -f -- "$live_tmp"
-  agsbx_core_mita_health "$cfg_file"
+  agsbx_core_mita_health "$cfg_file" || return $?
+
+  # S5.2: Sync reloaded /users/0 credentials to secrets/mieru.kv & refresh traffic_pattern if updated
+  local rel_u='' rel_p='' cur_u='' cur_p='' cur_seed='' rel_raw=''
+  rel_raw=$(printf '%s\n' "$target_flat" | LC_ALL=C awk -F'\t' '$1 == "/users/0/name" && $2 == "string" { print $3; exit }')
+  [ -z "$rel_raw" ] || rel_u=$(agsbx_json_unescape_str "$rel_raw" 2>/dev/null) || rel_u=''
+  rel_raw=$(printf '%s\n' "$target_flat" | LC_ALL=C awk -F'\t' '$1 == "/users/0/password" && $2 == "string" { print $3; exit }')
+  [ -z "$rel_raw" ] || rel_p=$(agsbx_json_unescape_str "$rel_raw" 2>/dev/null) || rel_p=''
+  if [ -n "$rel_u" ] && [ -n "$rel_p" ] && [ -f "${AGSBX_FILE_SECRET_MIERU:-}" ] && [ ! -L "${AGSBX_FILE_SECRET_MIERU:-}" ]; then
+    if agsbx_core_mita_load_creds "${AGSBX_FILE_SECRET_MIERU}" MITA_REL_CRED 2>/dev/null; then
+      _agsbx_kv_get_into MITA_REL_CRED 'username' cur_u || cur_u=''
+      _agsbx_kv_get_into MITA_REL_CRED 'password' cur_p || cur_p=''
+      _agsbx_kv_get_into MITA_REL_CRED 'traffic_seed' cur_seed || cur_seed=''
+      if [ "$rel_u" != "$cur_u" ] || [ "$rel_p" != "$cur_p" ]; then
+        agsbx_kv_clear MITA_REL_WR || return 1
+        agsbx_kv_set MITA_REL_WR 'password' "$rel_p" || return 1
+        agsbx_kv_set MITA_REL_WR 'traffic_seed' "$cur_seed" || return 1
+        agsbx_kv_set MITA_REL_WR 'username' "$rel_u" || return 1
+        agsbx_kv_write "${AGSBX_FILE_SECRET_MIERU}" MITA_REL_WR 'mieru_credentials' 1 0600 || return 1
+      fi
+    fi
+  fi
+  if [ -f "${AGSBX_FILE_STATE_MITA:-}" ] && [ ! -L "${AGSBX_FILE_STATE_MITA:-}" ]; then
+    local live_pat='' cur_pat=''
+    if live_pat=$(agsbx_core_mita_export_traffic_pattern 2>/dev/null) \
+      && agsbx_kv_load "${AGSBX_FILE_STATE_MITA}" MITA_REL_ST 'mita_state' 1 2>/dev/null; then
+      _agsbx_kv_get_into MITA_REL_ST 'traffic_pattern' cur_pat || cur_pat=''
+      if [ -n "$live_pat" ] && [ "$live_pat" != "$cur_pat" ]; then
+        agsbx_kv_set MITA_REL_ST 'traffic_pattern' "$live_pat" || return 1
+        agsbx_kv_write "${AGSBX_FILE_STATE_MITA}" MITA_REL_ST 'mita_state' 1 0600 || return 1
+      fi
+    fi
+  fi
+  return 0
 }
 
 # --- 9. Managed Uninstall & Residue Cleanup (VPS-01, VPS-02) ---

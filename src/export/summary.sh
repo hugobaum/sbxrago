@@ -128,18 +128,27 @@ agsbx_summary_print_redacted() {
       fi
     fi
 
+    local dep_sub_en='no'
+    _agsbx_kv_get_into SUM_DEP 'sub_enabled' dep_sub_en || dep_sub_en='no'
     if [ -f "${AGSBX_FILE_SUB_CONFIG:-}" ] && [ ! -L "${AGSBX_FILE_SUB_CONFIG:-}" ]; then
       if agsbx_kv_load "${AGSBX_FILE_SUB_CONFIG}" SUM_SUB 'sub_config' 1 2>/dev/null; then
-        local s_auth='' s_fmt='' s_port='' s_state='' s_pend='no'
+        local s_auth='' s_fmt='' s_port='' s_state='' s_pend='no' s_clmi='no' s_cons='ok'
         _agsbx_kv_get_into SUM_SUB 'auth_mode' s_auth || s_auth='unknown'
         _agsbx_kv_get_into SUM_SUB 'format' s_fmt || s_fmt='unknown'
         _agsbx_kv_get_into SUM_SUB 'public_port' s_port || s_port='0'
         _agsbx_kv_get_into SUM_SUB 'public_state' s_state || s_state='unknown'
+        _agsbx_kv_get_into SUM_SUB 'has_clmi' s_clmi || s_clmi='no'
         if declare -F agsbx_sub_is_pending >/dev/null 2>&1 && agsbx_sub_is_pending; then
           s_pend='yes'
+        elif declare -F agsbx_sub_verify_live_consistent >/dev/null 2>&1 \
+          && ! agsbx_sub_verify_live_consistent "${AGSBX_DIR_SUB:-}" "${AGSBX_DIR_SECRETS:-}" "${AGSBX_WEBSBX_DIR:-}" 'yes' 2>/dev/null; then
+          s_cons='anomaly'
         fi
-        printf 'Subscription: enabled=yes auth_mode=%s format=%s port=%s state=%s pending=%s\n' \
-          "$s_auth" "$s_fmt" "$s_port" "$s_state" "$s_pend"
+        printf 'Subscription: enabled=yes auth_mode=%s format=%s port=%s state=%s pending=%s clmi=%s\n' \
+          "$s_auth" "$s_fmt" "$s_port" "$s_state" "$s_pend" "$s_clmi"
+        if [ "$s_cons" = 'anomaly' ]; then
+          agsbx_log_warn "subscription auth or consistency anomaly detected; public entry fail-closed (R3-05)"
+        fi
         insp_rc=0
         agsbx_svc_inspect 'sub_httpd' SUM_SUB_SVC 2>/dev/null || insp_rc=$?
         if [ "$insp_rc" -eq 0 ]; then
@@ -150,8 +159,19 @@ agsbx_summary_print_redacted() {
           main_pid='0'
         fi
         printf 'Service [sub_httpd]: state=%s pid=%s\n' "$active_st" "$main_pid"
+      else
+        printf 'Subscription: enabled=yes state=corrupt\n'
+        agsbx_log_warn "subscription config.kv is unreadable or corrupt; public entry fail-closed (R3-05)"
       fi
+    elif [ "$dep_sub_en" = 'yes' ]; then
+      printf 'Subscription: enabled=yes state=missing\n'
+      agsbx_log_warn "subscription is enabled in deployment.kv but sub/config.kv is missing (R3-05)"
     fi
+
+    local exp_jh_st='absent' exp_clmi_st='absent'
+    [ -f "${AGSBX_DIR_EXPORT:-}/jh.txt" ] && [ ! -L "${AGSBX_DIR_EXPORT:-}/jh.txt" ] && exp_jh_st='present'
+    [ -f "${AGSBX_DIR_EXPORT:-}/clmi.yaml" ] && [ ! -L "${AGSBX_DIR_EXPORT:-}/clmi.yaml" ] && exp_clmi_st='present'
+    printf 'Exports: jh.txt=%s clmi.yaml=%s\n' "$exp_jh_st" "$exp_clmi_st"
 
     if [ -f "${AGSBX_FILE_STATE_FIREWALL:-}" ] && [ ! -L "${AGSBX_FILE_STATE_FIREWALL:-}" ]; then
       if agsbx_kv_load "${AGSBX_FILE_STATE_FIREWALL}" SUM_FW 'firewall' 1 2>/dev/null; then

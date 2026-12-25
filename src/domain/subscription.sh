@@ -793,6 +793,12 @@ agsbx_sub_resolve_plan() {
 
   agsbx_kv_clear "$out_ns" || return 1
 
+  # R3-06: Refuse password rotation or mode change while sub/pending.kv is unresolved
+  if agsbx_sub_is_pending "${AGSBX_DIR_SUB:-}"; then
+    agsbx_log_err "subscription transition is pending (${AGSBX_FILE_SUB_PENDING}); refusing password/mode change until 'agsbx tx recover' completes (R3-06)"
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
   agsbx_sub_check_physical_isolation "${AGSBX_ROOT:?}" "${AGSBX_WEBSBX_DIR:?}" || return $?
 
   agsbx_sub_tree_is_owned "${AGSBX_WEBSBX_DIR}" || own_rc=$?
@@ -2064,7 +2070,11 @@ _agsbx_sub_republish_locked() {
     return 0
   fi
   agsbx_sub_check_physical_isolation "${AGSBX_ROOT:?}" "${AGSBX_WEBSBX_DIR:?}" || return 3
-  agsbx_sub_verify_live_consistent "${AGSBX_DIR_SUB}" "${AGSBX_DIR_SECRETS}" "${AGSBX_WEBSBX_DIR}" 'yes' || return $?
+  if ! agsbx_sub_verify_live_consistent "${AGSBX_DIR_SUB}" "${AGSBX_DIR_SECRETS}" "${AGSBX_WEBSBX_DIR}" 'yes'; then
+    agsbx_sub_close_public_entry "${AGSBX_DIR_SUB}" "${AGSBX_WEBSBX_DIR}" || true
+    agsbx_log_err "subscription auth/state inconsistent during republish; closed public entry fail-closed (R3-05)"
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
 
   agsbx_kv_load "${AGSBX_FILE_SUB_CONFIG}" SUB_REPUB_CFG 'sub_config' 1 || return 3
   _agsbx_kv_get_into SUB_REPUB_CFG 'auth_mode' mode || return 3

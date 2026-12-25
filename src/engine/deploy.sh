@@ -256,6 +256,7 @@ _agsbx_deploy_check_prewrite_types() {
     "${AGSBX_FILE_SUB_START}" \
     "${AGSBX_FILE_VERSION_KV}" \
     "${AGSBX_DIR_EXPORT}/jh.txt" \
+    "${AGSBX_DIR_EXPORT}/clmi.yaml" \
     "${AGSBX_DIR_EXPORT}/xdns-client.json" \
     "${AGSBX_DIR_EXPORT}/xicmp-client.json" \
     "${AGSBX_DIR_EXPORT}/xdrive-client.json"; do
@@ -535,6 +536,7 @@ agsbx_engine_deploy_run() {
   local need_argo_cron='no' remove_argo_cron='no' need_ufw_mieru='no'
   local sub_en='no' retire_sub='no' sub_tls_core='' sub_port='' sub_be_port=''
   local sub_auth_mode='' sub_format='' sub_cand_dir='' sub_staged='no'
+  local has_clash='no' stage_clmi='' clmi_rc=0
   local unit_sub_path='' prev_sub_active='not-found' sub_need_cron='no'
   local defer_jh='no'
   local eff_ipv_mode='' ip_rc=0 fw_rc=0 tune_rc=0
@@ -1495,10 +1497,23 @@ EOF_DEPLOY_CONFLICTS
       _agsbx_deploy_fail_abort 'stage_export_jh_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
       return "$rc"
     }
+    if declare -F agsbx_export_render_clash_yaml >/dev/null 2>&1; then
+      clmi_rc=0
+      agsbx_export_render_clash_yaml "${AGSBX_TX_STAGING_DIR}/clmi.yaml" "$server_addr" "$node_name" "$stage_sec" \
+        PLAN "$protos" "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" DEPLOY_STG_DEP "$stg_sb_cfg" \
+        "${AGSBX_FILE_STATE_MITA:-}" || clmi_rc=$?
+      if [ "$clmi_rc" -eq 0 ]; then
+        has_clash='yes'
+        stage_clmi="${AGSBX_TX_STAGING_DIR}/clmi.yaml"
+      elif [ "$clmi_rc" -ne "${AGSBX_EXPORT_CLASH_NONE:-10}" ]; then
+        _agsbx_deploy_fail_abort 'stage_export_clmi_failed' "$clmi_rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
+        return "${rc:-$clmi_rc}"
+      fi
+    fi
     if [ "$sub_en" = 'yes' ]; then
       # Step 1 of 4-Step Subscription State Machine: private candidate staging & isolated auth check (old sub stays online!)
       sub_cand_dir="${AGSBX_TX_STAGING_DIR}/sub_cand"
-      agsbx_sub_stage_and_verify_candidate "$sub_cand_dir" DEPLOY_SUB_PLAN "${AGSBX_TX_STAGING_DIR}/jh.txt" '' \
+      agsbx_sub_stage_and_verify_candidate "$sub_cand_dir" DEPLOY_SUB_PLAN "${AGSBX_TX_STAGING_DIR}/jh.txt" "$stage_clmi" \
         "$sub_port" "$sub_be_port" "$cert_sni" "$sub_tls_core" || {
         rc=$?
         _agsbx_deploy_fail_abort 'sub_step1_candidate_verify_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
@@ -1691,6 +1706,7 @@ EOF_DEPLOY_CONFLICTS
   agsbx_tx_snapshot_file 'state_deploy' "${AGSBX_FILE_STATE_DEPLOY}" || snap_ok=0
   agsbx_tx_snapshot_file 'meta_ver' "${AGSBX_FILE_VERSION_KV}" || snap_ok=0
   agsbx_tx_snapshot_file 'export_jh' "${AGSBX_DIR_EXPORT}/jh.txt" || snap_ok=0
+  agsbx_tx_snapshot_file 'export_clmi' "${AGSBX_DIR_EXPORT}/clmi.yaml" || snap_ok=0
   agsbx_tx_snapshot_file 'export_xdns' "${AGSBX_DIR_EXPORT}/xdns-client.json" || snap_ok=0
   agsbx_tx_snapshot_file 'export_xicmp' "${AGSBX_DIR_EXPORT}/xicmp-client.json" || snap_ok=0
   agsbx_tx_snapshot_file 'export_xdrive' "${AGSBX_DIR_EXPORT}/xdrive-client.json" || snap_ok=0
@@ -2063,12 +2079,23 @@ EOF_DEPLOY_CONFLICTS
     agsbx_tx_remove_file 'state_argo' "${AGSBX_FILE_STATE_ARGO}" || cut_ok=0
   fi
 
-  # Step 4F: Render deferred jh.txt (now that real certs, Mieru traffic-pattern, and Argo domain exist) & apply state/exports
+  # Step 4F: Render deferred jh.txt & clmi.yaml (now that real certs, Mieru traffic-pattern, and Argo domain exist) & apply state/exports
   if [ "$cut_ok" -eq 1 ] && [ "$has_sub_uri" = 'yes' ] && [ "$defer_jh" = 'yes' ]; then
     local stg_sb_b=''
     [ "$need_singbox" = 'yes' ] && stg_sb_b="${AGSBX_DIR_CONFIG}/sing-box.json"
     agsbx_export_render_jh_file "${AGSBX_TX_STAGING_DIR}/jh.txt" "$server_addr" "$node_name" "$stage_sec" \
       PLAN "$protos" "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" DEPLOY_STG_DEP "$stg_sb_b" "${AGSBX_FILE_STATE_MITA}" || cut_ok=0
+    if [ "$cut_ok" -eq 1 ] && declare -F agsbx_export_render_clash_yaml >/dev/null 2>&1; then
+      clmi_rc=0
+      agsbx_export_render_clash_yaml "${AGSBX_TX_STAGING_DIR}/clmi.yaml" "$server_addr" "$node_name" "$stage_sec" \
+        PLAN "$protos" "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" DEPLOY_STG_DEP "$stg_sb_b" "${AGSBX_FILE_STATE_MITA}" || clmi_rc=$?
+      if [ "$clmi_rc" -eq 0 ]; then
+        has_clash='yes'
+        stage_clmi="${AGSBX_TX_STAGING_DIR}/clmi.yaml"
+      elif [ "$clmi_rc" -ne "${AGSBX_EXPORT_CLASH_NONE:-10}" ]; then
+        cut_ok=0
+      fi
+    fi
   fi
 
   if [ "$cut_ok" -eq 1 ]; then
@@ -2084,12 +2111,20 @@ EOF_DEPLOY_CONFLICTS
       agsbx_tx_remove_file 'export_jh' "${AGSBX_DIR_EXPORT}/jh.txt" || cut_ok=0
     fi
   fi
+  if [ "$cut_ok" -eq 1 ]; then
+    if [ "$has_clash" = 'yes' ]; then
+      agsbx_tx_apply_file 'export_clmi' "${AGSBX_TX_STAGING_DIR}/clmi.yaml" "${AGSBX_DIR_EXPORT}/clmi.yaml" 0600 || cut_ok=0
+    elif [ -e "${AGSBX_DIR_EXPORT}/clmi.yaml" ]; then
+      # Full publish mode removes stale clmi.yaml when current protocols yield no Mihomo nodes (R3-01)
+      agsbx_tx_remove_file 'export_clmi' "${AGSBX_DIR_EXPORT}/clmi.yaml" || cut_ok=0
+    fi
+  fi
 
   # Step 4G (Subscription Step 1 if deferred + Step 2): Write 7-field pending.kv, close public entry, atomic swap
   if [ "$cut_ok" -eq 1 ] && [ "$sub_en" = 'yes' ]; then
     sub_cand_dir="${AGSBX_TX_STAGING_DIR}/sub_cand"
     if [ "$sub_staged" != 'yes' ]; then
-      agsbx_sub_stage_and_verify_candidate "$sub_cand_dir" DEPLOY_SUB_PLAN "${AGSBX_TX_STAGING_DIR}/jh.txt" '' \
+      agsbx_sub_stage_and_verify_candidate "$sub_cand_dir" DEPLOY_SUB_PLAN "${AGSBX_TX_STAGING_DIR}/jh.txt" "$stage_clmi" \
         "$sub_port" "$sub_be_port" "$cert_sni" "$sub_tls_core" || cut_ok=0
       [ "$cut_ok" -ne 1 ] || sub_staged='yes'
     fi
@@ -2268,7 +2303,7 @@ agsbx_engine_service_ctl() {
   local target="${2:-all}"
   local we_acquired_lock='no' lock_rc=0 takeover_st=''
   local deployed_cores='' targets='' ordered='' core act_rc=0 fail_rc=0 val_fn='' br_rc=0
-  local argo_restarted='no'
+  local argo_restarted='no' mita_reloaded='no'
 
   case "$action" in
     start|stop|restart|reload) ;;
@@ -2411,6 +2446,7 @@ agsbx_engine_service_ctl() {
       reload)
         if [ "$core" = 'mita' ]; then
           agsbx_core_mita_reload "${AGSBX_DIR_CONFIG}/mita.json" || act_rc=$?
+          [ "$act_rc" -ne 0 ] || mita_reloaded='yes'
         else
           if val_fn=$(agsbx_core_get_hook "$core" 'validate' 2>/dev/null); then
             local cfg_rel bin_name
@@ -2441,13 +2477,28 @@ agsbx_engine_service_ctl() {
     fi
   done
 
-  # R3-19: Refresh persisted temporary Argo trycloudflare domain & jh.txt after cloudflared start/restart
+  # R3-19 / S5.2: Refresh committed exports & live subscription after temporary Argo sync or Mita hot reload
+  local exports_refreshed='no'
   if [ "$argo_restarted" = 'yes' ] && declare -F agsbx_argo_sync_temp_domain >/dev/null 2>&1; then
-    local sync_rc=0
+    local sync_rc=0 argo_sync_mode=''
+    if [ -f "${AGSBX_FILE_STATE_ARGO:-}" ] && [ ! -L "${AGSBX_FILE_STATE_ARGO:-}" ] \
+      && agsbx_kv_load "${AGSBX_FILE_STATE_ARGO}" SVC_ARGO_POST 'argo_state' 1 2>/dev/null; then
+      _agsbx_kv_get_into SVC_ARGO_POST 'mode' argo_sync_mode || argo_sync_mode=''
+    fi
     agsbx_argo_sync_temp_domain || sync_rc=$?
     if [ "$sync_rc" -ne 0 ]; then
       agsbx_log_err "temporary Argo domain sync failed after ${action} (rc=${sync_rc}) (R3-19)"
       [ "$fail_rc" -ne 0 ] || fail_rc="$sync_rc"
+    elif [ "$argo_sync_mode" = 'temporary' ]; then
+      exports_refreshed='yes'
+    fi
+  fi
+  if [ "$mita_reloaded" = 'yes' ] && [ "$exports_refreshed" != 'yes' ] && declare -F agsbx_export_refresh_committed >/dev/null 2>&1; then
+    local mita_ref_rc=0
+    agsbx_export_refresh_committed 'refresh' || mita_ref_rc=$?
+    if [ "$mita_ref_rc" -ne 0 ]; then
+      agsbx_log_err "export/subscription refresh failed after Mita hot reload (rc=${mita_ref_rc}) (S5.2)"
+      [ "$fail_rc" -ne 0 ] || fail_rc="$mita_ref_rc"
     fi
   fi
 

@@ -491,6 +491,12 @@ EOF
   call_live_cgi POST "/${tok}/jhsub.txt" 'text/plain' 'WrongPasswordValue-1234567890123'
   _agsbx_sub_cgi_hdr_has "${TEST_TMPDIR}/cgi_out/cgi.hdr" 'Status: 403 Forbidden'
 
+  # anpt is non-Mihomo: never fabricates empty/fake clmi.yaml placeholder -> 404
+  [ ! -e "${AGSBX_DIR_EXPORT}/clmi.yaml" ]
+  [ ! -e "${AGSBX_WEBSBX_DIR}/${tok}/clmi.yaml" ]
+  call_live_cgi GET "/${tok}/clmi.yaml" '' ''
+  _agsbx_sub_cgi_hdr_has "${TEST_TMPDIR}/cgi_out/cgi.hdr" 'Status: 404 Not Found'
+
   # Redacted summary shows subscription status and NEVER prints password or token
   run agsbx_summary_print_redacted 'status'
   [ "$status" -eq 0 ]
@@ -907,9 +913,9 @@ EOF
   [ -f "${AGSBX_WEBSBX_DIR}/custom.html" ]
 }
 
-# --- Test 7: Xray sub-https-proxy + S5.2 Optional clmi.yaml Handoff & R3-06 Pending Guard ---
+# --- Test 7: Xray sub-https-proxy + S5.2 Auto-Published clmi.yaml, Republish & R3-06 Pending Guard ---
 
-@test "S5.1 Xray sub-https-proxy, no fake clmi.yaml placeholder, S5.2 republish interface & R3-06 pending guard" {
+@test "S5.1/S5.2 Xray sub-https-proxy, auto-published clmi.yaml, republish recovery & R3-06 pending guard" {
   load_all_modules
   make_test_ca_and_leaf 'sub.example.test'
   install_sub_host_mocks "$$"
@@ -939,13 +945,19 @@ EOF
   grep -q '"tag": "sub-https-proxy"' "${AGSBX_DIR_CONFIG}/xray.json"
   grep -q '"tag": "subscription-reject"' "${AGSBX_DIR_CONFIG}/xray.json"
 
-  # S5.1 never fabricates empty placeholder clmi.yaml -> 404 when absent
-  [ ! -e "${AGSBX_WEBSBX_DIR}/${tok}/clmi.yaml" ]
+  # S5.2: vlpt (no FinalMask) automatically generates & publishes real encrypted clmi.yaml
+  [ -s "${AGSBX_DIR_EXPORT}/clmi.yaml" ]
+  [ -s "${AGSBX_WEBSBX_DIR}/${tok}/clmi.yaml" ]
+  grep -q 'type: vless' "${AGSBX_DIR_EXPORT}/clmi.yaml"
   call_live_cgi GET "/${tok}/clmi.yaml" '' ''
-  _agsbx_sub_cgi_hdr_has "${TEST_TMPDIR}/cgi_out/cgi.hdr" 'Status: 404 Not Found'
+  _agsbx_sub_cgi_hdr_has "${TEST_TMPDIR}/cgi_out/cgi.hdr" 'Status: 200 OK'
+  _agsbx_sub_cgi_hdr_has "${TEST_TMPDIR}/cgi_out/cgi.hdr" 'subscription-encryption: true'
+  call_live_cgi POST "/${tok}/clmi.yaml" 'text/plain' "$pass"
+  _agsbx_sub_cgi_hdr_has "${TEST_TMPDIR}/cgi_out/cgi.hdr" 'Status: 200 OK'
+  cmp -s "${AGSBX_DIR_EXPORT}/clmi.yaml" "${TEST_TMPDIR}/cgi_out/cgi.body"
 
-  # S5.2 handoff: republish with a real clmi.yaml publishes encrypted clmi.yaml & unlocks via POST
-  printf 'proxies:\n  - name: test-vlpt\n    type: vless\n' > "${AGSBX_DIR_EXPORT}/clmi.yaml"
+  # Republish updated clmi.yaml with fail-start -> post-commit finalize recovery via tx recover
+  printf '# updated-clmi-gen\n' >> "${AGSBX_DIR_EXPORT}/clmi.yaml"
   chmod 0600 -- "${AGSBX_DIR_EXPORT}/clmi.yaml"
   : > "${MOCK_STATE}/fail_start.agsbx-sub-httpd.service"
   run agsbx_sub_republish_committed "${AGSBX_DIR_EXPORT}/jh.txt" "${AGSBX_DIR_EXPORT}/clmi.yaml"
@@ -956,12 +968,14 @@ EOF
   agsbx_tx_scan_leftovers
   [ ! -e "$AGSBX_FILE_SUB_PENDING" ]
   cmp -s "${AGSBX_DIR_SUB_PLAIN}/${tok}/clmi.yaml" "${AGSBX_DIR_EXPORT}/clmi.yaml"
-  run agsbx_sub_republish_committed "${AGSBX_DIR_EXPORT}/jh.txt" "${AGSBX_DIR_EXPORT}/clmi.yaml"
-  [ "$status" -eq 0 ]
-  [ -s "${AGSBX_WEBSBX_DIR}/${tok}/clmi.yaml" ]
   call_live_cgi POST "/${tok}/clmi.yaml" 'text/plain' "$pass"
   _agsbx_sub_cgi_hdr_has "${TEST_TMPDIR}/cgi_out/cgi.hdr" 'Status: 200 OK'
   cmp -s "${AGSBX_DIR_EXPORT}/clmi.yaml" "${TEST_TMPDIR}/cgi_out/cgi.body"
+
+  # Idempotent second republish succeeds cleanly
+  run agsbx_sub_republish_committed "${AGSBX_DIR_EXPORT}/jh.txt" "${AGSBX_DIR_EXPORT}/clmi.yaml"
+  [ "$status" -eq 0 ]
+  [ -s "${AGSBX_WEBSBX_DIR}/${tok}/clmi.yaml" ]
 
   # R3-06 guard: republish refused (exit 3) while sub/pending.kv exists
   printf '# AIRGOSBX_KV_V1 schema=sub_pending version=1\n' > "${AGSBX_FILE_SUB_PENDING}"

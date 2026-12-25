@@ -252,19 +252,107 @@ EOF_JH_NODES
   printf '%s\n' "$uris" | agsbx_fs_atomic_write_file "$dest_file" 0600
 }
 
-# Re-render committed export/jh.txt from committed state files (used by R3-19 Argo temp domain sync)
+# Unified post-commit export & subscription refresh from committed PersistedState.
+# Modes (R3-01 / R3-05 / R3-06):
+#   refresh-local : re-render local export/jh.txt & export/clmi.yaml ONLY; preserves existing
+#                   export/clmi.yaml when no Mihomo-eligible nodes are produced (R3-01).
+#   refresh       : same local refresh (preserves existing clmi.yaml on none per R3-01) PLUS
+#                   atomic subscription republish when sub_enabled=yes; enforces R3-06 pending
+#                   guard and R3-05 fail-closed auth check BEFORE mutating live exports.
+#   publish       : full export sync (removes stale export/clmi.yaml when zero Mihomo nodes)
+#                   PLUS atomic subscription republish when sub_enabled=yes.
 agsbx_export_refresh_committed() {
-  local host_addr='' node_name='' protos=''
+  local mode="${1:-refresh-local}"
+  local host_addr='' node_name='' protos='' sub_en='no'
+  local stage_dir='' clmi_rc=0 has_new_clmi='no' pub_clmi='' rc=0
+
+  case "$mode" in
+    publish|refresh|refresh-local) ;;
+    *)
+      agsbx_log_err "invalid export refresh mode: ${mode} (expected: publish|refresh|refresh-local)"
+      return "${AGSBX_EXIT_INPUT_ERR:-2}"
+      ;;
+  esac
+
   agsbx_export_load_persisted EXP_REF_INST EXP_REF_DEPLOY EXP_REF_PORTS || return $?
-  host_addr=$(agsbx_export_resolve_host_addr EXP_REF_DEPLOY '') || return $?
+  _agsbx_kv_get_into EXP_REF_DEPLOY 'sub_enabled' sub_en || sub_en='no'
   _agsbx_kv_get_into EXP_REF_DEPLOY 'node_name' node_name || node_name='Airgosbx'
   _agsbx_kv_get_into EXP_REF_DEPLOY 'protocols' protos || protos=''
-  if agsbx_export_has_subscription_protos "$protos"; then
-    agsbx_export_render_jh_file "${AGSBX_DIR_EXPORT:?}/jh.txt" "$host_addr" "$node_name" \
+
+  # Enforce R3-06 (pending guard) and R3-05 (auth consistency fail-closed) BEFORE touching live exports
+  if [ "$mode" != 'refresh-local' ] && [ "$sub_en" = 'yes' ]; then
+    if declare -F agsbx_sub_is_pending >/dev/null 2>&1 && agsbx_sub_is_pending "${AGSBX_DIR_SUB:-}"; then
+      agsbx_log_err "refusing subscription refresh while sub/pending.kv exists (R3-06)"
+      return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+    fi
+    if declare -F agsbx_sub_verify_live_consistent >/dev/null 2>&1; then
+      if ! agsbx_sub_verify_live_consistent "${AGSBX_DIR_SUB:-}" "${AGSBX_DIR_SECRETS:-}" "${AGSBX_WEBSBX_DIR:-}" 'yes'; then
+        if declare -F agsbx_sub_close_public_entry >/dev/null 2>&1; then
+          agsbx_sub_close_public_entry "${AGSBX_DIR_SUB:-}" "${AGSBX_WEBSBX_DIR:-}" || true
+        fi
+        agsbx_log_err "subscription auth/state anomaly during ${mode}; closed public entry fail-closed (R3-05)"
+        return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+      fi
+    fi
+  fi
+
+  host_addr=$(agsbx_export_resolve_host_addr EXP_REF_DEPLOY '') || return $?
+  if ! agsbx_export_has_subscription_protos "$protos"; then
+    return 0
+  fi
+
+  stage_dir=$(mktemp -d "${TMPDIR:-/tmp}/.agsbx-expref.XXXXXX") || return 1
+  chmod 0700 -- "$stage_dir" || { rm -rf -- "$stage_dir"; return 1; }
+
+  agsbx_export_render_jh_file "${stage_dir}/jh.txt" "$host_addr" "$node_name" \
+    "${AGSBX_DIR_SECRETS:?}" EXP_REF_PORTS "$protos" "${AGSBX_FILE_STATE_PATHS:-}" \
+    "${AGSBX_DIR_CERTS:-}" '' EXP_REF_DEPLOY "${AGSBX_DIR_CONFIG:-}/sing-box.json" \
+    "${AGSBX_FILE_STATE_MITA:-}" || {
+    rc=$?
+    rm -rf -- "$stage_dir"
+    return "$rc"
+  }
+
+  if declare -F agsbx_export_render_clash_yaml >/dev/null 2>&1; then
+    clmi_rc=0
+    agsbx_export_render_clash_yaml "${stage_dir}/clmi.yaml" "$host_addr" "$node_name" \
       "${AGSBX_DIR_SECRETS:?}" EXP_REF_PORTS "$protos" "${AGSBX_FILE_STATE_PATHS:-}" \
       "${AGSBX_DIR_CERTS:-}" '' EXP_REF_DEPLOY "${AGSBX_DIR_CONFIG:-}/sing-box.json" \
-      "${AGSBX_FILE_STATE_MITA:-}"
-    return $?
+      "${AGSBX_FILE_STATE_MITA:-}" || clmi_rc=$?
+    if [ "$clmi_rc" -eq 0 ]; then
+      has_new_clmi='yes'
+    elif [ "$clmi_rc" -ne "${AGSBX_EXPORT_CLASH_NONE:-10}" ]; then
+      rm -rf -- "$stage_dir"
+      return "$clmi_rc"
+    fi
+  fi
+
+  agsbx_fs_atomic_write_file "${AGSBX_DIR_EXPORT:?}/jh.txt" 0600 < "${stage_dir}/jh.txt" || {
+    rm -rf -- "$stage_dir"
+    return 1
+  }
+
+  if [ "$has_new_clmi" = 'yes' ]; then
+    agsbx_fs_atomic_write_file "${AGSBX_DIR_EXPORT}/clmi.yaml" 0600 < "${stage_dir}/clmi.yaml" || {
+      rm -rf -- "$stage_dir"
+      return 1
+    }
+  elif [ "$mode" = 'publish' ]; then
+    agsbx_fs_safe_remove_file "${AGSBX_DIR_EXPORT}/clmi.yaml" || {
+      rm -rf -- "$stage_dir"
+      return 1
+    }
+  fi
+  # R3-01: refresh-local and refresh preserve existing export/clmi.yaml when no new YAML is rendered.
+
+  rm -rf -- "$stage_dir"
+
+  if [ "$mode" != 'refresh-local' ] && [ "$sub_en" = 'yes' ] \
+    && declare -F agsbx_sub_republish_committed >/dev/null 2>&1; then
+    if [ -f "${AGSBX_DIR_EXPORT}/clmi.yaml" ] && [ ! -L "${AGSBX_DIR_EXPORT}/clmi.yaml" ] && [ -s "${AGSBX_DIR_EXPORT}/clmi.yaml" ]; then
+      pub_clmi="${AGSBX_DIR_EXPORT}/clmi.yaml"
+    fi
+    agsbx_sub_republish_committed "${AGSBX_DIR_EXPORT}/jh.txt" "$pub_clmi" || return $?
   fi
   return 0
 }
@@ -456,7 +544,56 @@ EOF_JSON_NODES
           ;;
       esac
     done
-    printf '\n  ]\n}\n'
+    local list_sub_en='no'
+    _agsbx_kv_get_into EXP_LIST_DEPLOY 'sub_enabled' list_sub_en || list_sub_en='no'
+    if [ "$list_sub_en" = 'yes' ] || { [ -f "${AGSBX_FILE_SUB_CONFIG:-}" ] && [ ! -L "${AGSBX_FILE_SUB_CONFIG:-}" ]; }; then
+      printf '\n  ],\n'
+      local sub_j_ok='no'
+      if declare -F agsbx_sub_is_pending >/dev/null 2>&1 && agsbx_sub_is_pending "${AGSBX_DIR_SUB:-}"; then
+        sub_j_ok='no'
+      elif declare -F agsbx_sub_verify_live_consistent >/dev/null 2>&1 \
+        && agsbx_sub_verify_live_consistent "${AGSBX_DIR_SUB:-}" "${AGSBX_DIR_SECRETS:-}" "${AGSBX_WEBSBX_DIR:-}" 'yes' 2>/dev/null \
+        && agsbx_kv_load "${AGSBX_FILE_SUB_CONFIG}" EXP_LIST_SUB 'sub_config' 1 2>/dev/null; then
+        sub_j_ok='yes'
+      fi
+      if [ "$sub_j_ok" != 'yes' ]; then
+        printf '  "subscription": {"enabled": true, "state": "closed_anomaly", "redacted": true}\n'
+      else
+        local s_tok='' s_auth='' s_fmt='' s_port='' s_sni='' s_has_clmi='no' s_host='' s_base=''
+        local s_jh_u='' s_clmi_u='' s_web_u='' s_tok_disp=''
+        local q_s_fmt='' q_s_jh='' q_s_clmi='' q_s_web=''
+        _agsbx_kv_get_into EXP_LIST_SUB 'token' s_tok || s_tok=''
+        _agsbx_kv_get_into EXP_LIST_SUB 'auth_mode' s_auth || s_auth='yes'
+        _agsbx_kv_get_into EXP_LIST_SUB 'format' s_fmt || s_fmt='aes-v1'
+        _agsbx_kv_get_into EXP_LIST_SUB 'public_port' s_port || s_port='0'
+        _agsbx_kv_get_into EXP_LIST_SUB 'sni' s_sni || s_sni=''
+        _agsbx_kv_get_into EXP_LIST_SUB 'has_clmi' s_has_clmi || s_has_clmi='no'
+        s_host="${s_sni:-$host_addr}"
+        s_tok_disp="$s_tok"
+        [ "$redact" != 'yes' ] || s_tok_disp='<redacted>'
+        s_base="https://${s_host}:${s_port}"
+        if [ "$s_auth" = 'yes' ]; then
+          s_jh_u="${s_base}/cgi-bin/sub/${s_tok_disp}/jhsub.txt"
+          [ "$s_has_clmi" != 'yes' ] || s_clmi_u="${s_base}/cgi-bin/sub/${s_tok_disp}/clmi.yaml"
+        else
+          s_jh_u="${s_base}/${s_tok_disp}/jhsub.txt"
+          [ "$s_has_clmi" != 'yes' ] || s_clmi_u="${s_base}/${s_tok_disp}/clmi.yaml"
+        fi
+        s_web_u="${s_base}/index.html#${s_tok_disp}/jhsub.txt"
+        q_s_fmt=$(agsbx_json_quote "$s_fmt") || { [ "$own_lock" -eq 1 ] && agsbx_lock_release; return 1; }
+        q_s_jh=$(agsbx_json_quote "$s_jh_u") || { [ "$own_lock" -eq 1 ] && agsbx_lock_release; return 1; }
+        q_s_clmi=$(agsbx_json_quote "$s_clmi_u") || { [ "$own_lock" -eq 1 ] && agsbx_lock_release; return 1; }
+        q_s_web=$(agsbx_json_quote "$s_web_u") || { [ "$own_lock" -eq 1 ] && agsbx_lock_release; return 1; }
+        printf '  "subscription": {"enabled": true, "state": "open", "auth_mode": %s, "format": %s, "port": %s, "has_clmi": %s, "jhsub_url": %s, "clmi_url": %s, "web_url": %s}\n' \
+          "$([ "$s_auth" = 'yes' ] && printf 'true' || printf 'false')" \
+          "$q_s_fmt" "${s_port:-0}" \
+          "$([ "$s_has_clmi" = 'yes' ] && printf 'true' || printf 'false')" \
+          "$q_s_jh" "$q_s_clmi" "$q_s_web"
+      fi
+      printf '}\n'
+    else
+      printf '\n  ]\n}\n'
+    fi
   else
     if [ "$mode" = 'full' ]; then
       printf 'Airgosbx Nodes (%s, tx=%s, redacted=%s)\n' "$ver_str" "$last_tx" "$redact"
@@ -507,6 +644,55 @@ EOF_TEXT_NODES
           ;;
       esac
     done
+
+    # HTTPS subscription section (R3-05 / R3-06 fail-closed: hide links on pending or auth anomaly)
+    local list_sub_en='no'
+    _agsbx_kv_get_into EXP_LIST_DEPLOY 'sub_enabled' list_sub_en || list_sub_en='no'
+    if [ "$list_sub_en" = 'yes' ] || { [ -f "${AGSBX_FILE_SUB_CONFIG:-}" ] && [ ! -L "${AGSBX_FILE_SUB_CONFIG:-}" ]; }; then
+      local sub_t_ok='no'
+      if declare -F agsbx_sub_is_pending >/dev/null 2>&1 && agsbx_sub_is_pending "${AGSBX_DIR_SUB:-}"; then
+        sub_t_ok='no'
+      elif declare -F agsbx_sub_verify_live_consistent >/dev/null 2>&1 \
+        && agsbx_sub_verify_live_consistent "${AGSBX_DIR_SUB:-}" "${AGSBX_DIR_SECRETS:-}" "${AGSBX_WEBSBX_DIR:-}" 'yes' 2>/dev/null \
+        && agsbx_kv_load "${AGSBX_FILE_SUB_CONFIG}" EXP_LIST_SUB 'sub_config' 1 2>/dev/null; then
+        sub_t_ok='yes'
+      fi
+      if [ "$sub_t_ok" != 'yes' ]; then
+        agsbx_log_warn "subscription state is pending or auth-inconsistent; hiding subscription links (R3-05/R3-06)"
+      else
+        local s_tok='' s_auth='' s_fmt='' s_port='' s_sni='' s_has_clmi='no' s_host='' s_base='' s_tok_disp='' s_pass=''
+        _agsbx_kv_get_into EXP_LIST_SUB 'token' s_tok || s_tok=''
+        _agsbx_kv_get_into EXP_LIST_SUB 'auth_mode' s_auth || s_auth='yes'
+        _agsbx_kv_get_into EXP_LIST_SUB 'format' s_fmt || s_fmt='aes-v1'
+        _agsbx_kv_get_into EXP_LIST_SUB 'public_port' s_port || s_port='0'
+        _agsbx_kv_get_into EXP_LIST_SUB 'sni' s_sni || s_sni=''
+        _agsbx_kv_get_into EXP_LIST_SUB 'has_clmi' s_has_clmi || s_has_clmi='no'
+        s_host="${s_sni:-$host_addr}"
+        s_tok_disp="$s_tok"
+        [ "$redact" != 'yes' ] || s_tok_disp='<redacted>'
+        s_base="https://${s_host}:${s_port}"
+        if [ "$s_auth" = 'yes' ]; then
+          printf '[sub-jhsub] %s/cgi-bin/sub/%s/jhsub.txt (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
+          if [ "$s_has_clmi" = 'yes' ]; then
+            printf '[sub-clash] %s/cgi-bin/sub/%s/clmi.yaml (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
+          fi
+          printf '[sub-web] %s/index.html#%s/jhsub.txt\n' "$s_base" "$s_tok_disp"
+          if [ "$redact" = 'yes' ]; then
+            printf '[sub-pass] <redacted>\n'
+          elif declare -F _agsbx_sub_read_secret_pass_file >/dev/null 2>&1 \
+            && s_pass=$(_agsbx_sub_read_secret_pass_file "${AGSBX_FILE_SECRET_SUB_PASS:-}" 2>/dev/null); then
+            printf '[sub-pass] %s\n' "$s_pass"
+            unset s_pass
+          fi
+        else
+          printf '[sub-jhsub] %s/%s/jhsub.txt (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
+          if [ "$s_has_clmi" = 'yes' ]; then
+            printf '[sub-clash] %s/%s/clmi.yaml (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
+          fi
+          printf '[sub-web] %s/index.html#%s/jhsub.txt\n' "$s_base" "$s_tok_disp"
+        fi
+      fi
+    fi
   fi
 
   [ "$own_lock" -eq 1 ] && agsbx_lock_release
@@ -538,8 +724,8 @@ agsbx_export_files_run() {
     esac
   done
 
-  if [ "$fmt" = 'clash' ]; then
-    agsbx_log_err "export --format=clash is scheduled for P5/S5.2"
+  if [ "$fmt" = 'clash' ] && ! declare -F agsbx_export_render_clash_yaml >/dev/null 2>&1; then
+    agsbx_log_err "Clash/Mihomo YAML export handler is not loaded"
     return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
   fi
 
@@ -683,8 +869,37 @@ EOF_EXP_STDOUT
     fi
   fi
 
-  if [ "$fmt" = 'all' ]; then
-    agsbx_log_info "Clash/Mihomo YAML export activates in P5/S5.2"
+  # 3. Clash / Mihomo YAML export (--format=clash or --format=all)
+  if [ "$fmt" = 'clash' ] || [ "$fmt" = 'all' ]; then
+    if ! declare -F agsbx_export_render_clash_yaml >/dev/null 2>&1; then
+      agsbx_log_warn "Clash/Mihomo YAML export handler is not loaded"
+    else
+      local clash_rc=0 dest_clmi=''
+      if [ -n "$out_dir" ]; then
+        dest_clmi="${out_dir}/clmi.yaml"
+        agsbx_export_render_clash_yaml "$dest_clmi" "$host_addr" "$node_name" "${AGSBX_DIR_SECRETS:?}" \
+          EXP_OUT_PORTS "$protos" "${AGSBX_FILE_STATE_PATHS:-}" "${AGSBX_DIR_CERTS:-}" '' EXP_OUT_DEPLOY \
+          "${AGSBX_DIR_CONFIG:-}/sing-box.json" "${AGSBX_FILE_STATE_MITA:-}" || clash_rc=$?
+        if [ "$clash_rc" -eq 0 ]; then
+          agsbx_log_ok "exported Clash/Mihomo YAML to ${dest_clmi} (mode 0600)"
+        elif [ "$clash_rc" -eq "${AGSBX_EXPORT_CLASH_NONE:-10}" ]; then
+          agsbx_log_info "no Clash/Mihomo-eligible protocols deployed; skipping clmi.yaml"
+        else
+          [ "$own_lock" -eq 1 ] && agsbx_lock_release
+          return "$clash_rc"
+        fi
+      else
+        agsbx_export_render_clash_yaml '-' "$host_addr" "$node_name" "${AGSBX_DIR_SECRETS:?}" \
+          EXP_OUT_PORTS "$protos" "${AGSBX_FILE_STATE_PATHS:-}" "${AGSBX_DIR_CERTS:-}" '' EXP_OUT_DEPLOY \
+          "${AGSBX_DIR_CONFIG:-}/sing-box.json" "${AGSBX_FILE_STATE_MITA:-}" || clash_rc=$?
+        if [ "$clash_rc" -eq "${AGSBX_EXPORT_CLASH_NONE:-10}" ]; then
+          agsbx_log_warn "no Clash/Mihomo-eligible protocols deployed"
+        elif [ "$clash_rc" -ne 0 ]; then
+          [ "$own_lock" -eq 1 ] && agsbx_lock_release
+          return "$clash_rc"
+        fi
+      fi
+    fi
   fi
 
   [ "$own_lock" -eq 1 ] && agsbx_lock_release
