@@ -672,14 +672,14 @@ EOF
   # Restore original tx id and test Doctor recovery lead-in on an interrupted pre-cutover transaction
   agsbx_install_json_write "$orig_tx" ''
   mkdir -p "${AGSBX_DIR_TX}/20261219T220000Z-rep-12345678/staging"
-  cat > "${AGSBX_DIR_TX}/20261219T220000Z-rep-12345678/manifest.kv" <<'EOF'
+  cat > "${AGSBX_DIR_TX}/20261219T220000Z-rep-12345678/manifest.kv" <<EOF
 # AIRGOSBX_KV_V1 schema=tx_manifest version=1
 created_at=2026-12-19T22:00:00Z
 cutover_started=no
 implementation=dev2-shell
 operation=rep
 pending_finalize_reason=
-prev_committed_tx_id=20261219T210000Z-inst-aaaaaaaa
+prev_committed_tx_id=${orig_tx}
 prev_install_json_existed=yes
 release_id=source_tree
 rollback_incomplete_count=0
