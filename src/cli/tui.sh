@@ -184,7 +184,7 @@ _agsbx_tui_print_header() {
 
   _agsbx_tui_clear_screen
   printf '%s%s%s\n' "$c_g" '   ___   _                      __          ' "$c_0"
-  printf '%s%s%s  %s\n' "$c_g" '  / _ | (_)____ ___  ___  ___  / /  __ __   ' "$c_0" "${AGSBX_VERSION:-v2.0.0 (261225.5)}"
+  printf '%s%s%s  %s\n' "$c_g" '  / _ | (_)____ ___  ___  ___  / /  __ __   ' "$c_0" "${AGSBX_VERSION:-v2.0.0 (261225.7)}"
   printf '%s%s%s  [%s]\n' "$c_g" ' / __ |/ / __/ _ `/ / _ \(_-< / _ \ \ \ /   ' "$c_0" "$badge"
   printf '%s%s%s\n' "$c_g" '/_/ |_/_/_/  \_, /  \___/___//_.__//_\_\    ' "$c_0"
   printf '%s%s%s\n' "$c_g" '            /___/                           ' "$c_0"

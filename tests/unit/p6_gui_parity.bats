@@ -404,3 +404,73 @@ EOF
     "xdns=y xdnsym=t.example.com xdnsres=dns.google:53 xdrive=y xdriveservice=local xdrivefolder=/mnt/shared/xdrive xvargopt=18080 naive=naive.example.com naivesite=other.example.net argo=xvargopt agn=argo.example.com agk=argotok123456 ipv='4;6'" \
     xdns=y xdnsym=t.example.com xdnsres=dns.google:53 xdrive=y xdriveservice=local xdrivefolder=/mnt/shared/xdrive xvargopt=18080 naive=naive.example.com naivesite=other.example.net argo=xvargopt agn=argo.example.com agk=argotok123456 ipv='4;6'
 }
+
+# --- Test 5: S6.2 Frozen Candidate Digest Lock & Cross-Artifact Drift Rejection ---
+
+@test "S6.2 candidate freeze: cross-artifact version lock, SHA256SUMS.candidate verification & drift rejection" {
+  local gui="${REPO_ROOT}/airgosbx-gui.html"
+  local consts="${REPO_ROOT}/src/core/constants.sh"
+  local const_ver='' gui_ver='' const_xhttp='' gui_preset=''
+
+  # 5A. constants.sh and airgosbx-gui.html share the exact same 3-segment frozen candidate version & preset
+  const_ver=$(LC_ALL=C awk '/^AGSBX_VERSION='\''[^'\'']+'\''$/ { v=$0; sub(/^AGSBX_VERSION='\''/, "", v); sub(/'\''$/, "", v); print v; exit }' "$consts")
+  const_xhttp=$(LC_ALL=C awk '/^AGSBX_XHTTP_DEFAULTS_VERSION='\''[^'\'']+'\''$/ { v=$0; sub(/^AGSBX_XHTTP_DEFAULTS_VERSION='\''/, "", v); sub(/'\''$/, "", v); print v; exit }' "$consts")
+  gui_ver=$(LC_ALL=C awk '/^[[:space:]]*version:'\''[^'\'']+'\''[[:space:]]*,?[[:space:]]*$/ { v=$0; sub(/^[[:space:]]*version:'\''/, "", v); sub(/'\''[[:space:]]*,?[[:space:]]*$/, "", v); print v; exit }' "$gui")
+  gui_preset=$(LC_ALL=C awk '/^[[:space:]]*presetVersion:'\''[^'\'']+'\''[[:space:]]*,?[[:space:]]*$/ { v=$0; sub(/^[[:space:]]*presetVersion:'\''/, "", v); sub(/'\''[[:space:]]*,?[[:space:]]*$/, "", v); print v; exit }' "$gui")
+  [ -n "$const_ver" ]
+  [ "$const_ver" = "$gui_ver" ]
+  [ -n "$const_xhttp" ]
+  [ "$const_xhttp" = "$gui_preset" ]
+
+  # 5B. When running in CI against the frozen candidate bundle, verify all 5 frozen deliverables & digest lock
+  if [ -n "${AGSBX_PREBUILT_BUNDLE:-}" ] && [ -f "${AGSBX_PREBUILT_BUNDLE}" ]; then
+    local cand_dir="${AGSBX_PREBUILT_BUNDLE%/*}"
+    local arc_base="${AGSBX_PREBUILT_BUNDLE##*/}"
+    local sums_file="${cand_dir}/SHA256SUMS.candidate"
+    local freeze_doc="${cand_dir}/CANDIDATE_FREEZE.txt"
+    local line_cnt=0
+
+    [ -f "$sums_file" ]
+    [ -f "$freeze_doc" ]
+    ( cd -- "$cand_dir" && LC_ALL=C sha256sum -c -- SHA256SUMS.candidate )
+    line_cnt=$(LC_ALL=C awk 'NF >= 2 { c++ } END { print c + 0 }' "$sums_file")
+    [ "$line_cnt" -eq 5 ]
+    grep -Fq "  ${arc_base}" "$sums_file"
+    grep -Fq "  ${arc_base}.sha256" "$sums_file"
+    grep -Fq '  airgosbx-gui.html' "$sums_file"
+    grep -Fq '  cli-schema.json' "$sums_file"
+    grep -Fq '  dev2/install.sh' "$sums_file"
+    cmp -s "${cand_dir}/dev2/install.sh" "${REPO_ROOT}/dev2/install.sh"
+    cmp -s "${cand_dir}/airgosbx-gui.html" "${REPO_ROOT}/airgosbx-gui.html"
+    cmp -s "${cand_dir}/cli-schema.json" "${REPO_ROOT}/contracts/cli-schema.json"
+    grep -Fq "agsbx_version=${const_ver}" "$freeze_doc"
+    grep -Fq 'v1_airgosbx_sh_untouched=yes' "$freeze_doc"
+  fi
+
+  # 5C. On GNU tar hosts, verify package-release.sh --freeze-candidate rejects GUI version drift (exit 3)
+  local tar_ver=''
+  tar_ver=$(LC_ALL=C tar --version 2>/dev/null || true)
+  if printf '%s\n' "$tar_ver" | LC_ALL=C awk '/GNU tar/ { ok = 1; exit } END { exit (ok ? 0 : 1) }'; then
+    local drift_repo="${TEST_TMPDIR}/drift_repo"
+    local drift_out="${TEST_TMPDIR}/drift_out"
+    mkdir -p "${drift_repo}/dev2" "$drift_out"
+    cp -R -- "${REPO_ROOT}/src" "${REPO_ROOT}/contracts" "${REPO_ROOT}/scripts" "${drift_repo}/"
+    cp -- "${REPO_ROOT}/dev2/install.sh" "${drift_repo}/dev2/install.sh"
+    LC_ALL=C awk '
+      /^[[:space:]]*version:'\''[^'\'']+'\''[[:space:]]*,?[[:space:]]*$/ {
+        print "  version:'\''v2.0.0 (261225.99)'\'',"
+        next
+      }
+      { print }
+    ' "$gui" > "${drift_repo}/airgosbx-gui.html"
+
+    run bash "${drift_repo}/scripts/package-release.sh" \
+      --repo-dir "$drift_repo" \
+      --out-dir "$drift_out" \
+      --commit 'a1b2c3d' \
+      --freeze-candidate
+    [ "$status" -eq 3 ]
+    [[ "$output" == *'GUI version drift'* ]]
+    [ ! -e "${drift_out}/SHA256SUMS.candidate" ]
+  fi
+}

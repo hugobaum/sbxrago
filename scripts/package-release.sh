@@ -22,6 +22,7 @@ Usage: bash scripts/package-release.sh [options]
   --out-dir <dir>       Output directory for artifacts (default: <repo-dir>/dist)
   --release-id <id>     Explicit v2 release_id (default: derived from constants.sh + commit)
   --commit <hex7-12>    Explicit 7-12 lowercase hex commit hash (used when --release-id unset)
+  --freeze-candidate    Also freeze dev2/install.sh, airgosbx-gui.html, and SHA256SUMS.candidate
   -h, --help            Show this help message
 EOF
 }
@@ -476,9 +477,94 @@ _p_audit_archive() {
   return 0
 }
 
+# Pre-freeze cross-artifact audit: enforce byte/version alignment across constants, GUI, bootstrap & contract
+_p_audit_freeze_inputs() {
+  local repo_dir="${1:-}"
+  local const_file="${repo_dir}/src/core/constants.sh"
+  local gui_file="${repo_dir}/airgosbx-gui.html"
+  local boot_file="${repo_dir}/dev2/install.sh"
+  local schema_file="${repo_dir}/contracts/cli-schema.json"
+  local const_ver='' const_semver='' const_contract='' const_xhttp=''
+  local gui_ver='' gui_contract='' gui_preset='' f=''
+
+  for f in "$const_file" "$gui_file" "$boot_file" "$schema_file"; do
+    if [ ! -f "$f" ] || [ -L "$f" ]; then
+      _p_err "candidate freeze missing or unsafe file: ${f}"
+      return 3
+    fi
+  done
+
+  if ! bash -n -- "$boot_file"; then
+    _p_err "candidate freeze syntax check failed: dev2/install.sh"
+    return 3
+  fi
+
+  const_ver=$(LC_ALL=C awk '
+    /^AGSBX_VERSION='\''[^'\'']+'\''$/ { v = $0; sub(/^AGSBX_VERSION='\''/, "", v); sub(/'\''$/, "", v); print v; exit }
+  ' "$const_file")
+  const_semver=$(LC_ALL=C awk '
+    /^AGSBX_SEMVER='\''[^'\'']+'\''$/ { v = $0; sub(/^AGSBX_SEMVER='\''/, "", v); sub(/'\''$/, "", v); print v; exit }
+  ' "$const_file")
+  const_contract=$(LC_ALL=C awk '
+    /^AGSBX_CONTRACT_VERSION='\''[^'\'']+'\''$/ { v = $0; sub(/^AGSBX_CONTRACT_VERSION='\''/, "", v); sub(/'\''$/, "", v); print v; exit }
+  ' "$const_file")
+  const_xhttp=$(LC_ALL=C awk '
+    /^AGSBX_XHTTP_DEFAULTS_VERSION='\''[^'\'']+'\''$/ { v = $0; sub(/^AGSBX_XHTTP_DEFAULTS_VERSION='\''/, "", v); sub(/'\''$/, "", v); print v; exit }
+  ' "$const_file")
+
+  gui_ver=$(LC_ALL=C awk '
+    /^[[:space:]]*version:'\''[^'\'']+'\''[[:space:]]*,?[[:space:]]*$/ {
+      v = $0
+      sub(/^[[:space:]]*version:'\''/, "", v)
+      sub(/'\''[[:space:]]*,?[[:space:]]*$/, "", v)
+      print v
+      exit
+    }
+  ' "$gui_file")
+  gui_contract=$(LC_ALL=C awk '
+    /^[[:space:]]*contractVersion:'\''[^'\'']+'\''[[:space:]]*,?[[:space:]]*$/ {
+      v = $0
+      sub(/^[[:space:]]*contractVersion:'\''/, "", v)
+      sub(/'\''[[:space:]]*,?[[:space:]]*$/, "", v)
+      print v
+      exit
+    }
+  ' "$gui_file")
+  gui_preset=$(LC_ALL=C awk '
+    /^[[:space:]]*presetVersion:'\''[^'\'']+'\''[[:space:]]*,?[[:space:]]*$/ {
+      v = $0
+      sub(/^[[:space:]]*presetVersion:'\''/, "", v)
+      sub(/'\''[[:space:]]*,?[[:space:]]*$/, "", v)
+      print v
+      exit
+    }
+  ' "$gui_file")
+
+  if [ -z "$const_ver" ] || [ "$gui_ver" != "$const_ver" ]; then
+    _p_err "GUI version drift: constants.sh='${const_ver:-empty}' vs airgosbx-gui.html='${gui_ver:-empty}'"
+    return 3
+  fi
+  if [ -z "$const_contract" ] || [ "$gui_contract" != "$const_contract" ]; then
+    _p_err "GUI contract drift: constants.sh='${const_contract:-empty}' vs airgosbx-gui.html='${gui_contract:-empty}'"
+    return 3
+  fi
+  if [ -z "$const_xhttp" ] || [ "$gui_preset" != "$const_xhttp" ]; then
+    _p_err "GUI XHTTP preset drift: constants.sh='${const_xhttp:-empty}' vs airgosbx-gui.html='${gui_preset:-empty}'"
+    return 3
+  fi
+  if ! grep -Fq "\"contract_version\": \"${const_contract}\"" "$schema_file" \
+    || ! grep -Fq "\"target_version\": \"v${const_semver}\"" "$schema_file" \
+    || ! grep -Fq '"bootstrap_path": "dev2/install.sh"' "$schema_file" \
+    || ! grep -Fq '"never_fallback_to_v1": true' "$schema_file"; then
+    _p_err "cli-schema.json failed pre-freeze contract verification"
+    return 3
+  fi
+  return 0
+}
+
 _p_main() {
   local self_path="${BASH_SOURCE[0]:-$0}"
-  local script_dir repo_dir='' out_dir='' release_id='' commit_arg=''
+  local script_dir repo_dir='' out_dir='' release_id='' commit_arg='' freeze_candidate=0
   local mod_list_file bundle_dir member_list tmp_tar tmp_archive tmp_sha tmp_schema
   local archive_name archive_sha final_archive final_sha final_schema
 
@@ -503,6 +589,10 @@ _p_main() {
         [ "$#" -ge 2 ] || { _p_err "--commit requires a value"; return 2; }
         commit_arg="$2"
         shift 2
+        ;;
+      --freeze-candidate)
+        freeze_candidate=1
+        shift
         ;;
       -h|--help)
         _p_usage
@@ -554,6 +644,9 @@ _p_main() {
   tmp_schema="${_P_STAGE}/cli-schema.json"
 
   _p_collect_and_audit_sources "$repo_dir" "$mod_list_file" || return $?
+  if [ "$freeze_candidate" -eq 1 ]; then
+    _p_audit_freeze_inputs "$repo_dir" || return $?
+  fi
   _p_stage_bundle_tree "$repo_dir" "$mod_list_file" "$bundle_dir" || return $?
   _p_generate_manifests "$bundle_dir" "$member_list" || return $?
 
@@ -629,6 +722,68 @@ _p_main() {
   if ! ( cd -- "$out_dir" && LC_ALL=C sha256sum -c -- "${archive_name}.sha256" >/dev/null 2>&1 ); then
     _p_err "external .sha256 verification failed in ${out_dir}"
     return 3
+  fi
+
+  if [ "$freeze_candidate" -eq 1 ]; then
+    local final_boot final_gui final_sums
+    local dst_tmp_boot dst_tmp_gui dst_tmp_sums sorted_freeze_list f_item
+    local freeze_files=()
+
+    mkdir -p -- "${out_dir}/dev2" || return 1
+    chmod 0755 -- "${out_dir}/dev2" || return 1
+    final_boot="${out_dir}/dev2/install.sh"
+    final_gui="${out_dir}/airgosbx-gui.html"
+    final_sums="${out_dir}/SHA256SUMS.candidate"
+
+    dst_tmp_boot=$(mktemp "${out_dir}/dev2/.install.sh.XXXXXX") || return 1
+    dst_tmp_gui=$(mktemp "${out_dir}/.airgosbx-gui.html.XXXXXX") || { rm -f -- "$dst_tmp_boot"; return 1; }
+    if ! cp -- "${repo_dir}/dev2/install.sh" "$dst_tmp_boot" \
+      || ! cp -- "${repo_dir}/airgosbx-gui.html" "$dst_tmp_gui" \
+      || ! chmod 0755 -- "$dst_tmp_boot" \
+      || ! chmod 0644 -- "$dst_tmp_gui" \
+      || ! mv -f -- "$dst_tmp_boot" "$final_boot" \
+      || ! mv -f -- "$dst_tmp_gui" "$final_gui"; then
+      rm -f -- "$dst_tmp_boot" "$dst_tmp_gui"
+      _p_err "failed atomically freezing dev2/install.sh and airgosbx-gui.html into ${out_dir}"
+      return 1
+    fi
+
+    sorted_freeze_list="${_P_STAGE}/freeze_files.sorted"
+    if ! printf '%s\n' \
+      "$archive_name" \
+      "${archive_name}.sha256" \
+      'airgosbx-gui.html' \
+      'cli-schema.json' \
+      'dev2/install.sh' | LC_ALL=C sort > "$sorted_freeze_list"; then
+      _p_err "failed sorting frozen candidate file list"
+      return 1
+    fi
+    while IFS= read -r f_item || [ -n "$f_item" ]; do
+      [ -n "$f_item" ] || continue
+      freeze_files+=( "$f_item" )
+    done < "$sorted_freeze_list"
+
+    dst_tmp_sums=$(mktemp "${out_dir}/.SHA256SUMS.candidate.XXXXXX") || return 1
+    if ! (
+      cd -- "$out_dir" || exit 1
+      LC_ALL=C sha256sum -- "${freeze_files[@]}"
+    ) > "$dst_tmp_sums" \
+      || ! chmod 0644 -- "$dst_tmp_sums" \
+      || ! mv -f -- "$dst_tmp_sums" "$final_sums"; then
+      rm -f -- "$dst_tmp_sums"
+      _p_err "failed generating SHA256SUMS.candidate in ${out_dir}"
+      return 1
+    fi
+
+    if ! ( cd -- "$out_dir" && LC_ALL=C sha256sum -c -- SHA256SUMS.candidate >/dev/null 2>&1 ); then
+      _p_err "SHA256SUMS.candidate self-check failed in ${out_dir}"
+      return 3
+    fi
+
+    _p_info "frozen candidate set in ${out_dir} (sha256=${archive_sha})"
+    printf 'PACKAGE_OK release_id=%s archive=%s sha256=%s schema=%s candidate_sums=%s\n' \
+      "$release_id" "$final_archive" "$final_sha" "$final_schema" "$final_sums"
+    return 0
   fi
 
   _p_info "built ${final_archive} (sha256=${archive_sha})"

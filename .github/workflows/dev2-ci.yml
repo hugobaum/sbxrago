@@ -41,7 +41,7 @@ jobs:
       - name: Validate JSON contracts, sources.tsv, and offline cli-schema contract
         run: |
           python3 -B - <<'PYEOF'
-          import json, pathlib, sys
+          import json, pathlib, re, sys
 
           root = pathlib.Path(".")
           json_files = [
@@ -58,6 +58,7 @@ jobs:
 
           # Verify offline cli-schema.json fields expected by GUI and launcher
           cli = parsed["contracts/cli-schema.json"]
+          protos = parsed["contracts/protocols.json"]
           assert cli["schema_version"] == "2.0.0", "unexpected cli-schema schema_version"
           assert cli["contract_version"] == "2.0.0", "unexpected cli-schema contract_version"
           assert cli["target_version"] == "v2.0.0", "unexpected target_version"
@@ -65,6 +66,21 @@ jobs:
           assert cli["release_channels"]["dev2"]["bootstrap_path"] == "dev2/install.sh", "unexpected dev2 bootstrap_path"
           assert cli["release_channels"]["v1"]["bootstrap_path"] == "main/airgosbx.sh", "unexpected v1 bootstrap_path"
           assert cli["release_channels"]["dev2"]["never_fallback_to_v1"] is True, "must forbid v1 fallback"
+
+          # Verify S6.2 cross-artifact version & XHTTP preset lock (constants.sh == airgosbx-gui.html == contracts)
+          ver_re = re.compile(cli["version_format"]["display_regex"])
+          const_text = (root / "src/core/constants.sh").read_text(encoding="utf-8")
+          gui_text = (root / "airgosbx-gui.html").read_text(encoding="utf-8")
+          const_ver = re.search(r"^AGSBX_VERSION='([^']+)'$", const_text, re.M).group(1)
+          const_contract = re.search(r"^AGSBX_CONTRACT_VERSION='([^']+)'$", const_text, re.M).group(1)
+          const_xhttp = re.search(r"^AGSBX_XHTTP_DEFAULTS_VERSION='([^']+)'$", const_text, re.M).group(1)
+          gui_ver = re.search(r"^\s*version:'([^']+)'", gui_text, re.M).group(1)
+          gui_contract = re.search(r"^\s*contractVersion:'([^']+)'", gui_text, re.M).group(1)
+          gui_preset = re.search(r"^\s*presetVersion:'([^']+)'", gui_text, re.M).group(1)
+          assert ver_re.match(const_ver), f"constants.sh version invalid: {const_ver}"
+          assert const_ver == gui_ver, f"version drift: constants.sh={const_ver} vs gui={gui_ver}"
+          assert const_contract == cli["contract_version"] == gui_contract, "contract_version drift"
+          assert const_xhttp == protos["xhttp_defaults_version"] == gui_preset, "xhttp_defaults_version drift"
 
           # Verify sources.tsv strictly has 11 tab-separated columns per non-comment row
           raw_lines = (root / "contracts/sources.tsv").read_text(encoding="utf-8").splitlines()
@@ -74,7 +90,7 @@ jobs:
               cols = line.split("\t")
               assert len(cols) == 11, f"sources.tsv data row {idx} has {len(cols)} cols (expected 11)"
 
-          print("CONTRACTS_OK")
+          print(f"CONTRACTS_OK (version={const_ver}, preset={const_xhttp})")
           PYEOF
 
       - name: Bash syntax check (bash -n) on all dev2 scripts
@@ -152,20 +168,22 @@ jobs:
         run: node tests/gui/test_gui_case23.mjs
 
   reproducible-package:
-    name: Reproducible Linux Bundle & Out-of-Repo Verification
+    name: Reproducible Linux Bundle, Candidate Freeze & Out-of-Repo Verification
     needs: static-and-contracts
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       release_id: ${{ steps.pack.outputs.release_id }}
       archive_name: ${{ steps.pack.outputs.archive_name }}
+      candidate_sums_sha256: ${{ steps.pack.outputs.candidate_sums_sha256 }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Build bundle from two independent clean archives and assert byte-for-byte identity
+      - name: Freeze deterministic candidate set from two clean archives and lock digests (S6.2)
         id: pack
         run: |
+          commit_full=$(git rev-parse HEAD)
           commit_short=$(git rev-parse --short=7 HEAD | LC_ALL=C awk '{ print tolower($0) }')
           dir_a="${RUNNER_TEMP}/clean-a"
           dir_b="${RUNNER_TEMP}/clean-b"
@@ -180,34 +198,90 @@ jobs:
           git archive --format=tar -o "${RUNNER_TEMP}/src-b.tar" HEAD
           tar -xf "${RUNNER_TEMP}/src-b.tar" -C "$dir_b"
 
-          res_a=$(bash "${dir_a}/scripts/package-release.sh" --repo-dir "$dir_a" --out-dir "$out_a" --commit "$commit_short")
+          res_a=$(bash "${dir_a}/scripts/package-release.sh" --repo-dir "$dir_a" --out-dir "$out_a" --commit "$commit_short" --freeze-candidate)
           echo "$res_a"
           sleep 1
-          res_b=$(bash "${dir_b}/scripts/package-release.sh" --repo-dir "$dir_b" --out-dir "$out_b" --commit "$commit_short")
+          res_b=$(bash "${dir_b}/scripts/package-release.sh" --repo-dir "$dir_b" --out-dir "$out_b" --commit "$commit_short" --freeze-candidate)
           echo "$res_b"
 
           rel_id=$(printf '%s\n' "$res_a" | awk '/^PACKAGE_OK / { sub(/^.*release_id=/, ""); sub(/ archive=.*$/, ""); print; exit }')
           arc_name="airgosbx-${rel_id}.tar.gz"
 
-          cmp -s "${out_a}/${arc_name}" "${out_b}/${arc_name}"
-          cmp -s "${out_a}/${arc_name}.sha256" "${out_b}/${arc_name}.sha256"
-          cmp -s "${out_a}/cli-schema.json" "${out_b}/cli-schema.json"
+          # Assert byte-for-byte identity across ALL frozen deliverables and SHA256SUMS.candidate
+          for f in "$arc_name" "${arc_name}.sha256" cli-schema.json airgosbx-gui.html dev2/install.sh SHA256SUMS.candidate; do
+            cmp -s "${out_a}/${f}" "${out_b}/${f}"
+          done
 
-          echo "REPRODUCIBLE_OK: ${arc_name}"
-          cat "${out_a}/${arc_name}.sha256"
+          echo "REPRODUCIBLE_FREEZE_OK: ${arc_name}"
+          cat "${out_a}/SHA256SUMS.candidate"
 
-          mkdir -p "${RUNNER_TEMP}/candidate"
-          cp -- "${out_a}/${arc_name}" "${out_a}/${arc_name}.sha256" "${out_a}/cli-schema.json" "${RUNNER_TEMP}/candidate/"
+          cand_dir="${RUNNER_TEMP}/candidate"
+          mkdir -p "${cand_dir}/dev2"
+          cp -- "${out_a}/${arc_name}" "${out_a}/${arc_name}.sha256" "${out_a}/cli-schema.json" "${out_a}/airgosbx-gui.html" "${out_a}/SHA256SUMS.candidate" "${cand_dir}/"
+          cp -- "${out_a}/dev2/install.sh" "${cand_dir}/dev2/install.sh"
+          chmod 0755 -- "${cand_dir}/dev2/install.sh"
+
+          ( cd "$cand_dir" && LC_ALL=C sha256sum -c SHA256SUMS.candidate )
+
+          agsbx_ver=$(LC_ALL=C awk '/^AGSBX_VERSION=/ { sub(/^AGSBX_VERSION='\''/, ""); sub(/'\''$/, ""); print; exit }' "${dir_a}/src/core/constants.sh")
+          xhttp_ver=$(LC_ALL=C awk '/^AGSBX_XHTTP_DEFAULTS_VERSION=/ { sub(/^AGSBX_XHTTP_DEFAULTS_VERSION='\''/, ""); sub(/'\''$/, ""); print; exit }' "${dir_a}/src/core/constants.sh")
+          sums_sha=$(LC_ALL=C sha256sum -- "${cand_dir}/SHA256SUMS.candidate" | LC_ALL=C awk '{ print tolower($1) }')
+
+          {
+            printf '# Airgosbx dev2 S6.2 Frozen Candidate Digest Lock\n'
+            printf 'source_commit_full=%s\n' "$commit_full"
+            printf 'source_commit_short=%s\n' "$commit_short"
+            printf 'source_ref=%s\n' "${GITHUB_REF_NAME:-unknown}"
+            printf 'ci_run_id=%s\n' "${GITHUB_RUN_ID:-local}"
+            printf 'ci_run_attempt=%s\n' "${GITHUB_RUN_ATTEMPT:-1}"
+            printf 'release_id=%s\n' "$rel_id"
+            printf 'agsbx_version=%s\n' "$agsbx_ver"
+            printf 'gui_version=%s\n' "$agsbx_ver"
+            printf 'contract_version=2.0.0\n'
+            printf 'xhttp_defaults_version=%s\n' "$xhttp_ver"
+            printf 'official_dev2_channel=dev2/install.sh\n'
+            printf 'official_v1_channel=main/airgosbx.sh\n'
+            printf 'v1_airgosbx_sh_untouched=yes\n'
+            printf 'candidate_sums_sha256=%s\n' "$sums_sha"
+            printf '\n# Frozen deliverables (SHA-256 & exact byte sizes)\n'
+            while IFS= read -r sum_line; do
+              [ -n "$sum_line" ] || continue
+              f_sha="${sum_line%%  *}"
+              f_rel="${sum_line#*  }"
+              f_bytes=$(stat -c '%s' -- "${cand_dir}/${f_rel}")
+              printf '%s  %s  (%s bytes)\n' "$f_sha" "$f_rel" "$f_bytes"
+            done < "${cand_dir}/SHA256SUMS.candidate"
+            printf '\n# Immutability gate\n'
+            printf '# All S6.3 CI regression and S6.4 4-OS VPS sign-off MUST consume this exact frozen\n'
+            printf '# artifact set verified via `sha256sum -c SHA256SUMS.candidate` without rebuilding.\n'
+          } > "${cand_dir}/CANDIDATE_FREEZE.txt"
+          chmod 0644 -- "${cand_dir}/CANDIDATE_FREEZE.txt"
+          cat "${cand_dir}/CANDIDATE_FREEZE.txt"
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              printf '### S6.2 Frozen Candidate Artifacts (`%s`)\n\n' "$rel_id"
+              printf -- '- **Commit**: `%s` (`%s`)\n' "$commit_full" "${GITHUB_REF_NAME:-unknown}"
+              printf -- '- **Version**: `%s` (contract `2.0.0`, XHTTP preset `%s`)\n' "$agsbx_ver" "$xhttp_ver"
+              printf -- '- **SHA256SUMS.candidate digest**: `%s`\n\n' "$sums_sha"
+              printf '```text\n'
+              cat "${cand_dir}/SHA256SUMS.candidate"
+              printf '```\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
           printf 'release_id=%s\n' "$rel_id" >> "$GITHUB_OUTPUT"
           printf 'archive_name=%s\n' "$arc_name" >> "$GITHUB_OUTPUT"
+          printf 'candidate_sums_sha256=%s\n' "$sums_sha" >> "$GITHUB_OUTPUT"
 
       - name: Out-of-repo unpack verification (zero $PWD / repo dependency)
         run: |
-          arc="${RUNNER_TEMP}/candidate/${{ steps.pack.outputs.archive_name }}"
-          schema="${RUNNER_TEMP}/candidate/cli-schema.json"
+          cand_dir="${RUNNER_TEMP}/candidate"
+          arc="${cand_dir}/${{ steps.pack.outputs.archive_name }}"
+          schema="${cand_dir}/cli-schema.json"
           unpack_dir="${RUNNER_TEMP}/isolated-bundle"
           mkdir -p "$unpack_dir"
+          ( cd "$cand_dir" && LC_ALL=C sha256sum -c SHA256SUMS.candidate )
           tar -xzf "$arc" -C "$unpack_dir"
 
           (
@@ -233,14 +307,11 @@ jobs:
             AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" cmds >/dev/null
           )
 
-      - name: Upload candidate bundle artifacts (never auto-publishes release)
+      - name: Upload frozen candidate artifact set (never auto-publishes release)
         uses: actions/upload-artifact@v7
         with:
           name: dev2-candidate-bundle
-          path: |
-            ${{ runner.temp }}/candidate/airgosbx-*.tar.gz
-            ${{ runner.temp }}/candidate/airgosbx-*.tar.gz.sha256
-            ${{ runner.temp }}/candidate/cli-schema.json
+          path: ${{ runner.temp }}/candidate
           if-no-files-found: error
 
   test-3awk-matrix:
@@ -340,9 +411,13 @@ jobs:
               phase=bats
               bats --timing "$@"
 
-              # 2. Verify out-of-repo unpacked bundle under this exact OS/AWK/tar/sha256sum toolchain
+              # 2. Verify frozen candidate digest lock & out-of-repo unpacked bundle under this OS/AWK toolchain
               report_phase_time
               phase=bundle
+              ( cd /bundle && sha256sum -c SHA256SUMS.candidate )
+              test -f /bundle/CANDIDATE_FREEZE.txt
+              cmp -s /bundle/dev2/install.sh /work/dev2/install.sh
+              cmp -s /bundle/airgosbx-gui.html /work/airgosbx-gui.html
               mkdir -p /tmp/ext-bundle
               tar -xzf "$AGSBX_PREBUILT_BUNDLE" -C /tmp/ext-bundle
               cd /tmp

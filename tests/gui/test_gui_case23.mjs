@@ -1046,7 +1046,7 @@ async function main() {
     'shyjpt 范围包含常见特征端口：1194（OpenVPN）、1195（OpenVPN） 等共 6 个，建议调整跳跃范围。',
     'mierurange 范围包含常见特征端口：7890（Clash / Mihomo） 等共 6 个，建议调整端口段。',
     '检测到 v2.0.0 首版延后项（subcipher=aead-v2）：CLI 将零副作用退出 6，当前 GUI 不主动生成且禁止静默降级或静默丢弃。已原样保留上方命令文本，未改动表单。',
-    'GUI v2.0.0 (261225.6) / 契约 2.0.0；三位版本格式校验通过；双代通道隔离通过（dev2/install.sh vs main/airgosbx.sh）。\n契约中 GUI 未覆盖的命令：无\n契约中 GUI 未覆盖的关键变量：无\n契约中 GUI 未覆盖的敏感键：无\n首版延后项保护：不主动生成 subcipher=aead-v2、--switch-source、--allow-sni-change，导入时保留原文提示。',
+    'GUI v2.0.0 (261225.7) / 契约 2.0.0；三位版本格式校验通过；双代通道隔离通过（dev2/install.sh vs main/airgosbx.sh）。\n契约中 GUI 未覆盖的命令：无\n契约中 GUI 未覆盖的关键变量：无\n契约中 GUI 未覆盖的敏感键：无\n首版延后项保护：不主动生成 subcipher=aead-v2、--switch-source、--allow-sni-change，导入时保留原文提示。',
   ]) {
     const tr = api.translateUiText(composed, 'en');
     assert.equal(cjkRe.test(tr), false, `CJK residue in dynamic EN translation: ${tr}`);
