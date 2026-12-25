@@ -53,16 +53,26 @@ agsbx_diag_pqc_check_proc_godebug() {
   return 0
 }
 
-# List ML-KEM hybrid TLS groups supported by local OpenSSL (colon-separated)
+# List ML-KEM hybrid TLS groups supported by local OpenSSL (colon-separated; single-pass awk)
 agsbx_diag_pqc_openssl_mlkem_groups() {
-  local groups_out='' g='' matched=''
+  local groups_out='' matched=''
   command -v openssl >/dev/null 2>&1 || return 1
   groups_out=$(openssl list -tls-groups 2>/dev/null) || return 1
-  for g in X25519MLKEM768 SecP256r1MLKEM768 SecP384r1MLKEM1024; do
-    if printf '%s\n' "$groups_out" | grep -qiE "(^|[^A-Za-z0-9_])${g}([^A-Za-z0-9_]|$)"; then
-      matched="${matched:+${matched}:}${g}"
-    fi
-  done
+  matched=$(printf '%s\n' "$groups_out" | LC_ALL=C awk '
+    {
+      s = tolower($0)
+      if (s ~ /(^|[^a-z0-9_])x25519mlkem768([^a-z0-9_]|$)/) g1 = 1
+      if (s ~ /(^|[^a-z0-9_])secp256r1mlkem768([^a-z0-9_]|$)/) g2 = 1
+      if (s ~ /(^|[^a-z0-9_])secp384r1mlkem1024([^a-z0-9_]|$)/) g3 = 1
+    }
+    END {
+      out = ""
+      if (g1) out = out (out != "" ? ":" : "") "X25519MLKEM768"
+      if (g2) out = out (out != "" ? ":" : "") "SecP256r1MLKEM768"
+      if (g3) out = out (out != "" ? ":" : "") "SecP384r1MLKEM1024"
+      if (out != "") print out
+    }
+  ')
   [ -n "$matched" ] || return 1
   printf '%s\n' "$matched"
 }
@@ -144,7 +154,9 @@ agsbx_diag_pqc_check_xray() {
   fi
 
   xr_out=$(agsbx_http_run_clean_env "$xr_bin" version 2>/dev/null) || xr_out=''
-  xr_ver=$(agsbx_core_xray_binary_version "$xr_bin" 2>/dev/null) || xr_ver=''
+  xr_ver=$(printf '%s\n' "$xr_out" | LC_ALL=C awk '/^Xray[ \t]+/ { print $2; exit }')
+  xr_ver="${xr_ver#v}"
+  agsbx_semver_valid "$xr_ver" || xr_ver=''
   go_ver=$(_agsbx_diag_pqc_extract_go_ver "$xr_out" 2>/dev/null) || go_ver=''
   if [ -n "$go_ver" ]; then
     if agsbx_semver_ge "$go_ver" '1.24.0' 2>/dev/null; then
@@ -158,25 +170,37 @@ agsbx_diag_pqc_check_xray() {
   fi
   ver_info="Xray ${xr_ver:-unknown}${go_ver:+ / Go ${go_ver}}"
 
-  grep -q '"decryption"[[:space:]]*:[[:space:]]*"mlkem768x25519plus\.' "$xr_cfg" 2>/dev/null && has_vless_enc='yes'
-  if LC_ALL=C awk '
-    /"tag"[[:space:]]*:[[:space:]]*"reality-vision"/ { in_vl = 1 }
-    in_vl && /"decryption"[[:space:]]*:[[:space:]]*"none"/ { found = 1; exit }
-    in_vl && /"streamSettings"/ { exit }
-    END { exit found ? 0 : 1 }
-  ' "$xr_cfg" 2>/dev/null; then
-    has_legacy_vlpt='yes'
-  fi
-  grep -q '"security"[[:space:]]*:[[:space:]]*"tls"' "$xr_cfg" 2>/dev/null && has_std_tls='yes'
-  grep -qE '"maxVersion"[[:space:]]*:[[:space:]]*"1\.[012]"' "$xr_cfg" 2>/dev/null && cfg_blocked='yes'
-  while IFS= read -r curve_line; do
-    [ -n "$curve_line" ] || continue
-    if ! printf '%s' "$curve_line" | grep -qi 'mlkem'; then
-      cfg_blocked='yes'
-    fi
-  done <<EOF_XR_CURVES
-$(grep -oE '"curvePreferences"[[:space:]]*:[[:space:]]*\[[^]]*\]' "$xr_cfg" 2>/dev/null || true)
-EOF_XR_CURVES
+  local xr_scan='' has_xvcdn='no' has_subproxy='no'
+  xr_scan=$(LC_ALL=C awk '
+    /"decryption"[ \t]*:[ \t]*"mlkem768x25519plus\./ { vless_enc = 1 }
+    /"tag"[ \t]*:[ \t]*"reality-vision"/ { in_vl = 1 }
+    in_vl && /"decryption"[ \t]*:[ \t]*"none"/ { legacy_vl = 1; in_vl = 0 }
+    in_vl && /"streamSettings"/ { in_vl = 0 }
+    /"security"[ \t]*:[ \t]*"tls"/ { std_tls = 1 }
+    /"maxVersion"[ \t]*:[ \t]*"1\.[012]"/ { blocked = 1 }
+    /"tag"[ \t]*:[ \t]*"vlessenc-xhttp-cdn"/ { xvcdn = 1 }
+    /"tag"[ \t]*:[ \t]*"sub-https-proxy"/ { subp = 1 }
+    /"curvePreferences"[ \t]*:[ \t]*\[/ {
+      s = $0
+      while (match(s, /"curvePreferences"[ \t]*:[ \t]*\[[^]]*\]/)) {
+        seg = tolower(substr(s, RSTART, RLENGTH))
+        if (index(seg, "mlkem") == 0) blocked = 1
+        s = substr(s, RSTART + RLENGTH)
+      }
+    }
+    END {
+      printf "%s %s %s %s %s %s\n",
+        (vless_enc ? "yes" : "no"),
+        (legacy_vl ? "yes" : "no"),
+        (std_tls ? "yes" : "no"),
+        (blocked ? "yes" : "no"),
+        (xvcdn ? "yes" : "no"),
+        (subp ? "yes" : "no")
+    }
+  ' "$xr_cfg" 2>/dev/null) || xr_scan='no no no no no no'
+  IFS=' ' read -r has_vless_enc has_legacy_vlpt has_std_tls cfg_blocked has_xvcdn has_subproxy <<EOF_XR_SCAN
+$xr_scan
+EOF_XR_SCAN
 
   if agsbx_svc_inspect xray PQC_XR_SVC 2>/dev/null; then
     local st=''
@@ -192,9 +216,9 @@ EOF_XR_CURVES
 
   if [ "$xr_run" = 'yes' ] && [ "$has_std_tls" = 'yes' ]; then
     if [ -f "${AGSBX_FILE_STATE_PORTS:-}" ] && agsbx_kv_load "${AGSBX_FILE_STATE_PORTS}" PQC_XR_P 'ports' 1 2>/dev/null; then
-      if grep -q '"tag"[[:space:]]*:[[:space:]]*"vlessenc-xhttp-cdn"' "$xr_cfg" 2>/dev/null; then
+      if [ "$has_xvcdn" = 'yes' ]; then
         _agsbx_kv_get_into PQC_XR_P 'port.xvcdnpt' probe_port || probe_port=''
-      elif grep -q '"tag"[[:space:]]*:[[:space:]]*"sub-https-proxy"' "$xr_cfg" 2>/dev/null; then
+      elif [ "$has_subproxy" = 'yes' ]; then
         _agsbx_kv_get_into PQC_XR_P 'port.sub_proxy' probe_port || probe_port=''
       fi
     fi
@@ -266,7 +290,9 @@ agsbx_diag_pqc_check_singbox() {
   fi
 
   sb_out=$(agsbx_http_run_clean_env "$sb_bin" version 2>/dev/null) || sb_out=''
-  sb_ver=$(agsbx_core_singbox_binary_version "$sb_bin" 2>/dev/null) || sb_ver=''
+  sb_ver=$(printf '%s\n' "$sb_out" | LC_ALL=C awk '/^sing-box[ \t]+version[ \t]+/ { print $3; exit }')
+  sb_ver="${sb_ver#v}"
+  agsbx_semver_valid "$sb_ver" || sb_ver=''
   go_ver=$(_agsbx_diag_pqc_extract_go_ver "$sb_out" 2>/dev/null) || go_ver=''
   if [ -n "$go_ver" ]; then
     if agsbx_semver_ge "$go_ver" '1.24.0' 2>/dev/null; then
@@ -280,21 +306,37 @@ agsbx_diag_pqc_check_singbox() {
   fi
   ver_info="Sing-box ${sb_ver:-unknown}${go_ver:+ / Go ${go_ver}}"
 
-  if grep -qE '"tag"[[:space:]]*:[[:space:]]*"(hy2-sb|tuic5-sb|anytls-sb|sub-https-proxy)"' "$sb_cfg" 2>/dev/null; then
-    has_std_tls='yes'
-  fi
-  grep -q '"tag"[[:space:]]*:[[:space:]]*"anyreality-sb"' "$sb_cfg" 2>/dev/null && has_arpt='yes'
-  grep -q '"method"[[:space:]]*:[[:space:]]*"2022-blake3-aes-256-gcm"' "$sb_cfg" 2>/dev/null && has_ss256='yes'
-  grep -q '"method"[[:space:]]*:[[:space:]]*"2022-blake3-aes-128-gcm"' "$sb_cfg" 2>/dev/null && has_ss128='yes'
-  grep -qE '"max_version"[[:space:]]*:[[:space:]]*"1\.[012]"' "$sb_cfg" 2>/dev/null && cfg_blocked='yes'
-  while IFS= read -r curve_line; do
-    [ -n "$curve_line" ] || continue
-    if ! printf '%s' "$curve_line" | grep -qi 'mlkem'; then
-      cfg_blocked='yes'
-    fi
-  done <<EOF_SB_CURVES
-$(grep -oE '"curve_preferences"[[:space:]]*:[[:space:]]*\[[^]]*\]' "$sb_cfg" 2>/dev/null || true)
-EOF_SB_CURVES
+  local sb_scan='' has_anytls='no' has_sb_subproxy='no'
+  sb_scan=$(LC_ALL=C awk '
+    /"tag"[ \t]*:[ \t]*"(hy2-sb|tuic5-sb|anytls-sb|sub-https-proxy)"/ { std_tls = 1 }
+    /"tag"[ \t]*:[ \t]*"anyreality-sb"/ { arpt = 1 }
+    /"tag"[ \t]*:[ \t]*"anytls-sb"/ { anytls = 1 }
+    /"tag"[ \t]*:[ \t]*"sub-https-proxy"/ { subp = 1 }
+    /"method"[ \t]*:[ \t]*"2022-blake3-aes-256-gcm"/ { ss256 = 1 }
+    /"method"[ \t]*:[ \t]*"2022-blake3-aes-128-gcm"/ { ss128 = 1 }
+    /"max_version"[ \t]*:[ \t]*"1\.[012]"/ { blocked = 1 }
+    /"curve_preferences"[ \t]*:[ \t]*\[/ {
+      s = $0
+      while (match(s, /"curve_preferences"[ \t]*:[ \t]*\[[^]]*\]/)) {
+        seg = tolower(substr(s, RSTART, RLENGTH))
+        if (index(seg, "mlkem") == 0) blocked = 1
+        s = substr(s, RSTART + RLENGTH)
+      }
+    }
+    END {
+      printf "%s %s %s %s %s %s %s\n",
+        (std_tls ? "yes" : "no"),
+        (arpt ? "yes" : "no"),
+        (ss256 ? "yes" : "no"),
+        (ss128 ? "yes" : "no"),
+        (blocked ? "yes" : "no"),
+        (anytls ? "yes" : "no"),
+        (subp ? "yes" : "no")
+    }
+  ' "$sb_cfg" 2>/dev/null) || sb_scan='no no no no no no no'
+  IFS=' ' read -r has_std_tls has_arpt has_ss256 has_ss128 cfg_blocked has_anytls has_sb_subproxy <<EOF_SB_SCAN
+$sb_scan
+EOF_SB_SCAN
 
   if agsbx_svc_inspect singbox PQC_SB_SVC 2>/dev/null; then
     local st=''
@@ -310,9 +352,9 @@ EOF_SB_CURVES
 
   if [ "$sb_run" = 'yes' ] && [ "$has_std_tls" = 'yes' ]; then
     if [ -f "${AGSBX_FILE_STATE_PORTS:-}" ] && agsbx_kv_load "${AGSBX_FILE_STATE_PORTS}" PQC_SB_P 'ports' 1 2>/dev/null; then
-      if grep -q '"tag"[[:space:]]*:[[:space:]]*"anytls-sb"' "$sb_cfg" 2>/dev/null; then
+      if [ "$has_anytls" = 'yes' ]; then
         _agsbx_kv_get_into PQC_SB_P 'port.anpt' probe_port || probe_port=''
-      elif grep -q '"tag"[[:space:]]*:[[:space:]]*"sub-https-proxy"' "$sb_cfg" 2>/dev/null; then
+      elif [ "$has_sb_subproxy" = 'yes' ]; then
         _agsbx_kv_get_into PQC_SB_P 'port.sub_proxy' probe_port || probe_port=''
       fi
     fi
@@ -389,14 +431,23 @@ agsbx_diag_pqc_check_caddy() {
   fi
   ver_info="Caddy${go_ver:+ / Go ${go_ver}}"
 
-  grep -qiE '^[[:space:]]*protocols[[:space:]].*tls1\.2[[:space:]]*$' "$cd_cfg" 2>/dev/null && cfg_blocked='yes'
-  if grep -qiE '^[[:space:]]*curves[[:space:]]+' "$cd_cfg" 2>/dev/null; then
-    if grep -qiE '^[[:space:]]*curves[[:space:]].*mlkem' "$cd_cfg" 2>/dev/null; then
-      explicit_mlkem='yes'
-    else
-      cfg_blocked='yes'
-    fi
-  fi
+  local cd_scan=''
+  cd_scan=$(LC_ALL=C awk '
+    {
+      s = tolower($0)
+      if (s ~ /^[ \t]*protocols[ \t].*tls1\.2[ \t]*$/) blocked = 1
+      if (s ~ /^[ \t]*curves[ \t]+/) {
+        if (index(s, "mlkem") > 0) expl = 1
+        else blocked = 1
+      }
+    }
+    END {
+      printf "%s %s\n", (blocked ? "yes" : "no"), (expl ? "yes" : "no")
+    }
+  ' "$cd_cfg" 2>/dev/null) || cd_scan='no no'
+  IFS=' ' read -r cfg_blocked explicit_mlkem <<EOF_CD_SCAN
+$cd_scan
+EOF_CD_SCAN
 
   if agsbx_svc_inspect caddy PQC_CD_SVC 2>/dev/null; then
     local st=''

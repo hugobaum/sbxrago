@@ -205,9 +205,11 @@ _agsbx_up_verify_tar_members() {
 # Verify unpacked release bundle integrity (manifest.meta + batch sha256sum -c + launcher_compat + contract)
 _agsbx_up_verify_release_dir() {
   local dir="${1:-}"
-  local req rel_path f_type f_mode full meta_count=0
-  local st uid perm lcompat='' cver=''
+  local req rel_path f_type f_mode full stat_out='' st_line uid perm exp_mode idx=0
+  local lcompat='' cver=''
+  local stat_paths=() exp_modes=() rel_paths=()
   local re_rel='^[A-Za-z0-9_./-]+$'
+  local re_uid='^[0-9]+$'
   local re_perm='^[0-7]{3,4}$'
 
   [ -n "$dir" ] && [ -d "$dir" ] && [ ! -L "$dir" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
@@ -242,16 +244,33 @@ _agsbx_up_verify_release_dir() {
       dir)  [ -d "$full" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}" ;;
       *)    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}" ;;
     esac
-    st=$(agsbx_fs_stat_uid_mode "$full") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-    uid="${st%% *}"
-    perm="${st##* }"
-    if [ "$uid" != '0' ] || [ $(( 8#$perm & 022 )) -ne 0 ] || [ $(( 8#$perm )) -ne $(( 8#$f_mode )) ]; then
-      agsbx_log_err "ownership/mode mismatch in bundle for ${rel_path} (uid=${uid}, perm=${perm}, expected=${f_mode})"
+    stat_paths+=( "$full" )
+    exp_modes+=( "$f_mode" )
+    rel_paths+=( "$rel_path" )
+  done < "${dir}/manifest.meta"
+  [ "${#stat_paths[@]}" -gt 0 ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+
+  _agsbx_fs_probe_stat_style || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  if [ "$_AGSBX_STAT_STYLE" = 'gnu' ]; then
+    stat_out=$(stat -c '%u %a' -- "${stat_paths[@]}" 2>/dev/null) || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  else
+    stat_out=$(stat -f '%u %Lp' -- "${stat_paths[@]}" 2>/dev/null) || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+  while IFS= read -r st_line; do
+    [ "$idx" -lt "${#stat_paths[@]}" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+    uid="${st_line%% *}"
+    perm="${st_line##* }"
+    exp_mode="${exp_modes[$idx]}"
+    [[ "$uid" =~ $re_uid ]] && [[ "$perm" =~ $re_perm ]] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+    if [ "$uid" != '0' ] || [ $(( 8#$perm & 022 )) -ne 0 ] || [ $(( 8#$perm )) -ne $(( 8#$exp_mode )) ]; then
+      agsbx_log_err "ownership/mode mismatch in bundle for ${rel_paths[$idx]} (uid=${uid}, perm=${perm}, expected=${exp_mode})"
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
-    meta_count=$(( meta_count + 1 ))
-  done < "${dir}/manifest.meta"
-  [ "$meta_count" -gt 0 ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+    idx=$(( idx + 1 ))
+  done <<EOF_UP_STAT
+$stat_out
+EOF_UP_STAT
+  [ "$idx" -eq "${#stat_paths[@]}" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
 
   # Single-process batch manifest check (D-8; GNU & BusyBox sha256sum compatible)
   if ! ( cd -- "$dir" && agsbx_http_run_clean_env sha256sum -c manifest.sha256 >/dev/null 2>&1 ); then

@@ -323,14 +323,14 @@ agsbx_cert_decide_final_source() {
 
   agsbx_kv_clear "$out_ns" || return 1
 
-  cert_mode=$(agsbx_kv_get SPEC 'cert.mode' 2>/dev/null) || cert_mode='auto'
-  cert_ym=$(agsbx_kv_get SPEC 'cert.ym' 2>/dev/null) || cert_ym=''
-  cert_ip=$(agsbx_kv_get SPEC 'cert.ip' 2>/dev/null) || cert_ip=''
-  cert_crt=$(agsbx_kv_get SPEC 'cert.crt' 2>/dev/null) || cert_crt=''
-  cert_key=$(agsbx_kv_get SPEC 'cert.key' 2>/dev/null) || cert_key=''
-  cert_dns=$(agsbx_kv_get SPEC 'cert.dns' 2>/dev/null) || cert_dns=''
-  cert_wild=$(agsbx_kv_get SPEC 'cert.wild' 2>/dev/null) || cert_wild='no'
-  cert_ca=$(agsbx_kv_get SPEC 'cert.ca' 2>/dev/null) || cert_ca='auto'
+  _agsbx_kv_get_into SPEC 'cert.mode' cert_mode || cert_mode='auto'
+  _agsbx_kv_get_into SPEC 'cert.ym' cert_ym || cert_ym=''
+  _agsbx_kv_get_into SPEC 'cert.ip' cert_ip || cert_ip=''
+  _agsbx_kv_get_into SPEC 'cert.crt' cert_crt || cert_crt=''
+  _agsbx_kv_get_into SPEC 'cert.key' cert_key || cert_key=''
+  _agsbx_kv_get_into SPEC 'cert.dns' cert_dns || cert_dns=''
+  _agsbx_kv_get_into SPEC 'cert.wild' cert_wild || cert_wild='no'
+  _agsbx_kv_get_into SPEC 'cert.ca' cert_ca || cert_ca='auto'
 
   if [ "$cert_mode" = 'interactive' ]; then
     agsbx_log_err "cert=interactive is only supported via interactive TUI (scheduled for P5/S5.4)"
@@ -350,10 +350,10 @@ agsbx_cert_decide_final_source() {
       return "$load_rc"
     fi
     has_existing='yes'
-    cur_source=$(agsbx_kv_get CERT_DEC_CUR 'source') || return 3
-    cur_mode=$(agsbx_kv_get CERT_DEC_CUR 'mode') || return 3
-    cur_sni=$(agsbx_kv_get CERT_DEC_CUR 'sni') || return 3
-    cur_idents=$(agsbx_kv_get CERT_DEC_CUR 'identifiers' 2>/dev/null) || cur_idents="$cur_sni"
+    _agsbx_kv_get_into CERT_DEC_CUR 'source' cur_source || return 3
+    _agsbx_kv_get_into CERT_DEC_CUR 'mode' cur_mode || return 3
+    _agsbx_kv_get_into CERT_DEC_CUR 'sni' cur_sni || return 3
+    _agsbx_kv_get_into CERT_DEC_CUR 'identifiers' cur_idents || cur_idents="$cur_sni"
   fi
 
   # Derive requested source & identifiers
@@ -411,8 +411,8 @@ agsbx_cert_decide_final_source() {
   else
     # cert=auto with no explicit cert parameters
     local naive_en='' naive_dom=''
-    naive_en=$(agsbx_kv_get SPEC 'proto.naive.enabled' 2>/dev/null) || naive_en=''
-    naive_dom=$(agsbx_kv_get SPEC 'naive.domain' 2>/dev/null) || naive_dom=''
+    _agsbx_kv_get_into SPEC 'proto.naive.enabled' naive_en || naive_en=''
+    _agsbx_kv_get_into SPEC 'naive.domain' naive_dom || naive_dom=''
     if [ "$has_existing" = 'yes' ]; then
       req_source="$cur_source"
       req_mode="$cur_mode"
@@ -442,7 +442,7 @@ agsbx_cert_decide_final_source() {
 
   # P5/S5.1: HTTPS subscription strictly requires a publicly trusted CA certificate (reject self-signed pre-cutover)
   local sub_en=''
-  sub_en=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en='no'
+  _agsbx_kv_get_into SPEC 'sub.enabled' sub_en || sub_en='no'
   if [ "$sub_en" = 'yes' ] && [ "$req_mode" = 'selfsigned' ]; then
     agsbx_log_err "HTTPS subscription requires a publicly trusted CA certificate (ACME, Caddy, or external cert); self-signed certificates are rejected"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
@@ -570,7 +570,7 @@ agsbx_cert_prepare_for_deploy() {
 
   if [ -f "${certs_dir}/active.kv" ] && [ ! -L "${certs_dir}/active.kv" ]; then
     if agsbx_kv_load "${certs_dir}/active.kv" CERT_PREP_OLD 'cert_active' 1 2>/dev/null; then
-      prev_gen=$(agsbx_kv_get CERT_PREP_OLD 'generation' 2>/dev/null) || prev_gen=''
+      _agsbx_kv_get_into CERT_PREP_OLD 'generation' prev_gen || prev_gen=''
     fi
   fi
 
@@ -649,14 +649,14 @@ agsbx_cert_configs_match_paths() {
       [ "$jtype" = 'string' ] || continue
       case "$ptr" in
         */certificateFile|*/certificate_path)
-          val=$(agsbx_json_unescape_str "$jval") || { bad=1; break; }
+          _agsbx_json_unescape_into "$jval" val || { bad=1; break; }
           if [ "$val" != "$expected_cert" ]; then
             agsbx_log_err "config ${cfg_file} references stale certificate path (${val} != ${expected_cert})"
             bad=1
           fi
           ;;
         */keyFile|*/key_path)
-          val=$(agsbx_json_unescape_str "$jval") || { bad=1; break; }
+          _agsbx_json_unescape_into "$jval" val || { bad=1; break; }
           if [ "$val" != "$expected_key" ]; then
             agsbx_log_err "config ${cfg_file} references stale key path (${val} != ${expected_key})"
             bad=1
@@ -816,11 +816,11 @@ _agsbx_cert_hydrate_spec_and_plan() {
     pf="${AGSBX_DIR_SECRETS:?}/xray-profiles/${p}.kv"
     if [ -f "$pf" ] && [ ! -L "$pf" ]; then
       if agsbx_secrets_load_xray_profile_kv "$pf" "$p" CERT_HYD_PROF 2>/dev/null; then
-        pref=$(agsbx_kv_get CERT_HYD_PROF 'prefix' 2>/dev/null) || pref=''
+        _agsbx_kv_get_into CERT_HYD_PROF 'prefix' pref || pref=''
         if [ -n "$pref" ]; then
-          v=$(agsbx_kv_get CERT_HYD_PROF 'has_extra' 2>/dev/null) || v='no'
+          _agsbx_kv_get_into CERT_HYD_PROF 'has_extra' v || v='no'
           agsbx_kv_set SPEC "xray.extra.${pref}" "$v" || return 1
-          v=$(agsbx_kv_get CERT_HYD_PROF 'fm_masks' 2>/dev/null) || v='none'
+          _agsbx_kv_get_into CERT_HYD_PROF 'fm_masks' v || v='none'
           agsbx_kv_set SPEC "xray.fm.${pref}" "$v" || return 1
         fi
       fi
@@ -1136,25 +1136,25 @@ agsbx_engine_cert_run() {
       [ "$we_lock" = 'yes' ] && agsbx_lock_release
       return "$load_rc"
     fi
-    cur_gen=$(agsbx_kv_get CERT_ST 'generation') || cur_gen='unknown'
-    cur_prev=$(agsbx_kv_get CERT_ST 'previous_generation' 2>/dev/null) || cur_prev='none'
-    cur_mode=$(agsbx_kv_get CERT_ST 'mode') || cur_mode='unknown'
-    cur_src=$(agsbx_kv_get CERT_ST 'source') || cur_src='unknown'
-    cur_sni=$(agsbx_kv_get CERT_ST 'sni') || cur_sni='unknown'
-    cur_sha=$(agsbx_kv_get CERT_ST 'sha256') || cur_sha='unknown'
-    cur_cert=$(agsbx_kv_get CERT_ST 'cert_path') || cur_cert=''
-    cur_key=$(agsbx_kv_get CERT_ST 'key_path') || cur_key=''
+    _agsbx_kv_get_into CERT_ST 'generation' cur_gen || cur_gen='unknown'
+    _agsbx_kv_get_into CERT_ST 'previous_generation' cur_prev || cur_prev='none'
+    _agsbx_kv_get_into CERT_ST 'mode' cur_mode || cur_mode='unknown'
+    _agsbx_kv_get_into CERT_ST 'source' cur_src || cur_src='unknown'
+    _agsbx_kv_get_into CERT_ST 'sni' cur_sni || cur_sni='unknown'
+    _agsbx_kv_get_into CERT_ST 'sha256' cur_sha || cur_sha='unknown'
+    _agsbx_kv_get_into CERT_ST 'cert_path' cur_cert || cur_cert=''
+    _agsbx_kv_get_into CERT_ST 'key_path' cur_key || cur_key=''
 
     nb_iso='unknown' na_iso='unknown' rem_days='unknown'
     if agsbx_cert_read_dates "$cur_cert" CERT_ST_D 2>/dev/null; then
-      nb_iso=$(agsbx_kv_get CERT_ST_D 'not_before_iso' 2>/dev/null) || nb_iso='unknown'
-      na_iso=$(agsbx_kv_get CERT_ST_D 'not_after_iso' 2>/dev/null) || na_iso='unknown'
-      rem_secs=$(agsbx_kv_get CERT_ST_D 'remaining_secs' 2>/dev/null) || rem_secs=''
+      _agsbx_kv_get_into CERT_ST_D 'not_before_iso' nb_iso || nb_iso='unknown'
+      _agsbx_kv_get_into CERT_ST_D 'not_after_iso' na_iso || na_iso='unknown'
+      _agsbx_kv_get_into CERT_ST_D 'remaining_secs' rem_secs || rem_secs=''
       [ -z "$rem_secs" ] || rem_days=$(( rem_secs / 86400 ))
     fi
 
     if agsbx_kv_load "${AGSBX_FILE_STATE_DEPLOY}" CERT_ST_DEP 'deployment' 1 2>/dev/null; then
-      cores=$(agsbx_kv_get CERT_ST_DEP 'cores' 2>/dev/null) || cores=''
+      _agsbx_kv_get_into CERT_ST_DEP 'cores' cores || cores=''
       if ! agsbx_cert_configs_match_paths "$cores" "$cur_cert" "$cur_key" 2>/dev/null; then
         sync_st='drifted'
       fi
@@ -1204,22 +1204,22 @@ agsbx_engine_cert_run() {
     [ "$we_lock" = 'yes' ] && agsbx_lock_release
     return "$load_rc"
   fi
-  cur_gen=$(agsbx_kv_get CERT_CUR 'generation') || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
-  cur_prev=$(agsbx_kv_get CERT_CUR 'previous_generation' 2>/dev/null) || cur_prev=''
-  cur_mode=$(agsbx_kv_get CERT_CUR 'mode') || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
-  cur_src=$(agsbx_kv_get CERT_CUR 'source') || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
-  cur_sni=$(agsbx_kv_get CERT_CUR 'sni') || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
-  cur_idents=$(agsbx_kv_get CERT_CUR 'identifiers' 2>/dev/null) || cur_idents="$cur_sni"
-  cur_sha=$(agsbx_kv_get CERT_CUR 'sha256') || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
-  cur_cert=$(agsbx_kv_get CERT_CUR 'cert_path') || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
-  cur_key=$(agsbx_kv_get CERT_CUR 'key_path') || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
-  cores=$(agsbx_kv_get CERT_DEP 'cores') || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
-  protos=$(agsbx_kv_get CERT_DEP 'protocols') || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
+  _agsbx_kv_get_into CERT_CUR 'generation' cur_gen || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
+  _agsbx_kv_get_into CERT_CUR 'previous_generation' cur_prev || cur_prev=''
+  _agsbx_kv_get_into CERT_CUR 'mode' cur_mode || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
+  _agsbx_kv_get_into CERT_CUR 'source' cur_src || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
+  _agsbx_kv_get_into CERT_CUR 'sni' cur_sni || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
+  _agsbx_kv_get_into CERT_CUR 'identifiers' cur_idents || cur_idents="$cur_sni"
+  _agsbx_kv_get_into CERT_CUR 'sha256' cur_sha || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
+  _agsbx_kv_get_into CERT_CUR 'cert_path' cur_cert || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
+  _agsbx_kv_get_into CERT_CUR 'key_path' cur_key || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
+  _agsbx_kv_get_into CERT_DEP 'cores' cores || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
+  _agsbx_kv_get_into CERT_DEP 'protocols' protos || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 3; }
 
   # R3-05: Refuse mutating cert rotate/rollback if live subscription auth state is broken
   if [ "$action" = 'rotate' ] || [ "$action" = 'rollback' ]; then
     local cert_sub_en=''
-    cert_sub_en=$(agsbx_kv_get CERT_DEP 'sub_enabled' 2>/dev/null) || cert_sub_en='no'
+    _agsbx_kv_get_into CERT_DEP 'sub_enabled' cert_sub_en || cert_sub_en='no'
     if [ "$cert_sub_en" = 'yes' ] && declare -F agsbx_sub_verify_live_consistent >/dev/null 2>&1; then
       if ! agsbx_sub_verify_live_consistent "${AGSBX_DIR_SUB:-}" "${AGSBX_DIR_SECRETS:-}" "${AGSBX_WEBSBX_DIR:-}" 'yes'; then
         if declare -F agsbx_sub_close_public_entry >/dev/null 2>&1; then
@@ -1359,8 +1359,8 @@ agsbx_engine_cert_run() {
         return "$cand_rc"
       fi
 
-      new_sha=$(agsbx_kv_get CERT_CAND 'sha256') || new_sha=''
-      new_gen=$(agsbx_kv_get CERT_CAND 'generation') || new_gen=''
+      _agsbx_kv_get_into CERT_CAND 'sha256' new_sha || new_sha=''
+      _agsbx_kv_get_into CERT_CAND 'generation' new_gen || new_gen=''
 
       # Idempotent skip ONLY when fingerprint, source, AND SNI all match AND configs are already in sync (§6.3)
       if [ "$new_sha" = "$cur_sha" ] \
@@ -1394,8 +1394,8 @@ agsbx_engine_cert_run() {
         return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       fi
       local prev_src prev_sni
-      prev_src=$(agsbx_kv_get CERT_PREV_CAND 'source' 2>/dev/null) || prev_src=''
-      prev_sni=$(agsbx_kv_get CERT_PREV_CAND 'sni' 2>/dev/null) || prev_sni=''
+      _agsbx_kv_get_into CERT_PREV_CAND 'source' prev_src || prev_src=''
+      _agsbx_kv_get_into CERT_PREV_CAND 'sni' prev_sni || prev_sni=''
       if [ "$prev_src" != "$cur_src" ] || [ "$prev_sni" != "$cur_sni" ]; then
         agsbx_log_err "previous generation ${cur_prev} source/SNI (${prev_src}/${prev_sni}) differs from active (${cur_src}/${cur_sni})"
         [ "$we_lock" = 'yes' ] && agsbx_lock_release

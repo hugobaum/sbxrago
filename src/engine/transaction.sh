@@ -134,7 +134,7 @@ agsbx_install_json_read() {
     case "$ptr" in
       /format)
         [ "$jtype" = 'string' ] || return 2
-        fmt=$(agsbx_json_unescape_str "$jval") || return 2
+        _agsbx_json_unescape_into "$jval" fmt || return 2
         ;;
       /layout_version)
         [ "$jtype" = 'number' ] || return 2
@@ -142,31 +142,31 @@ agsbx_install_json_read() {
         ;;
       /contract_version)
         [ "$jtype" = 'string' ] || return 2
-        cver=$(agsbx_json_unescape_str "$jval") || return 2
+        _agsbx_json_unescape_into "$jval" cver || return 2
         ;;
       /implementation)
         [ "$jtype" = 'string' ] || return 2
-        impl=$(agsbx_json_unescape_str "$jval") || return 2
+        _agsbx_json_unescape_into "$jval" impl || return 2
         ;;
       /agsbx_version)
         [ "$jtype" = 'string' ] || return 2
-        aver=$(agsbx_json_unescape_str "$jval") || return 2
+        _agsbx_json_unescape_into "$jval" aver || return 2
         ;;
       /root)
         [ "$jtype" = 'string' ] || return 2
-        root_val=$(agsbx_json_unescape_str "$jval") || return 2
+        _agsbx_json_unescape_into "$jval" root_val || return 2
         ;;
       /created_at)
         [ "$jtype" = 'string' ] || return 2
-        cat_val=$(agsbx_json_unescape_str "$jval") || return 2
+        _agsbx_json_unescape_into "$jval" cat_val || return 2
         ;;
       /updated_at)
         [ "$jtype" = 'string' ] || return 2
-        uat_val=$(agsbx_json_unescape_str "$jval") || return 2
+        _agsbx_json_unescape_into "$jval" uat_val || return 2
         ;;
       /last_tx_id)
         [ "$jtype" = 'string' ] || return 2
-        ltx=$(agsbx_json_unescape_str "$jval") || return 2
+        _agsbx_json_unescape_into "$jval" ltx || return 2
         ;;
     esac
   done <<EOF_INSTALL_JSON
@@ -537,8 +537,8 @@ agsbx_tx_begin() {
   AGSBX_TX_JOURNAL="${tx_dir}/journal.log"
   if [ "$inst_rc" -eq 0 ]; then
     AGSBX_TX_PREV_INSTALL_EXISTED='yes'
-    AGSBX_TX_PREV_COMMITTED_ID=$(agsbx_kv_get TX_PREV_INST 'last_tx_id') || AGSBX_TX_PREV_COMMITTED_ID=''
-    AGSBX_TX_PREV_CREATED_AT=$(agsbx_kv_get TX_PREV_INST 'created_at') || AGSBX_TX_PREV_CREATED_AT=''
+    _agsbx_kv_get_into TX_PREV_INST 'last_tx_id' AGSBX_TX_PREV_COMMITTED_ID || AGSBX_TX_PREV_COMMITTED_ID=''
+    _agsbx_kv_get_into TX_PREV_INST 'created_at' AGSBX_TX_PREV_CREATED_AT || AGSBX_TX_PREV_CREATED_AT=''
   else
     AGSBX_TX_PREV_INSTALL_EXISTED='no'
     AGSBX_TX_PREV_COMMITTED_ID=''
@@ -733,7 +733,7 @@ agsbx_tx_apply_file() {
     agsbx_log_err "refusing un-snapshotted file cutover for step_id=${step_id}"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   }
-  snap_path=$(agsbx_kv_get TX_APPLY_CHK 'path') || return 3
+  _agsbx_kv_get_into TX_APPLY_CHK 'path' snap_path || return 3
   if [ "$snap_path" != "$dest" ]; then
     agsbx_log_err "snapshot path mismatch for step_id=${step_id}"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
@@ -765,7 +765,7 @@ agsbx_tx_remove_file() {
 
   meta_file="${AGSBX_TX_SNAPSHOT_DIR}/files/${step_id}.meta.kv"
   agsbx_kv_load "$meta_file" TX_RM_CHK 'tx_file_snapshot' 1 || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-  snap_path=$(agsbx_kv_get TX_RM_CHK 'path') || return 3
+  _agsbx_kv_get_into TX_RM_CHK 'path' snap_path || return 3
   [ "$snap_path" = "$target" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
 
   agsbx_tx_wal_append 'INTENT' "$step_id" 'file_remove' "$target" 'op=remove' || return 1
@@ -795,7 +795,7 @@ agsbx_tx_apply_service_unit() {
     agsbx_log_err "refusing un-snapshotted service unit cutover for step_id=${step_id}"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   }
-  snap_path=$(agsbx_kv_get TX_UNIT_CHK 'path') || return 3
+  _agsbx_kv_get_into TX_UNIT_CHK 'path' snap_path || return 3
   [ "$snap_path" = "$unit_path" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
 
   rendered=$(agsbx_svc_render_unit "$comp" "$description" "$exec_start" "$extra_unit" "$extra_svc") || return $?
@@ -982,10 +982,10 @@ _agsbx_tx_compensate_file_step() {
     agsbx_log_err "rollback: missing file snapshot metadata for step ${step_id}"
     return 1
   }
-  snap_path=$(agsbx_kv_get TX_COMP_F 'path') || return 1
-  existed=$(agsbx_kv_get TX_COMP_F 'existed') || return 1
-  orig_mode=$(agsbx_kv_get TX_COMP_F 'mode' 2>/dev/null) || orig_mode='0600'
-  orig_sha=$(agsbx_kv_get TX_COMP_F 'sha256' 2>/dev/null) || orig_sha=''
+  _agsbx_kv_get_into TX_COMP_F 'path' snap_path || return 1
+  _agsbx_kv_get_into TX_COMP_F 'existed' existed || return 1
+  _agsbx_kv_get_into TX_COMP_F 'mode' orig_mode || orig_mode='0600'
+  _agsbx_kv_get_into TX_COMP_F 'sha256' orig_sha || orig_sha=''
   [ -n "$orig_mode" ] || orig_mode='0600'
 
   if [ "$snap_path" != "$target" ]; then
@@ -1062,8 +1062,8 @@ _agsbx_tx_compensate_svc_step() {
     agsbx_log_err "rollback: missing service snapshot for step ${step_id}"
     return 1
   }
-  prev_active=$(agsbx_kv_get TX_COMP_SVC 'active_state' 2>/dev/null) || prev_active='unknown'
-  prev_enabled=$(agsbx_kv_get TX_COMP_SVC 'enabled_state' 2>/dev/null) || prev_enabled='unknown'
+  _agsbx_kv_get_into TX_COMP_SVC 'active_state' prev_active || prev_active='unknown'
+  _agsbx_kv_get_into TX_COMP_SVC 'enabled_state' prev_enabled || prev_enabled='unknown'
 
   if [ "$phase" = 'quiesce' ]; then
     case "$prev_active" in
@@ -1139,10 +1139,10 @@ _agsbx_tx_rollback_dir() {
   local r3_restart_steps=''
 
   agsbx_kv_load "$manifest" TX_RB_MAN 'tx_manifest' 1 || return "${AGSBX_EXIT_TX_ROLLBACK_PARTIAL:-5}"
-  op=$(agsbx_kv_get TX_RB_MAN 'operation') || op='custom'
-  created_at=$(agsbx_kv_get TX_RB_MAN 'created_at') || created_at='1970-01-01T00:00:00Z'
-  prev_id=$(agsbx_kv_get TX_RB_MAN 'prev_committed_tx_id' 2>/dev/null) || prev_id=''
-  prev_existed=$(agsbx_kv_get TX_RB_MAN 'prev_install_json_existed' 2>/dev/null) || prev_existed='no'
+  _agsbx_kv_get_into TX_RB_MAN 'operation' op || op='custom'
+  _agsbx_kv_get_into TX_RB_MAN 'created_at' created_at || created_at='1970-01-01T00:00:00Z'
+  _agsbx_kv_get_into TX_RB_MAN 'prev_committed_tx_id' prev_id || prev_id=''
+  _agsbx_kv_get_into TX_RB_MAN 'prev_install_json_existed' prev_existed || prev_existed='no'
 
   if [ ! -f "$journal" ] || [ -L "$journal" ]; then
     agsbx_log_err "rollback: missing or unsafe WAL journal for ${tx_id}"
@@ -1495,9 +1495,9 @@ agsbx_tx_status() {
   takeover_st=$(agsbx_tx_classify_takeover_state) || true
   agsbx_install_json_read TX_STAT_INST >/dev/null || inst_rc=$?
   if [ "$inst_rc" -eq 0 ]; then
-    last_tx=$(agsbx_kv_get TX_STAT_INST 'last_tx_id' 2>/dev/null) || last_tx='none'
-    impl=$(agsbx_kv_get TX_STAT_INST 'implementation' 2>/dev/null) || impl='none'
-    updated=$(agsbx_kv_get TX_STAT_INST 'updated_at' 2>/dev/null) || updated='none'
+    _agsbx_kv_get_into TX_STAT_INST 'last_tx_id' last_tx || last_tx='none'
+    _agsbx_kv_get_into TX_STAT_INST 'implementation' impl || impl='none'
+    _agsbx_kv_get_into TX_STAT_INST 'updated_at' updated || updated='none'
   elif [ "$inst_rc" -eq 2 ]; then
     last_tx='CORRUPTED'
   fi
@@ -1520,10 +1520,10 @@ agsbx_tx_status() {
     tx_dir="${AGSBX_DIR_TX}/${base}"
     if agsbx_tx_valid_id "$base" && [ -d "$tx_dir" ] && [ ! -L "$tx_dir" ] \
       && agsbx_kv_load "${tx_dir}/manifest.kv" TX_STAT_MAN 'tx_manifest' 1 2>/dev/null; then
-      man_stage=$(agsbx_kv_get TX_STAT_MAN 'stage' 2>/dev/null) || man_stage='unknown'
-      man_op=$(agsbx_kv_get TX_STAT_MAN 'operation' 2>/dev/null) || man_op='unknown'
-      man_impl=$(agsbx_kv_get TX_STAT_MAN 'implementation' 2>/dev/null) || man_impl='unknown'
-      pend_reason=$(agsbx_kv_get TX_STAT_MAN 'pending_finalize_reason' 2>/dev/null) || pend_reason=''
+      _agsbx_kv_get_into TX_STAT_MAN 'stage' man_stage || man_stage='unknown'
+      _agsbx_kv_get_into TX_STAT_MAN 'operation' man_op || man_op='unknown'
+      _agsbx_kv_get_into TX_STAT_MAN 'implementation' man_impl || man_impl='unknown'
+      _agsbx_kv_get_into TX_STAT_MAN 'pending_finalize_reason' pend_reason || pend_reason=''
       if [ "$last_tx" = "$base" ]; then
         printf 'tx=%s op=%s stage=%s impl=%s action=finalize_post_commit reason=%s\n' \
           "$base" "$man_op" "$man_stage" "$man_impl" "${pend_reason:-interrupted_after_commit}"
@@ -1593,17 +1593,17 @@ agsbx_tx_recover_all() {
       overall_rc="${AGSBX_EXIT_TX_ROLLBACK_PARTIAL:-5}"
       continue
     fi
-    man_impl=$(agsbx_kv_get TX_REC_MAN 'implementation' 2>/dev/null) || man_impl=''
+    _agsbx_kv_get_into TX_REC_MAN 'implementation' man_impl || man_impl=''
     if [ "$man_impl" != "${AGSBX_IMPLEMENTATION:-dev2-shell}" ]; then
       agsbx_log_err "refusing cross-generation WAL recovery for ${base} (owner=${man_impl:-unknown}; §1.3)"
       overall_rc="${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       continue
     fi
-    man_op=$(agsbx_kv_get TX_REC_MAN 'operation' 2>/dev/null) || man_op='custom'
-    man_created=$(agsbx_kv_get TX_REC_MAN 'created_at' 2>/dev/null) || man_created='1970-01-01T00:00:00Z'
-    man_prev=$(agsbx_kv_get TX_REC_MAN 'prev_committed_tx_id' 2>/dev/null) || man_prev=''
-    man_prev_ex=$(agsbx_kv_get TX_REC_MAN 'prev_install_json_existed' 2>/dev/null) || man_prev_ex='no'
-    man_cut=$(agsbx_kv_get TX_REC_MAN 'cutover_started' 2>/dev/null) || man_cut='no'
+    _agsbx_kv_get_into TX_REC_MAN 'operation' man_op || man_op='custom'
+    _agsbx_kv_get_into TX_REC_MAN 'created_at' man_created || man_created='1970-01-01T00:00:00Z'
+    _agsbx_kv_get_into TX_REC_MAN 'prev_committed_tx_id' man_prev || man_prev=''
+    _agsbx_kv_get_into TX_REC_MAN 'prev_install_json_existed' man_prev_ex || man_prev_ex='no'
+    _agsbx_kv_get_into TX_REC_MAN 'cutover_started' man_cut || man_cut='no'
     _agsbx_kv_get_into TX_REC_MAN tx_id man_id || man_id=''
     _agsbx_kv_get_into TX_REC_MAN stage man_stage || man_stage=''
     if [ "$man_id" != "$base" ] || [ -z "$man_stage" ] || [ -L "${tx_dir}/staging" ] || [ -L "${tx_dir}/snapshot" ]; then

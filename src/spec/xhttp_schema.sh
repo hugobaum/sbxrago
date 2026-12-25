@@ -246,8 +246,8 @@ agsbx_xhttp_headers_json() {
     seen="${seen}${lower}|"
     count=$(( count + 1 ))
     [ "$count" -le 24 ] || return 1
-    esc_name=$(agsbx_json_escape_str "$hname") || return 1
-    esc_val=$(agsbx_json_escape_str "$hval") || return 1
+    _agsbx_json_escape_into "$hname" esc_name || return 1
+    _agsbx_json_escape_into "$hval" esc_val || return 1
     output="${output}${output:+,}\"${esc_name}\":\"${esc_val}\""
   done <<EOF_XHTTP_HDRS
 $decoded
@@ -777,7 +777,7 @@ agsbx_xhttp_render_extra_json() {
         fi
         ;;
       *)
-        e_val=$(agsbx_json_escape_str "$val") || return 1
+        _agsbx_json_escape_into "$val" e_val || return 1
         rendered="\"${e_val}\""
         ;;
     esac
@@ -818,10 +818,10 @@ EOF_XHTTP_REND_SCHEMA
     _agsbx_xhttp_opt_value_into "$profile" 'xdownmode' 'auto' mode
     _agsbx_xhttp_opt_value_into "$profile" 'xdownfp' 'chrome' fp
 
-    e_addr=$(agsbx_json_escape_str "$address") || return 1
-    e_sni=$(agsbx_json_escape_str "$sni") || return 1
-    e_host=$(agsbx_json_escape_str "$host") || return 1
-    e_path=$(agsbx_json_escape_str "$path") || return 1
+    _agsbx_json_escape_into "$address" e_addr || return 1
+    _agsbx_json_escape_into "$sni" e_sni || return 1
+    _agsbx_json_escape_into "$host" e_host || return 1
+    _agsbx_json_escape_into "$path" e_path || return 1
 
     case "$security" in
       tls)
@@ -880,8 +880,8 @@ agsbx_xhttp_render_fm_json() {
 
   pad_min=$(( 10#${fmpadding%%-*} ))
   pad_max=$(( 10#${fmpadding##*-} ))
-  e_pass=$(agsbx_json_escape_str "$fm_pass") || return 1
-  e_dom=$(agsbx_json_escape_str "$fmdomain") || return 1
+  _agsbx_json_escape_into "$fm_pass" e_pass || return 1
+  _agsbx_json_escape_into "$fmdomain" e_dom || return 1
 
   if [ -n "$norm_masks" ] && [ "$norm_masks" != 'none' ]; then
     rest="$norm_masks"

@@ -54,16 +54,22 @@ agsbx_proc_valid_pid() {
   [[ "$pid" =~ $re ]]
 }
 
-# Resolve per-PID proc directory: honor mocked ${AGSBX_SYS_PROC_ROOT}/${pid} when present,
-# otherwise fall back to live /proc/${pid} (preserves partial fake proc roots in unit tests).
-_agsbx_proc_pid_dir() {
-  local pid="${1:-}"
-  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
-  if [ "$proc_root" != '/proc' ] && [ -d "${proc_root}/${pid}" ]; then
-    printf '%s/%s\n' "$proc_root" "$pid"
+# Resolve per-PID proc directory into $2 without subshell: honor mocked ${AGSBX_SYS_PROC_ROOT}/${pid}
+# when present, otherwise fall back to live /proc/${pid}.
+_agsbx_proc_pid_dir_into() {
+  local _pp_pid="${1:-}"
+  local _pp_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
+  if [ "$_pp_root" != '/proc' ] && [ -d "${_pp_root}/${_pp_pid}" ]; then
+    printf -v "$2" '%s/%s' "$_pp_root" "$_pp_pid"
   else
-    printf '/proc/%s\n' "$pid"
+    printf -v "$2" '/proc/%s' "$_pp_pid"
   fi
+}
+
+_agsbx_proc_pid_dir() {
+  local _pp_dir=''
+  _agsbx_proc_pid_dir_into "${1:-}" _pp_dir
+  printf '%s\n' "$_pp_dir"
 }
 
 # Returns 0 if PID exists and is not a zombie/dead process
@@ -97,7 +103,7 @@ agsbx_proc_read_starttime() {
   local re_num='^[0-9]+$'
 
   agsbx_proc_valid_pid "$pid" || return 1
-  pdir=$(_agsbx_proc_pid_dir "$pid")
+  _agsbx_proc_pid_dir_into "$pid" pdir
   [ -r "${pdir}/stat" ] || return 1
   IFS= read -r stat_line < "${pdir}/stat" || return 1
   case "$stat_line" in
@@ -119,7 +125,7 @@ agsbx_proc_stat_sample() {
   local re_num='^[0-9]+$'
 
   agsbx_proc_valid_pid "$pid" || return 1
-  pdir=$(_agsbx_proc_pid_dir "$pid")
+  _agsbx_proc_pid_dir_into "$pid" pdir
   [ -r "${pdir}/stat" ] || return 1
   IFS= read -r stat_line < "${pdir}/stat" || return 1
   case "$stat_line" in
@@ -133,15 +139,20 @@ EOF_PROC_SAMPLE
   printf '%s %s\n' "$(( f14 + f15 ))" "$f22"
 }
 
-# Read process resident memory (VmRSS in KiB) from /proc/<pid>/status
+# Read process resident memory (VmRSS in KiB) from /proc/<pid>/status (pure Bash, zero forks)
 agsbx_proc_read_rss_kb() {
   local pid="${1:-}"
-  local pdir='' rss=''
+  local pdir='' key='' val='' rest='' rss=''
   local re_num='^[0-9]+$'
   agsbx_proc_valid_pid "$pid" || return 1
-  pdir=$(_agsbx_proc_pid_dir "$pid")
+  _agsbx_proc_pid_dir_into "$pid" pdir
   [ -r "${pdir}/status" ] || return 1
-  rss=$(LC_ALL=C awk '/^VmRSS:/ { print $2; exit }' "${pdir}/status" 2>/dev/null) || return 1
+  while IFS=$' \t' read -r key val rest; do
+    if [ "$key" = 'VmRSS:' ]; then
+      rss="$val"
+      break
+    fi
+  done < "${pdir}/status"
   [[ "$rss" =~ $re_num ]] || return 1
   printf '%s\n' "$rss"
 }
@@ -150,7 +161,7 @@ agsbx_proc_read_exe() {
   local pid="${1:-}"
   local pdir='' target
   agsbx_proc_valid_pid "$pid" || return 1
-  pdir=$(_agsbx_proc_pid_dir "$pid")
+  _agsbx_proc_pid_dir_into "$pid" pdir
   [ -L "${pdir}/exe" ] || return 1
   target=$(readlink "${pdir}/exe" 2>/dev/null) || return 1
   printf '%s\n' "$target"
@@ -160,7 +171,7 @@ agsbx_proc_read_cmdline() {
   local pid="${1:-}"
   local pdir=''
   agsbx_proc_valid_pid "$pid" || return 1
-  pdir=$(_agsbx_proc_pid_dir "$pid")
+  _agsbx_proc_pid_dir_into "$pid" pdir
   [ -r "${pdir}/cmdline" ] || return 1
   LC_ALL=C tr '\000' ' ' < "${pdir}/cmdline"
   printf '\n'

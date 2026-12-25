@@ -701,12 +701,13 @@ agsbx_sys_tuning_status() {
   if [ "$st_rc" -eq 2 ]; then
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
-  net_m=$(agsbx_kv_get TUNE_STAT_ST 'net.managed' 2>/dev/null) || net_m='no'
-  jrn_m=$(agsbx_kv_get TUNE_STAT_ST 'journald.managed' 2>/dev/null) || jrn_m='no'
+  _agsbx_kv_get_or_into TUNE_STAT_ST 'net.managed' 'no' net_m
+  _agsbx_kv_get_or_into TUNE_STAT_ST 'journald.managed' 'no' jrn_m
 
   prof=$(_agsbx_tune_mem_profile)
-  tier=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $1 }')
-  mem_mb=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $2 }')
+  tier="${prof%% *}"
+  mem_mb="${prof#* }"
+  mem_mb="${mem_mb%% *}"
 
   printf 'System Tuning Status (scope=%s, state_file=%s)\n' \
     "$scope" "$([ "$st_rc" -eq 0 ] && printf 'present' || printf 'absent')"
@@ -717,8 +718,8 @@ agsbx_sys_tuning_status() {
     printf '\n[Net sysctl — 19 keys]\n'
     for k in $AGSBX_TUNING_SYSCTL_KEYS; do
       cur_v=$(_agsbx_tune_sysctl_read "$k" 2>/dev/null) || cur_v='unavailable'
-      orig_v=$(agsbx_kv_get TUNE_STAT_ST "orig.${k}" 2>/dev/null) || orig_v='-'
-      app_v=$(agsbx_kv_get TUNE_STAT_ST "applied.${k}" 2>/dev/null) || app_v='-'
+      _agsbx_kv_get_or_into TUNE_STAT_ST "orig.${k}" '-' orig_v
+      _agsbx_kv_get_or_into TUNE_STAT_ST "applied.${k}" '-' app_v
       if [ "$app_v" = '-' ]; then
         st_label='unmanaged'
       elif [ "$cur_v" = "$app_v" ]; then
@@ -738,11 +739,14 @@ agsbx_sys_tuning_status() {
     ext_ret="${ext_pair##* }"
     live_use=$(_agsbx_tune_journald_read_key "$jrn_f" 'SystemMaxUse' 2>/dev/null) || live_use='unset'
     live_ret=$(_agsbx_tune_journald_read_key "$jrn_f" 'MaxRetentionSec' 2>/dev/null) || live_ret='unset'
+    local app_use='-' app_ret='-'
+    _agsbx_kv_get_or_into TUNE_STAT_ST 'applied.journald.system_max_use' '-' app_use
+    _agsbx_kv_get_or_into TUNE_STAT_ST 'applied.journald.max_retention_sec' '-' app_ret
     printf '\n[Journald — 2 keys]\n'
     printf '  SystemMaxUse     managed_live=%-8s applied=%-8s external_override=%s\n' \
-      "$live_use" "$(agsbx_kv_get TUNE_STAT_ST 'applied.journald.system_max_use' 2>/dev/null || printf '-')" "$ext_use"
+      "$live_use" "$app_use" "$ext_use"
     printf '  MaxRetentionSec  managed_live=%-8s applied=%-8s external_override=%s\n' \
-      "$live_ret" "$(agsbx_kv_get TUNE_STAT_ST 'applied.journald.max_retention_sec' 2>/dev/null || printf '-')" "$ext_ret"
+      "$live_ret" "$app_ret" "$ext_ret"
   fi
   return 0
 }

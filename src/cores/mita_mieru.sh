@@ -800,7 +800,7 @@ agsbx_core_mita_render() {
   [ -n "$prange" ] || _agsbx_kv_get_into SPEC 'mieru.port_range' prange || prange=''
 
   if [ -n "$prange" ]; then
-    e_pr=$(agsbx_json_escape_str "$prange") || return 1
+    _agsbx_json_escape_into "$prange" e_pr || return 1
     binding_json="{\"portRange\": \"${e_pr}\", \"protocol\": \"${proto}\"}"
   elif agsbx_valid_port "$port"; then
     binding_json="{\"port\": ${port}, \"protocol\": \"${proto}\"}"
@@ -842,14 +842,14 @@ agsbx_core_mita_render() {
     esac
   fi
 
-  e_u=$(agsbx_json_escape_str "$user") || return 1
-  e_p=$(agsbx_json_escape_str "$pass") || return 1
+  _agsbx_json_escape_into "$user" e_u || return 1
+  _agsbx_json_escape_into "$pass" e_p || return 1
 
   if [ "$hint" = 'true' ]; then
     adv_json='"userHintIsMandatory": true'
   fi
   if [ -n "$idle" ]; then
-    e_idle=$(agsbx_json_escape_str "$idle") || return 1
+    _agsbx_json_escape_into "$idle" e_idle || return 1
     adv_json="${adv_json}${adv_json:+, }\"tcpIdleTimeout\": \"${e_idle}\""
   fi
 
@@ -1340,10 +1340,10 @@ agsbx_core_mita_export() {
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
 
-  q_u=$(agsbx_enc_uri_component "$u") || return 1
-  q_p=$(agsbx_enc_uri_component "$p") || return 1
-  q_prof=$(agsbx_enc_uri_component "$node_name") || return 1
-  q_pat=$(agsbx_enc_uri_component "$pat") || return 1
+  _agsbx_enc_uri_component_into "$u" q_u || return 1
+  _agsbx_enc_uri_component_into "$p" q_p || return 1
+  _agsbx_enc_uri_component_into "$node_name" q_prof || return 1
+  _agsbx_enc_uri_component_into "$pat" q_pat || return 1
 
   printf 'mierus://%s:%s@%s?profile=%s&mtu=%s&multiplexing=%s&handshake-mode=%s&port=%s&protocol=%s&traffic-pattern=%s\n' \
     "$q_u" "$q_p" "$bracketed_host" "$q_prof" "$mtu" "$mux" "$hs" "$pparam" "$proto" "$q_pat"
@@ -1371,17 +1371,17 @@ agsbx_core_mita_render_mihomo_yaml() {
   _agsbx_kv_get_into MITA_YAML_ST 'traffic_pattern' pat || pat=''
   agsbx_core_mita_valid_traffic_pattern "$pat" || return 3
 
-  e_name=$(agsbx_json_escape_str "$node_name") || return 1
-  e_srv=$(agsbx_json_escape_str "$host_addr") || return 1
-  e_u=$(agsbx_json_escape_str "$u") || return 1
-  e_p=$(agsbx_json_escape_str "$p") || return 1
-  e_pat=$(agsbx_json_escape_str "$pat") || return 1
+  _agsbx_json_escape_into "$node_name" e_name || return 1
+  _agsbx_json_escape_into "$host_addr" e_srv || return 1
+  _agsbx_json_escape_into "$u" e_u || return 1
+  _agsbx_json_escape_into "$p" e_p || return 1
+  _agsbx_json_escape_into "$pat" e_pat || return 1
 
   printf -- '- name: "%s"\n' "$e_name"
   printf '  type: mieru\n'
   printf '  server: "%s"\n' "$e_srv"
   if [ -n "$prange" ]; then
-    e_pr=$(agsbx_json_escape_str "$prange") || return 1
+    _agsbx_json_escape_into "$prange" e_pr || return 1
     printf '  port-range: "%s"\n' "$e_pr"
   else
     printf '  port: %s\n' "$port"

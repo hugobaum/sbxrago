@@ -14,12 +14,12 @@ AGSBX_XRAY_SPECIAL_MIN_VERSION='26.7.28'
 _agsbx_xray_resolve_ip_settings() {
   local ipv_act ipv_val has_v6 listen_addr='::' strat='UseIP'
 
-  ipv_act=$(agsbx_kv_get SPEC 'ipv.action' 2>/dev/null) || ipv_act='keep'
-  ipv_val=$(agsbx_kv_get SPEC 'ipv.value' 2>/dev/null) || ipv_val=''
+  _agsbx_kv_get_into SPEC 'ipv.action' ipv_act || ipv_act='keep'
+  _agsbx_kv_get_into SPEC 'ipv.value' ipv_val || ipv_val=''
   if [ "$ipv_act" = 'keep' ] && [ -z "$ipv_val" ]; then
-    ipv_val=$(agsbx_kv_get SPEC 'ipv.effective_mode' 2>/dev/null) || ipv_val=''
+    _agsbx_kv_get_into SPEC 'ipv.effective_mode' ipv_val || ipv_val=''
   fi
-  has_v6=$(agsbx_kv_get HOST 'host.has_ipv6' 2>/dev/null) || has_v6='yes'
+  _agsbx_kv_get_into HOST 'host.has_ipv6' has_v6 || has_v6='yes'
 
   if [ "$ipv_act" = 'apply' ] || [ -n "$ipv_val" ]; then
     case "$ipv_val" in
@@ -245,12 +245,12 @@ _agsbx_xray_render_xdrive_settings_json() {
   local rtok="${5:-}"
   local e_svc e_folder e_cid e_csec e_rtok
 
-  e_svc=$(agsbx_json_escape_str "$svc") || return 1
-  e_folder=$(agsbx_json_escape_str "$folder") || return 1
+  _agsbx_json_escape_into "$svc" e_svc || return 1
+  _agsbx_json_escape_into "$folder" e_folder || return 1
   if [ "$svc" = 'Google Drive' ]; then
-    e_cid=$(agsbx_json_escape_str "$cid") || return 1
-    e_csec=$(agsbx_json_escape_str "$csec") || return 1
-    e_rtok=$(agsbx_json_escape_str "$rtok") || return 1
+    _agsbx_json_escape_into "$cid" e_cid || return 1
+    _agsbx_json_escape_into "$csec" e_csec || return 1
+    _agsbx_json_escape_into "$rtok" e_rtok || return 1
     printf '{"service":"%s","remoteFolder":"%s","secrets":["%s","%s","%s"]}\n' \
       "$e_svc" "$e_folder" "$e_cid" "$e_csec" "$e_rtok"
   else
@@ -276,8 +276,8 @@ agsbx_core_xray_render_xdrive_client() {
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       ;;
   esac
-  e_uuid=$(agsbx_json_escape_str "$uuid") || return 1
-  e_enkey=$(agsbx_json_escape_str "$enkey") || return 1
+  _agsbx_json_escape_into "$uuid" e_uuid || return 1
+  _agsbx_json_escape_into "$enkey" e_enkey || return 1
 
   {
     printf '{\n'
@@ -351,7 +351,7 @@ agsbx_core_xray_render_special_client() {
   case "$kind" in xdns|xicmp) ;; *) return "${AGSBX_EXIT_INPUT_ERR:-2}" ;; esac
   uuid=$(agsbx_secrets_read_uuid "${secrets_dir}/uuid") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   agsbx_secrets_load_vlessenc_kv "${secrets_dir}/vlessenc-xray.kv" XRAY_SP_VE || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-  enkey=$(agsbx_kv_get XRAY_SP_VE 'encryption') || return 3
+  _agsbx_kv_get_into XRAY_SP_VE 'encryption' enkey || return 3
   case "$enkey" in
     mlkem768x25519plus.*) ;;
     *) return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}" ;;
@@ -371,8 +371,8 @@ agsbx_core_xray_render_special_client() {
     address="${hp%%	*}"
     port="${hp#*	}"
     mtu=80
-    e_dom=$(agsbx_json_escape_str "$xdns_dom") || return 1
-    e_res=$(agsbx_json_escape_str "$xdns_res") || return 1
+    _agsbx_json_escape_into "$xdns_dom" e_dom || return 1
+    _agsbx_json_escape_into "$xdns_res" e_res || return 1
     mask="{\"type\":\"xdns\",\"settings\":{\"resolvers\":[\"${e_dom}:txt+udp://${e_res}\"]}}"
   else
     if ! agsbx_valid_ip "$host_addr"; then
@@ -385,9 +385,9 @@ agsbx_core_xray_render_special_client() {
     mask='{"type":"xicmp","settings":{"dgram":false}}'
   fi
 
-  e_addr=$(agsbx_json_escape_str "$address") || return 1
-  e_uuid=$(agsbx_json_escape_str "$uuid") || return 1
-  e_enkey=$(agsbx_json_escape_str "$enkey") || return 1
+  _agsbx_json_escape_into "$address" e_addr || return 1
+  _agsbx_json_escape_into "$uuid" e_uuid || return 1
+  _agsbx_json_escape_into "$enkey" e_enkey || return 1
 
   printf '{\n'
   printf '  "log": {"loglevel": "warning"},\n'
@@ -428,9 +428,9 @@ _agsbx_xray_load_render_profile() {
     need_prof='yes'
   fi
   if [ "$proto_id" = 'xhypt' ]; then
-    xhycc=$(agsbx_kv_get SPEC 'xray.xhycc' 2>/dev/null) || xhycc='auto'
-    xhyup=$(agsbx_kv_get SPEC 'xray.xhyup' 2>/dev/null) || xhyup='0'
-    xhydown=$(agsbx_kv_get SPEC 'xray.xhydown' 2>/dev/null) || xhydown='0'
+    _agsbx_kv_get_into SPEC 'xray.xhycc' xhycc || xhycc='auto'
+    _agsbx_kv_get_into SPEC 'xray.xhyup' xhyup || xhyup='0'
+    _agsbx_kv_get_into SPEC 'xray.xhydown' xhydown || xhydown='0'
     if [ "$xhycc" != 'auto' ] || [ "$xhyup" != '0' ] || [ "$xhydown" != '0' ] || agsbx_kv_has SPEC 'hop.xhypt.range'; then
       need_prof='yes'
     fi
@@ -444,7 +444,7 @@ _agsbx_xray_load_render_profile() {
     fi
     _XRAY_PROF_SRV_EXTRA=$(agsbx_kv_get_b64 XRAY_PROF_TMP 'server_extra_json_b64' 2>/dev/null) || _XRAY_PROF_SRV_EXTRA=''
     _XRAY_PROF_SRV_FM=$(agsbx_kv_get_b64 XRAY_PROF_TMP 'server_fm_json_b64' 2>/dev/null) || _XRAY_PROF_SRV_FM=''
-    _XRAY_PROF_CMODE=$(agsbx_kv_get XRAY_PROF_TMP 'client_mode' 2>/dev/null) || _XRAY_PROF_CMODE='auto'
+    _agsbx_kv_get_into XRAY_PROF_TMP 'client_mode' _XRAY_PROF_CMODE || _XRAY_PROF_CMODE='auto'
   elif [ "$need_prof" = 'yes' ]; then
     agsbx_log_err "missing required Xray profile file for ${proto_id}: ${prof_file}"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
@@ -490,7 +490,7 @@ agsbx_core_xray_render() {
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
 
-  selected=$(agsbx_kv_get SPEC 'protocols' 2>/dev/null) || selected=''
+  _agsbx_kv_get_into SPEC 'protocols' selected || selected=''
   for p in $selected; do
     resolved=$(agsbx_proto_resolve_core "$p" "$selected") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     [ "$resolved" = 'xray' ] || continue
@@ -538,7 +538,7 @@ agsbx_core_xray_render() {
   fi
 
   local sub_en='no' sub_tls_core='' need_sub_proxy='no' sub_port='' sub_be_port='' sub_guard='' e_sub_guard=''
-  sub_en=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en='no'
+  _agsbx_kv_get_into SPEC 'sub.enabled' sub_en || sub_en='no'
   if [ "$sub_en" = 'yes' ]; then
     sub_tls_core=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_tls_core=''
     if [ "$sub_tls_core" = 'xray' ]; then
@@ -573,11 +573,11 @@ agsbx_core_xray_render() {
       agsbx_log_err "missing, corrupted, or unpaired ${secrets_dir}/reality-xray.kv (R3-17)"
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
-    priv=$(agsbx_kv_get XRAY_RENDER_RE 'private_key' 2>/dev/null) || priv=''
-    pub=$(agsbx_kv_get XRAY_RENDER_RE 'public_key' 2>/dev/null) || pub=''
-    sid=$(agsbx_kv_get XRAY_RENDER_RE 'short_id' 2>/dev/null) || sid=''
-    sni=$(agsbx_kv_get XRAY_RENDER_RE 'sni' 2>/dev/null) || sni=''
-    spec_reym=$(agsbx_kv_get SPEC 'common.reym' 2>/dev/null) || spec_reym=''
+    _agsbx_kv_get_into XRAY_RENDER_RE 'private_key' priv || priv=''
+    _agsbx_kv_get_into XRAY_RENDER_RE 'public_key' pub || pub=''
+    _agsbx_kv_get_into XRAY_RENDER_RE 'short_id' sid || sid=''
+    _agsbx_kv_get_into XRAY_RENDER_RE 'sni' sni || sni=''
+    _agsbx_kv_get_into SPEC 'common.reym' spec_reym || spec_reym=''
     [ -z "$spec_reym" ] || sni="$spec_reym"
     if ! agsbx_secrets_valid_reality_key "$priv" \
       || ! agsbx_secrets_valid_reality_key "$pub" \
@@ -593,8 +593,8 @@ agsbx_core_xray_render() {
       agsbx_log_err "missing or invalid ${secrets_dir}/vlessenc-xray.kv"
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
-    dekey=$(agsbx_kv_get XRAY_RENDER_VE 'decryption') || return 3
-    enkey=$(agsbx_kv_get XRAY_RENDER_VE 'encryption') || return 3
+    _agsbx_kv_get_into XRAY_RENDER_VE 'decryption' dekey || return 3
+    _agsbx_kv_get_into XRAY_RENDER_VE 'encryption' enkey || return 3
     if ! agsbx_secrets_valid_vlessenc_pair "$dekey" "$enkey"; then
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
@@ -605,8 +605,8 @@ agsbx_core_xray_render() {
       agsbx_log_err "missing or invalid ${secrets_dir}/socks.kv"
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
-    socks_user=$(agsbx_kv_get XRAY_RENDER_SOCKS 'username') || return 3
-    socks_pass=$(agsbx_kv_get XRAY_RENDER_SOCKS 'password') || return 3
+    _agsbx_kv_get_into XRAY_RENDER_SOCKS 'username' socks_user || return 3
+    _agsbx_kv_get_into XRAY_RENDER_SOCKS 'password' socks_pass || return 3
   fi
 
   if [ "$need_tpaths" = 'yes' ]; then
@@ -625,8 +625,8 @@ agsbx_core_xray_render() {
       fi
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
-    tls_cert=$(agsbx_kv_get XRAY_RENDER_CERT 'cert_path') || return 3
-    tls_key=$(agsbx_kv_get XRAY_RENDER_CERT 'key_path') || return 3
+    _agsbx_kv_get_into XRAY_RENDER_CERT 'cert_path' tls_cert || return 3
+    _agsbx_kv_get_into XRAY_RENDER_CERT 'key_path' tls_key || return 3
   fi
 
   if [ -z "$listen_addr" ] || [ -z "$domain_strategy" ]; then
@@ -635,17 +635,17 @@ agsbx_core_xray_render() {
     [ -n "$domain_strategy" ] || domain_strategy="${ip_pair#* }"
   fi
 
-  e_listen=$(agsbx_json_escape_str "$listen_addr") || return 1
-  e_uuid=$(agsbx_json_escape_str "$uuid") || return 1
-  e_dekey=$(agsbx_json_escape_str "$dekey") || return 1
-  e_sni=$(agsbx_json_escape_str "$sni") || return 1
-  e_priv=$(agsbx_json_escape_str "$priv") || return 1
-  e_sid=$(agsbx_json_escape_str "$sid") || return 1
-  e_strat=$(agsbx_json_escape_str "$domain_strategy") || return 1
-  e_cert=$(agsbx_json_escape_str "$tls_cert") || return 1
-  e_key=$(agsbx_json_escape_str "$tls_key") || return 1
-  e_suser=$(agsbx_json_escape_str "$socks_user") || return 1
-  e_spass=$(agsbx_json_escape_str "$socks_pass") || return 1
+  _agsbx_json_escape_into "$listen_addr" e_listen || return 1
+  _agsbx_json_escape_into "$uuid" e_uuid || return 1
+  _agsbx_json_escape_into "$dekey" e_dekey || return 1
+  _agsbx_json_escape_into "$sni" e_sni || return 1
+  _agsbx_json_escape_into "$priv" e_priv || return 1
+  _agsbx_json_escape_into "$sid" e_sid || return 1
+  _agsbx_json_escape_into "$domain_strategy" e_strat || return 1
+  _agsbx_json_escape_into "$tls_cert" e_cert || return 1
+  _agsbx_json_escape_into "$tls_key" e_key || return 1
+  _agsbx_json_escape_into "$socks_user" e_suser || return 1
+  _agsbx_json_escape_into "$socks_pass" e_spass || return 1
 
   # Assemble each enabled Xray inbound
   for p in $xray_protos; do
@@ -654,7 +654,7 @@ agsbx_core_xray_render() {
     fm_frag=''
     case "$p" in
       vlpt)
-        port=$(agsbx_kv_get PLAN 'port.vlpt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.vlpt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for vlpt"; return 3; }
         _agsbx_xray_load_render_profile 'vlpt' "$secrets_dir" || return $?
         [ -z "$_XRAY_PROF_SRV_FM" ] || fm_frag=", \"finalmask\": ${_XRAY_PROF_SRV_FM}"
@@ -694,11 +694,11 @@ EOF_IB_VLPT
 )
         ;;
       xhpt)
-        port=$(agsbx_kv_get PLAN 'port.xhpt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.xhpt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for xhpt"; return 3; }
-        tpath=$(agsbx_kv_get XRAY_RENDER_TP 'path.xh' 2>/dev/null) || tpath=''
+        _agsbx_kv_get_into XRAY_RENDER_TP 'path.xh' tpath || tpath=''
         agsbx_secrets_valid_transport_path "$tpath" || { agsbx_log_err "missing transport path for xhpt"; return 3; }
-        e_tpath=$(agsbx_json_escape_str "$tpath") || return 1
+        _agsbx_json_escape_into "$tpath" e_tpath || return 1
         _agsbx_xray_load_render_profile 'xhpt' "$secrets_dir" || return $?
         [ -z "$_XRAY_PROF_SRV_EXTRA" ] || extra_frag=", \"extra\": ${_XRAY_PROF_SRV_EXTRA}"
         [ -z "$_XRAY_PROF_SRV_FM" ] || fm_frag=", \"finalmask\": ${_XRAY_PROF_SRV_FM}"
@@ -742,7 +742,7 @@ EOF_IB_XHPT
 )
         ;;
       xhypt)
-        port=$(agsbx_kv_get PLAN 'port.xhypt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.xhypt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for xhypt"; return 3; }
         _agsbx_xray_load_render_profile 'xhypt' "$secrets_dir" || return $?
         [ -z "$_XRAY_PROF_SRV_FM" ] || fm_frag=", \"finalmask\": ${_XRAY_PROF_SRV_FM}"
@@ -782,11 +782,11 @@ EOF_IB_XHYPT
 )
         ;;
       vxpt)
-        port=$(agsbx_kv_get PLAN 'port.vxpt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.vxpt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for vxpt"; return 3; }
-        tpath=$(agsbx_kv_get XRAY_RENDER_TP 'path.vx' 2>/dev/null) || tpath=''
+        _agsbx_kv_get_into XRAY_RENDER_TP 'path.vx' tpath || tpath=''
         agsbx_secrets_valid_transport_path "$tpath" || { agsbx_log_err "missing transport path for vxpt"; return 3; }
-        e_tpath=$(agsbx_json_escape_str "$tpath") || return 1
+        _agsbx_json_escape_into "$tpath" e_tpath || return 1
         _agsbx_xray_load_render_profile 'vxpt' "$secrets_dir" || return $?
         [ -z "$_XRAY_PROF_SRV_EXTRA" ] || extra_frag=", \"extra\": ${_XRAY_PROF_SRV_EXTRA}"
         [ -z "$_XRAY_PROF_SRV_FM" ] || fm_frag=", \"finalmask\": ${_XRAY_PROF_SRV_FM}"
@@ -823,11 +823,11 @@ EOF_IB_VXPT
 )
         ;;
       vwpt)
-        port=$(agsbx_kv_get PLAN 'port.vwpt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.vwpt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for vwpt"; return 3; }
-        tpath=$(agsbx_kv_get XRAY_RENDER_TP 'path.vw' 2>/dev/null) || tpath=''
+        _agsbx_kv_get_into XRAY_RENDER_TP 'path.vw' tpath || tpath=''
         agsbx_secrets_valid_transport_path "$tpath" || { agsbx_log_err "missing transport path for vwpt"; return 3; }
-        e_tpath=$(agsbx_json_escape_str "$tpath") || return 1
+        _agsbx_json_escape_into "$tpath" e_tpath || return 1
         _agsbx_xray_load_render_profile 'vwpt' "$secrets_dir" || return $?
         [ -z "$_XRAY_PROF_SRV_FM" ] || fm_frag=", \"finalmask\": ${_XRAY_PROF_SRV_FM}"
         ib=$(cat <<EOF_IB_VWPT
@@ -862,11 +862,11 @@ EOF_IB_VWPT
 )
         ;;
       xvcdnpt)
-        port=$(agsbx_kv_get PLAN 'port.xvcdnpt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.xvcdnpt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for xvcdnpt"; return 3; }
-        tpath=$(agsbx_kv_get XRAY_RENDER_TP 'path.xvd' 2>/dev/null) || tpath=''
+        _agsbx_kv_get_into XRAY_RENDER_TP 'path.xvd' tpath || tpath=''
         agsbx_secrets_valid_transport_path "$tpath" || { agsbx_log_err "missing transport path for xvcdnpt"; return 3; }
-        e_tpath=$(agsbx_json_escape_str "$tpath") || return 1
+        _agsbx_json_escape_into "$tpath" e_tpath || return 1
         _agsbx_xray_load_render_profile 'xvcdnpt' "$secrets_dir" || return $?
         [ -z "$_XRAY_PROF_SRV_EXTRA" ] || extra_frag=", \"extra\": ${_XRAY_PROF_SRV_EXTRA}"
         ib=$(cat <<EOF_IB_XVCDN
@@ -907,11 +907,11 @@ EOF_IB_XVCDN
 )
         ;;
       xvargopt)
-        port=$(agsbx_kv_get PLAN 'port.xvargopt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.xvargopt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for xvargopt"; return 3; }
-        tpath=$(agsbx_kv_get XRAY_RENDER_TP 'path.xva' 2>/dev/null) || tpath=''
+        _agsbx_kv_get_into XRAY_RENDER_TP 'path.xva' tpath || tpath=''
         agsbx_secrets_valid_transport_path "$tpath" || { agsbx_log_err "missing transport path for xvargopt"; return 3; }
-        e_tpath=$(agsbx_json_escape_str "$tpath") || return 1
+        _agsbx_json_escape_into "$tpath" e_tpath || return 1
         _agsbx_xray_load_render_profile 'xvargopt' "$secrets_dir" || return $?
         if [ -n "$_XRAY_PROF_SRV_EXTRA" ]; then
           extra_frag=", \"extra\": ${_XRAY_PROF_SRV_EXTRA}"
@@ -947,14 +947,14 @@ EOF_IB_XVARGO
 )
         ;;
       xdns)
-        port=$(agsbx_kv_get PLAN 'port.xdns' 2>/dev/null) || port='53'
+        _agsbx_kv_get_into PLAN 'port.xdns' port || port='53'
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for xdns"; return 3; }
-        xdns_dom=$(agsbx_kv_get SPEC 'xdns.domain' 2>/dev/null) || xdns_dom=''
+        _agsbx_kv_get_into SPEC 'xdns.domain' xdns_dom || xdns_dom=''
         if ! agsbx_valid_domain "$xdns_dom" || [ "${#xdns_dom}" -gt 100 ]; then
           agsbx_log_err "missing or invalid xdns.domain in SPEC"
           return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
         fi
-        e_xdns_dom=$(agsbx_json_escape_str "$xdns_dom") || return 1
+        _agsbx_json_escape_into "$xdns_dom" e_xdns_dom || return 1
         ib=$(cat <<EOF_IB_XDNS
     {
       "tag": "vless-kcp-xdns",
@@ -1037,16 +1037,16 @@ EOF_IB_XICMP
         if [ -n "$xray_bin" ]; then
           agsbx_core_xray_supports_xdrive "$xray_bin" || return $?
         fi
-        xdrv_svc=$(agsbx_kv_get SPEC 'xdrive.service' 2>/dev/null) || xdrv_svc='Google Drive'
-        xdrv_dir=$(agsbx_kv_get SPEC 'xdrive.folder' 2>/dev/null) || xdrv_dir=''
-        xdrv_cdir=$(agsbx_kv_get SPEC 'xdrive.client_folder' 2>/dev/null) || xdrv_cdir=''
+        _agsbx_kv_get_into SPEC 'xdrive.service' xdrv_svc || xdrv_svc='Google Drive'
+        _agsbx_kv_get_into SPEC 'xdrive.folder' xdrv_dir || xdrv_dir=''
+        _agsbx_kv_get_into SPEC 'xdrive.client_folder' xdrv_cdir || xdrv_cdir=''
         xdrv_cid=''; xdrv_csec=''; xdrv_rtok=''
         if [ "$xdrv_svc" = 'Google Drive' ]; then
-          xdrv_auth=$(agsbx_kv_get SPEC 'xdrive.authfile' 2>/dev/null) || xdrv_auth=''
+          _agsbx_kv_get_into SPEC 'xdrive.authfile' xdrv_auth || xdrv_auth=''
           agsbx_core_xray_read_xdrive_auth "$xdrv_auth" XRAY_RENDER_XD_AUTH || return $?
-          xdrv_cid=$(agsbx_kv_get XRAY_RENDER_XD_AUTH 'client_id') || return 3
-          xdrv_csec=$(agsbx_kv_get XRAY_RENDER_XD_AUTH 'client_secret') || return 3
-          xdrv_rtok=$(agsbx_kv_get XRAY_RENDER_XD_AUTH 'refresh_token') || return 3
+          _agsbx_kv_get_into XRAY_RENDER_XD_AUTH 'client_id' xdrv_cid || return 3
+          _agsbx_kv_get_into XRAY_RENDER_XD_AUTH 'client_secret' xdrv_csec || return 3
+          _agsbx_kv_get_into XRAY_RENDER_XD_AUTH 'refresh_token' xdrv_rtok || return 3
           xdrv_cdir="$xdrv_dir"
         elif [ "$xdrv_svc" = 'local' ]; then
           agsbx_core_xray_check_xdrive_local_dir "$xdrv_dir" || return $?
@@ -1087,11 +1087,11 @@ EOF_IB_XDRIVE
 )
         ;;
       vmpt)
-        port=$(agsbx_kv_get PLAN 'port.vmpt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.vmpt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for vmpt"; return 3; }
-        tpath=$(agsbx_kv_get XRAY_RENDER_TP 'path.vm' 2>/dev/null) || tpath=''
+        _agsbx_kv_get_into XRAY_RENDER_TP 'path.vm' tpath || tpath=''
         agsbx_secrets_valid_transport_path "$tpath" || { agsbx_log_err "missing transport path for vmpt"; return 3; }
-        e_tpath=$(agsbx_json_escape_str "$tpath") || return 1
+        _agsbx_json_escape_into "$tpath" e_tpath || return 1
         _agsbx_xray_load_render_profile 'vmpt' "$secrets_dir" || return $?
         [ -z "$_XRAY_PROF_SRV_FM" ] || fm_frag=", \"finalmask\": ${_XRAY_PROF_SRV_FM}"
         ib=$(cat <<EOF_IB_VMPT
@@ -1125,7 +1125,7 @@ EOF_IB_VMPT
 )
         ;;
       sopt)
-        port=$(agsbx_kv_get PLAN 'port.sopt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.sopt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for sopt"; return 3; }
         ib=$(cat <<EOF_IB_SOPT
     {
@@ -1165,14 +1165,14 @@ ${ib}"
 
   # P5/S5.1: Subscription HTTPS TLS fallback proxy inbound on Xray
   if [ "$need_sub_proxy" = 'yes' ]; then
-    sub_port=$(agsbx_kv_get PLAN 'port.sub_proxy' 2>/dev/null) || sub_port=''
-    sub_be_port=$(agsbx_kv_get PLAN 'port.sub_backend' 2>/dev/null) || sub_be_port=''
+    _agsbx_kv_get_into PLAN 'port.sub_proxy' sub_port || sub_port=''
+    _agsbx_kv_get_into PLAN 'port.sub_backend' sub_be_port || sub_be_port=''
     if ! agsbx_valid_port "$sub_port" || ! agsbx_valid_port "$sub_be_port"; then
       agsbx_log_err "missing or invalid planned subscription proxy/backend ports for Xray"
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
     sub_guard=$(agsbx_secrets_rand_hex 32) || return $?
-    e_sub_guard=$(agsbx_json_escape_str "$sub_guard") || return 1
+    _agsbx_json_escape_into "$sub_guard" e_sub_guard || return 1
     ib=$(cat <<EOF_IB_SUBPROXY
     {
       "tag": "sub-https-proxy",
@@ -1226,7 +1226,7 @@ ${ib}"
     sec_rules_json=$(agsbx_sec_render_xray_rules "$sec_state_dir") || return $?
   fi
 
-  warp_rule=$(agsbx_kv_get SPEC 'warp.rule' 2>/dev/null) || warp_rule=''
+  _agsbx_kv_get_into SPEC 'warp.rule' warp_rule || warp_rule=''
   if [ -n "$warp_rule" ] && declare -F agsbx_warp_resolve_rule >/dev/null 2>&1; then
     agsbx_warp_resolve_rule "$warp_rule" XRAY_RENDER_WARP || return $?
     _agsbx_kv_get_into XRAY_RENDER_WARP 'xr_used' xr_warp_used || xr_warp_used='no'
@@ -1247,7 +1247,7 @@ ${ib}"
     fi
     if [ "$xr_w_pri" = 'warp-out' ] || [ "$xr_w_fb" = 'warp-out' ]; then
       local e_wstrat=''
-      e_wstrat=$(agsbx_json_escape_str "$xr_w_strat") || return 1
+      _agsbx_json_escape_into "$xr_w_strat" e_wstrat || return 1
       extra_outs="${extra_outs},
     {\"protocol\": \"loopback\", \"tag\": \"landing-resolve-warp-out\", \"targetStrategy\": \"${e_wstrat}\", \"settings\": {\"inboundTag\": \"landing-resolved-warp-out\"}}"
     fi
@@ -1463,9 +1463,9 @@ agsbx_core_xray_health() {
     agsbx_log_err "xray health check failed: cannot inspect service state"
     return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
   fi
-  active_st=$(agsbx_kv_get XRAY_HEALTH_SVC 'active_state' 2>/dev/null) || active_st='unknown'
-  main_pid=$(agsbx_kv_get XRAY_HEALTH_SVC 'main_pid' 2>/dev/null) || main_pid='0'
-  starttime=$(agsbx_kv_get XRAY_HEALTH_SVC 'starttime' 2>/dev/null) || starttime=''
+  _agsbx_kv_get_into XRAY_HEALTH_SVC 'active_state' active_st || active_st='unknown'
+  _agsbx_kv_get_into XRAY_HEALTH_SVC 'main_pid' main_pid || main_pid='0'
+  _agsbx_kv_get_into XRAY_HEALTH_SVC 'starttime' starttime || starttime=''
 
   if [ "$active_st" != 'active' ] || ! agsbx_proc_valid_pid "$main_pid" || [ -z "$starttime" ]; then
     agsbx_log_err "xray health check failed: active=${active_st}, pid=${main_pid}"
@@ -1473,7 +1473,7 @@ agsbx_core_xray_health() {
   fi
 
   if [ -z "$protos" ]; then
-    protos=$(agsbx_kv_get SPEC 'protocols' 2>/dev/null) || protos=''
+    _agsbx_kv_get_into SPEC 'protocols' protos || protos=''
   fi
   if [ -z "$protos" ]; then
     # Fallback for standalone unit tests that populate PLAN.port.<p> without SPEC
@@ -1534,7 +1534,7 @@ agsbx_core_xray_health() {
 
   # Verify subscription HTTPS TLS proxy listener when hosted by Xray (P5/S5.1)
   local sub_en_h='' sub_prov_h='' sub_port_h=''
-  sub_en_h=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en_h='no'
+  _agsbx_kv_get_into SPEC 'sub.enabled' sub_en_h || sub_en_h='no'
   if [ "$sub_en_h" = 'yes' ] || agsbx_kv_has "$plan_ns" 'port.sub_proxy'; then
     sub_prov_h=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_prov_h=''
     if [ "$sub_prov_h" = 'xray' ]; then
@@ -1580,14 +1580,14 @@ _agsbx_xray_vmess_b64_payload() {
   local e_ps e_add e_port e_uuid e_host e_path e_tls e_sni
 
   [ -n "$ps" ] && [ -n "$add" ] && agsbx_valid_port "$port" && [ -n "$uuid" ] && [ -n "$path" ] || return 3
-  e_ps=$(agsbx_json_escape_str "$ps") || return 1
-  e_add=$(agsbx_json_escape_str "$add") || return 1
-  e_port=$(agsbx_json_escape_str "$port") || return 1
-  e_uuid=$(agsbx_json_escape_str "$uuid") || return 1
-  e_host=$(agsbx_json_escape_str "$host") || return 1
-  e_path=$(agsbx_json_escape_str "$path") || return 1
-  e_tls=$(agsbx_json_escape_str "$tls") || return 1
-  e_sni=$(agsbx_json_escape_str "$sni") || return 1
+  _agsbx_json_escape_into "$ps" e_ps || return 1
+  _agsbx_json_escape_into "$add" e_add || return 1
+  _agsbx_json_escape_into "$port" e_port || return 1
+  _agsbx_json_escape_into "$uuid" e_uuid || return 1
+  _agsbx_json_escape_into "$host" e_host || return 1
+  _agsbx_json_escape_into "$path" e_path || return 1
+  _agsbx_json_escape_into "$tls" e_tls || return 1
+  _agsbx_json_escape_into "$sni" e_sni || return 1
 
   printf '{"v":"2","ps":"%s","add":"%s","port":"%s","id":"%s","aid":"0","scy":"auto","net":"ws","type":"none","host":"%s","path":"%s","tls":"%s","sni":"%s","fp":"chrome"}' \
     "$e_ps" "$e_add" "$e_port" "$e_uuid" "$e_host" "$e_path" "$e_tls" "$e_sni" | agsbx_enc_b64_raw
@@ -1601,7 +1601,7 @@ _agsbx_xray_secondary_share_link() {
     agsbx_log_err "secondary share endpoint exceeds 4096 chars; refusing truncated link"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
-  q_label=$(agsbx_enc_uri_component "$raw_label") || return 1
+  _agsbx_enc_uri_component_into "$raw_label" q_label || return 1
   if [ $(( ${#endpoint} + ${#q_label} + 1 )) -le 4096 ]; then
     printf '%s#%s\n' "$endpoint" "$q_label"
   else
@@ -1653,53 +1653,53 @@ agsbx_core_xray_export() {
     argo_target=$(agsbx_kv_get "$deploy_ns" 'argo_target' 2>/dev/null) || argo_target=''
     hop_range=$(agsbx_kv_get "$deploy_ns" 'hop_xhypt' 2>/dev/null) || hop_range=''
   else
-    cdnym=$(agsbx_kv_get SPEC 'cdn.domain' 2>/dev/null) || cdnym=''
-    argo_dom=$(agsbx_kv_get SPEC 'argo.domain' 2>/dev/null) || argo_dom=''
-    argo_target=$(agsbx_kv_get SPEC 'argo.target' 2>/dev/null) || argo_target=''
-    hop_range=$(agsbx_kv_get SPEC 'hop.xhypt.range' 2>/dev/null) || hop_range=''
+    _agsbx_kv_get_into SPEC 'cdn.domain' cdnym || cdnym=''
+    _agsbx_kv_get_into SPEC 'argo.domain' argo_dom || argo_dom=''
+    _agsbx_kv_get_into SPEC 'argo.target' argo_target || argo_target=''
+    _agsbx_kv_get_into SPEC 'hop.xhypt.range' hop_range || hop_range=''
   fi
 
   prof_file="${secrets_dir}/xray-profiles/${proto_id}.kv"
   if [ -f "$prof_file" ] && [ ! -L "$prof_file" ]; then
     agsbx_secrets_load_xray_profile_kv "$prof_file" "$proto_id" XRAY_EXP_PROF || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-    cmode=$(agsbx_kv_get XRAY_EXP_PROF 'client_mode' 2>/dev/null) || cmode='auto'
-    has_fm=$(agsbx_kv_get XRAY_EXP_PROF 'has_fm' 2>/dev/null) || has_fm='no'
-    ex_uri=$(agsbx_kv_get XRAY_EXP_PROF 'client_extra_uri' 2>/dev/null) || ex_uri=''
-    fm_uri=$(agsbx_kv_get XRAY_EXP_PROF 'client_fm_uri' 2>/dev/null) || fm_uri=''
+    _agsbx_kv_get_into XRAY_EXP_PROF 'client_mode' cmode || cmode='auto'
+    _agsbx_kv_get_into XRAY_EXP_PROF 'has_fm' has_fm || has_fm='no'
+    _agsbx_kv_get_into XRAY_EXP_PROF 'client_extra_uri' ex_uri || ex_uri=''
+    _agsbx_kv_get_into XRAY_EXP_PROF 'client_fm_uri' fm_uri || fm_uri=''
     [ -z "$ex_uri" ] || opt_qs="${opt_qs}&extra=${ex_uri}"
     [ -z "$fm_uri" ] || opt_qs="${opt_qs}&fm=${fm_uri}"
   fi
 
-  q_name=$(agsbx_enc_uri_component "$node_name") || return 1
+  _agsbx_enc_uri_component_into "$node_name" q_name || return 1
 
   case "$proto_id" in
     vlpt|xhpt)
       uuid=$(agsbx_secrets_read_uuid "${secrets_dir}/uuid") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       agsbx_kv_load "${secrets_dir}/reality-xray.kv" XRAY_EXP_RE 'reality_keypair' 1 || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      pub=$(agsbx_kv_get XRAY_EXP_RE 'public_key' 2>/dev/null) || pub=''
-      sid=$(agsbx_kv_get XRAY_EXP_RE 'short_id' 2>/dev/null) || sid=''
-      sni=$(agsbx_kv_get XRAY_EXP_RE 'sni' 2>/dev/null) || sni=''
+      _agsbx_kv_get_into XRAY_EXP_RE 'public_key' pub || pub=''
+      _agsbx_kv_get_into XRAY_EXP_RE 'short_id' sid || sid=''
+      _agsbx_kv_get_into XRAY_EXP_RE 'sni' sni || sni=''
       agsbx_secrets_load_vlessenc_kv "${secrets_dir}/vlessenc-xray.kv" XRAY_EXP_VE || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      enkey=$(agsbx_kv_get XRAY_EXP_VE 'encryption') || return 3
+      _agsbx_kv_get_into XRAY_EXP_VE 'encryption' enkey || return 3
       if ! agsbx_secrets_valid_reality_key "$pub" \
         || ! agsbx_secrets_valid_short_id "$sid" \
         || ! agsbx_valid_domain "$sni"; then
         return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       fi
-      q_uuid=$(agsbx_enc_uri_component "$uuid") || return 1
-      q_enc=$(agsbx_enc_uri_component "$enkey") || return 1
-      q_sni=$(agsbx_enc_uri_component "$sni") || return 1
-      q_pbk=$(agsbx_enc_uri_component "$pub") || return 1
-      q_sid=$(agsbx_enc_uri_component "$sid") || return 1
+      _agsbx_enc_uri_component_into "$uuid" q_uuid || return 1
+      _agsbx_enc_uri_component_into "$enkey" q_enc || return 1
+      _agsbx_enc_uri_component_into "$sni" q_sni || return 1
+      _agsbx_enc_uri_component_into "$pub" q_pbk || return 1
+      _agsbx_enc_uri_component_into "$sid" q_sid || return 1
 
       if [ "$proto_id" = 'vlpt' ]; then
         printf 'vless://%s@%s:%s?encryption=%s&flow=xtls-rprx-vision&security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=tcp&headerType=none%s#%s\n' \
           "$q_uuid" "$bracketed_host" "$port" "$q_enc" "$q_sni" "$q_pbk" "$q_sid" "$opt_qs" "$q_name"
       else
         agsbx_secrets_load_transport_paths "$tpaths_kv" XRAY_EXP_TP || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-        tpath=$(agsbx_kv_get XRAY_EXP_TP 'path.xh' 2>/dev/null) || tpath=''
+        _agsbx_kv_get_into XRAY_EXP_TP 'path.xh' tpath || tpath=''
         agsbx_secrets_valid_transport_path "$tpath" || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-        q_path=$(agsbx_enc_uri_component "$tpath") || return 1
+        _agsbx_enc_uri_component_into "$tpath" q_path || return 1
         printf 'vless://%s@%s:%s?encryption=%s&flow=xtls-rprx-vision&security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=xhttp&path=%s&mode=%s%s#%s\n' \
           "$q_uuid" "$bracketed_host" "$port" "$q_enc" "$q_sni" "$q_pbk" "$q_sid" "$q_path" "$cmode" "$opt_qs" "$q_name"
       fi
@@ -1709,11 +1709,11 @@ agsbx_core_xray_export() {
       uuid=$(agsbx_secrets_read_uuid "${secrets_dir}/uuid") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       agsbx_secrets_load_active_cert "$certs_dir" XRAY_EXP_CERT "$certs_active_kv" || cert_rc=$?
       [ "$cert_rc" -eq 0 ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      cert_mode=$(agsbx_kv_get XRAY_EXP_CERT 'mode') || return 3
-      cert_sni=$(agsbx_kv_get XRAY_EXP_CERT 'sni') || return 3
-      cert_hash=$(agsbx_kv_get XRAY_EXP_CERT 'sha256') || return 3
-      q_uuid=$(agsbx_enc_uri_component "$uuid") || return 1
-      q_sni=$(agsbx_enc_uri_component "$cert_sni") || return 1
+      _agsbx_kv_get_into XRAY_EXP_CERT 'mode' cert_mode || return 3
+      _agsbx_kv_get_into XRAY_EXP_CERT 'sni' cert_sni || return 3
+      _agsbx_kv_get_into XRAY_EXP_CERT 'sha256' cert_hash || return 3
+      _agsbx_enc_uri_component_into "$uuid" q_uuid || return 1
+      _agsbx_enc_uri_component_into "$cert_sni" q_sni || return 1
       if [ -n "$hop_range" ]; then
         mport_qs="&mport=${hop_range//:/-}"
       fi
@@ -1729,18 +1729,18 @@ agsbx_core_xray_export() {
     vxpt)
       uuid=$(agsbx_secrets_read_uuid "${secrets_dir}/uuid") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       agsbx_secrets_load_vlessenc_kv "${secrets_dir}/vlessenc-xray.kv" XRAY_EXP_VE || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      enkey=$(agsbx_kv_get XRAY_EXP_VE 'encryption') || return 3
+      _agsbx_kv_get_into XRAY_EXP_VE 'encryption' enkey || return 3
       agsbx_secrets_load_transport_paths "$tpaths_kv" XRAY_EXP_TP || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      tpath=$(agsbx_kv_get XRAY_EXP_TP 'path.vx' 2>/dev/null) || tpath=''
+      _agsbx_kv_get_into XRAY_EXP_TP 'path.vx' tpath || tpath=''
       agsbx_secrets_valid_transport_path "$tpath" || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      q_uuid=$(agsbx_enc_uri_component "$uuid") || return 1
-      q_enc=$(agsbx_enc_uri_component "$enkey") || return 1
-      q_path=$(agsbx_enc_uri_component "$tpath") || return 1
+      _agsbx_enc_uri_component_into "$uuid" q_uuid || return 1
+      _agsbx_enc_uri_component_into "$enkey" q_enc || return 1
+      _agsbx_enc_uri_component_into "$tpath" q_path || return 1
       printf 'vless://%s@%s:%s?encryption=%s&flow=xtls-rprx-vision&security=none&type=xhttp&path=%s&mode=%s%s#%s\n' \
         "$q_uuid" "$bracketed_host" "$port" "$q_enc" "$q_path" "$cmode" "$opt_qs" "$q_name"
       if [ -n "$cdnym" ] && [ "$has_fm" != 'yes' ] && agsbx_valid_domain "$cdnym"; then
-        q_host=$(agsbx_enc_uri_component "$cdnym") || return 1
-        q_cdn_name=$(agsbx_enc_uri_component "${node_name}-cdn") || return 1
+        _agsbx_enc_uri_component_into "$cdnym" q_host || return 1
+        _agsbx_enc_uri_component_into "${node_name}-cdn" q_cdn_name || return 1
         printf 'vless://%s@%s:%s?encryption=%s&flow=xtls-rprx-vision&security=none&type=xhttp&host=%s&path=%s&mode=%s%s#%s\n' \
           "$q_uuid" "$cdnym" "$port" "$q_enc" "$q_host" "$q_path" "$cmode" "$opt_qs" "$q_cdn_name"
       fi
@@ -1749,24 +1749,24 @@ agsbx_core_xray_export() {
     vwpt)
       uuid=$(agsbx_secrets_read_uuid "${secrets_dir}/uuid") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       agsbx_secrets_load_vlessenc_kv "${secrets_dir}/vlessenc-xray.kv" XRAY_EXP_VE || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      enkey=$(agsbx_kv_get XRAY_EXP_VE 'encryption') || return 3
+      _agsbx_kv_get_into XRAY_EXP_VE 'encryption' enkey || return 3
       agsbx_secrets_load_transport_paths "$tpaths_kv" XRAY_EXP_TP || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      tpath=$(agsbx_kv_get XRAY_EXP_TP 'path.vw' 2>/dev/null) || tpath=''
+      _agsbx_kv_get_into XRAY_EXP_TP 'path.vw' tpath || tpath=''
       agsbx_secrets_valid_transport_path "$tpath" || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      q_uuid=$(agsbx_enc_uri_component "$uuid") || return 1
-      q_enc=$(agsbx_enc_uri_component "$enkey") || return 1
-      q_path=$(agsbx_enc_uri_component "$tpath") || return 1
+      _agsbx_enc_uri_component_into "$uuid" q_uuid || return 1
+      _agsbx_enc_uri_component_into "$enkey" q_enc || return 1
+      _agsbx_enc_uri_component_into "$tpath" q_path || return 1
       printf 'vless://%s@%s:%s?encryption=%s&flow=xtls-rprx-vision&security=none&type=ws&path=%s%s#%s\n' \
         "$q_uuid" "$bracketed_host" "$port" "$q_enc" "$q_path" "$opt_qs" "$q_name"
       if [ -n "$cdnym" ] && [ "$has_fm" != 'yes' ] && agsbx_valid_domain "$cdnym"; then
-        q_host=$(agsbx_enc_uri_component "$cdnym") || return 1
-        q_cdn_name=$(agsbx_enc_uri_component "${node_name}-cdn") || return 1
+        _agsbx_enc_uri_component_into "$cdnym" q_host || return 1
+        _agsbx_enc_uri_component_into "${node_name}-cdn" q_cdn_name || return 1
         printf 'vless://%s@icook.hk:%s?encryption=%s&flow=xtls-rprx-vision&type=ws&host=%s&path=%s#%s\n' \
           "$q_uuid" "$port" "$q_enc" "$q_host" "$q_path" "$q_cdn_name"
       fi
       if [ "$argo_target" = 'vwpt' ] && [ "$has_fm" != 'yes' ] && [ -n "$argo_dom" ] && agsbx_valid_domain "$argo_dom"; then
-        q_host=$(agsbx_enc_uri_component "$argo_dom") || return 1
-        q_argo_name=$(agsbx_enc_uri_component "${node_name}-argo-443") || return 1
+        _agsbx_enc_uri_component_into "$argo_dom" q_host || return 1
+        _agsbx_enc_uri_component_into "${node_name}-argo-443" q_argo_name || return 1
         printf 'vless://%s@icook.hk:443?encryption=%s&flow=xtls-rprx-vision&security=tls&sni=%s&type=ws&host=%s&path=%s#%s\n' \
           "$q_uuid" "$q_enc" "$q_host" "$q_host" "$q_path" "$q_argo_name"
       fi
@@ -1776,14 +1776,14 @@ agsbx_core_xray_export() {
       agsbx_valid_domain "$cdnym" || { agsbx_log_err "xvcdnpt export requires valid cdnym domain"; return 3; }
       uuid=$(agsbx_secrets_read_uuid "${secrets_dir}/uuid") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       agsbx_secrets_load_vlessenc_kv "${secrets_dir}/vlessenc-xray.kv" XRAY_EXP_VE || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      enkey=$(agsbx_kv_get XRAY_EXP_VE 'encryption') || return 3
+      _agsbx_kv_get_into XRAY_EXP_VE 'encryption' enkey || return 3
       agsbx_secrets_load_transport_paths "$tpaths_kv" XRAY_EXP_TP || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      tpath=$(agsbx_kv_get XRAY_EXP_TP 'path.xvd' 2>/dev/null) || tpath=''
+      _agsbx_kv_get_into XRAY_EXP_TP 'path.xvd' tpath || tpath=''
       agsbx_secrets_valid_transport_path "$tpath" || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      q_uuid=$(agsbx_enc_uri_component "$uuid") || return 1
-      q_enc=$(agsbx_enc_uri_component "$enkey") || return 1
-      q_host=$(agsbx_enc_uri_component "$cdnym") || return 1
-      q_path=$(agsbx_enc_uri_component "$tpath") || return 1
+      _agsbx_enc_uri_component_into "$uuid" q_uuid || return 1
+      _agsbx_enc_uri_component_into "$enkey" q_enc || return 1
+      _agsbx_enc_uri_component_into "$cdnym" q_host || return 1
+      _agsbx_enc_uri_component_into "$tpath" q_path || return 1
       printf 'vless://%s@%s:%s?encryption=%s&flow=xtls-rprx-vision&security=tls&alpn=h2&sni=%s&host=%s&type=xhttp&path=%s&mode=%s%s#%s\n' \
         "$q_uuid" "$cdnym" "$port" "$q_enc" "$q_host" "$q_host" "$q_path" "$cmode" "$opt_qs" "$q_name"
       return 0
@@ -1792,14 +1792,14 @@ agsbx_core_xray_export() {
       agsbx_valid_domain "$argo_dom" || { agsbx_log_err "xvargopt export requires valid Argo tunnel domain"; return 3; }
       uuid=$(agsbx_secrets_read_uuid "${secrets_dir}/uuid") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       agsbx_secrets_load_vlessenc_kv "${secrets_dir}/vlessenc-xray.kv" XRAY_EXP_VE || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      enkey=$(agsbx_kv_get XRAY_EXP_VE 'encryption') || return 3
+      _agsbx_kv_get_into XRAY_EXP_VE 'encryption' enkey || return 3
       agsbx_secrets_load_transport_paths "$tpaths_kv" XRAY_EXP_TP || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      tpath=$(agsbx_kv_get XRAY_EXP_TP 'path.xva' 2>/dev/null) || tpath=''
+      _agsbx_kv_get_into XRAY_EXP_TP 'path.xva' tpath || tpath=''
       agsbx_secrets_valid_transport_path "$tpath" || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      q_uuid=$(agsbx_enc_uri_component "$uuid") || return 1
-      q_enc=$(agsbx_enc_uri_component "$enkey") || return 1
-      q_host=$(agsbx_enc_uri_component "$argo_dom") || return 1
-      q_path=$(agsbx_enc_uri_component "$tpath") || return 1
+      _agsbx_enc_uri_component_into "$uuid" q_uuid || return 1
+      _agsbx_enc_uri_component_into "$enkey" q_enc || return 1
+      _agsbx_enc_uri_component_into "$argo_dom" q_host || return 1
+      _agsbx_enc_uri_component_into "$tpath" q_path || return 1
       printf 'vless://%s@icook.hk:443?encryption=%s&flow=xtls-rprx-vision&security=tls&alpn=h2&sni=%s&host=%s&type=xhttp&path=%s&mode=packet-up%s#%s\n' \
         "$q_uuid" "$q_enc" "$q_host" "$q_host" "$q_path" "$opt_qs" "$q_name"
       return 0
@@ -1807,11 +1807,11 @@ agsbx_core_xray_export() {
     vmpt)
       uuid=$(agsbx_secrets_read_uuid "${secrets_dir}/uuid") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       agsbx_secrets_load_transport_paths "$tpaths_kv" XRAY_EXP_TP || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      tpath=$(agsbx_kv_get XRAY_EXP_TP 'path.vm' 2>/dev/null) || tpath=''
+      _agsbx_kv_get_into XRAY_EXP_TP 'path.vm' tpath || tpath=''
       agsbx_secrets_valid_transport_path "$tpath" || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       if [ "$has_fm" = 'yes' ]; then
-        q_uuid=$(agsbx_enc_uri_component "$uuid") || return 1
-        q_path=$(agsbx_enc_uri_component "$tpath") || return 1
+        _agsbx_enc_uri_component_into "$uuid" q_uuid || return 1
+        _agsbx_enc_uri_component_into "$tpath" q_path || return 1
         printf 'vmess://%s@%s:%s?encryption=auto&security=none&type=ws&path=%s%s#%s\n' \
           "$q_uuid" "$bracketed_host" "$port" "$q_path" "$opt_qs" "$q_name"
       else
@@ -1832,10 +1832,10 @@ agsbx_core_xray_export() {
       ;;
     sopt)
       agsbx_secrets_load_socks_kv "${secrets_dir}/socks.kv" XRAY_EXP_SOCKS || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      socks_user=$(agsbx_kv_get XRAY_EXP_SOCKS 'username') || return 3
-      socks_pass=$(agsbx_kv_get XRAY_EXP_SOCKS 'password') || return 3
-      q_user=$(agsbx_enc_uri_component "$socks_user") || return 1
-      q_pass=$(agsbx_enc_uri_component "$socks_pass") || return 1
+      _agsbx_kv_get_into XRAY_EXP_SOCKS 'username' socks_user || return 3
+      _agsbx_kv_get_into XRAY_EXP_SOCKS 'password' socks_pass || return 3
+      _agsbx_enc_uri_component_into "$socks_user" q_user || return 1
+      _agsbx_enc_uri_component_into "$socks_pass" q_pass || return 1
       endpoint="socks5://${q_user}:${q_pass}@${bracketed_host}:${port}"
       _agsbx_xray_secondary_share_link "$endpoint" "$node_name"
       return $?

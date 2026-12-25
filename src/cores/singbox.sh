@@ -13,12 +13,12 @@ AGSBX_SINGBOX_MIN_VERSION='1.12.0'
 _agsbx_singbox_resolve_ip_settings() {
   local ipv_act ipv_val has_v6 listen_addr='::' strat='prefer_ipv4'
 
-  ipv_act=$(agsbx_kv_get SPEC 'ipv.action' 2>/dev/null) || ipv_act='keep'
-  ipv_val=$(agsbx_kv_get SPEC 'ipv.value' 2>/dev/null) || ipv_val=''
+  _agsbx_kv_get_into SPEC 'ipv.action' ipv_act || ipv_act='keep'
+  _agsbx_kv_get_into SPEC 'ipv.value' ipv_val || ipv_val=''
   if [ "$ipv_act" = 'keep' ] && [ -z "$ipv_val" ]; then
-    ipv_val=$(agsbx_kv_get SPEC 'ipv.effective_mode' 2>/dev/null) || ipv_val=''
+    _agsbx_kv_get_into SPEC 'ipv.effective_mode' ipv_val || ipv_val=''
   fi
-  has_v6=$(agsbx_kv_get HOST 'host.has_ipv6' 2>/dev/null) || has_v6='yes'
+  _agsbx_kv_get_into HOST 'host.has_ipv6' has_v6 || has_v6='yes'
 
   if [ "$ipv_act" = 'apply' ] || [ -n "$ipv_val" ]; then
     case "$ipv_val" in
@@ -71,7 +71,7 @@ _agsbx_singbox_find_inbound_idx() {
         jtype="${rest%%	*}"
         jval="${rest#*	}"
         if [ "$jtype" = 'string' ]; then
-          unesc=$(agsbx_json_unescape_str "$jval") || continue
+          _agsbx_json_unescape_into "$jval" unesc || continue
           if [ "$unesc" = "$want_tag" ]; then
             printf '%s\n' "$idx"
             return 0
@@ -125,7 +125,7 @@ _agsbx_singbox_validate_tuic_inbound() {
   }
   jtype="${res%%	*}"; jval="${res#*	}"
   [ "$jtype" = 'string' ] || { agsbx_log_err "TUIC validation failed: users[0].uuid not a string (R3-15)"; return 3; }
-  tu_uuid=$(agsbx_json_unescape_str "$jval") || return 3
+  _agsbx_json_unescape_into "$jval" tu_uuid || return 3
   if ! agsbx_valid_uuid "$tu_uuid"; then
     agsbx_log_err "TUIC validation failed: malformed users[0].uuid (R3-15)"
     return 3
@@ -137,7 +137,7 @@ _agsbx_singbox_validate_tuic_inbound() {
   }
   jtype="${res%%	*}"; jval="${res#*	}"
   [ "$jtype" = 'string' ] || { agsbx_log_err "TUIC validation failed: users[0].password not a string (R3-15)"; return 3; }
-  tu_pass=$(agsbx_json_unescape_str "$jval") || return 3
+  _agsbx_json_unescape_into "$jval" tu_pass || return 3
   rc_ctrl=0
   agsbx_str_has_ctrl "$tu_pass" || rc_ctrl=$?
   if [ -z "$tu_pass" ] || [ "${#tu_pass}" -gt 256 ] || [ "$rc_ctrl" -ne 1 ]; then
@@ -172,7 +172,7 @@ _agsbx_singbox_validate_tuic_inbound() {
   }
   jtype="${res%%	*}"; jval="${res#*	}"
   [ "$jtype" = 'string' ] || return 3
-  cert_p=$(agsbx_json_unescape_str "$jval") || return 3
+  _agsbx_json_unescape_into "$jval" cert_p || return 3
   if [ ! -f "$cert_p" ] || [ -L "$cert_p" ] || [ ! -r "$cert_p" ]; then
     agsbx_log_err "TUIC validation failed: certificate_path missing or unsafe: ${cert_p} (R3-15)"
     return 3
@@ -184,7 +184,7 @@ _agsbx_singbox_validate_tuic_inbound() {
   }
   jtype="${res%%	*}"; jval="${res#*	}"
   [ "$jtype" = 'string' ] || return 3
-  key_p=$(agsbx_json_unescape_str "$jval") || return 3
+  _agsbx_json_unescape_into "$jval" key_p || return 3
   if [ ! -f "$key_p" ] || [ -L "$key_p" ] || [ ! -r "$key_p" ]; then
     agsbx_log_err "TUIC validation failed: key_path missing or unsafe: ${key_p} (R3-15)"
     return 3
@@ -202,7 +202,7 @@ _agsbx_singbox_validate_hy2_obfs() {
   if res=$(_agsbx_singbox_flat_query "$flat" "/inbounds/${idx}/obfs/type"); then
     jtype="${res%%	*}"; jval="${res#*	}"
     [ "$jtype" = 'string' ] || { agsbx_log_err "HY2 obfs.type is not a string (R3-16)"; return 3; }
-    obfs_type=$(agsbx_json_unescape_str "$jval") || return 3
+    _agsbx_json_unescape_into "$jval" obfs_type || return 3
   fi
 
   if [ -z "$obfs_type" ]; then
@@ -219,7 +219,7 @@ _agsbx_singbox_validate_hy2_obfs() {
   }
   jtype="${res%%	*}"; jval="${res#*	}"
   [ "$jtype" = 'string' ] || { agsbx_log_err "HY2 obfs.password is not a string (R3-16)"; return 3; }
-  obfs_pass=$(agsbx_json_unescape_str "$jval") || return 3
+  _agsbx_json_unescape_into "$jval" obfs_pass || return 3
   if ! agsbx_secrets_valid_obfs_pass "$obfs_pass"; then
     agsbx_log_err "HY2 obfs.password invalid or empty (R3-16)"
     return 3
@@ -273,7 +273,7 @@ agsbx_core_singbox_render() {
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
 
-  selected=$(agsbx_kv_get SPEC 'protocols' 2>/dev/null) || selected=''
+  _agsbx_kv_get_into SPEC 'protocols' selected || selected=''
   for p in $selected; do
     resolved=$(agsbx_proto_resolve_core "$p" "$selected") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     [ "$resolved" = 'singbox' ] || continue
@@ -311,7 +311,7 @@ agsbx_core_singbox_render() {
   fi
 
   local sub_en='no' sub_tls_core='' need_sub_proxy='no' sub_port='' sub_be_port='' sub_guard='' e_sub_guard=''
-  sub_en=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en='no'
+  _agsbx_kv_get_into SPEC 'sub.enabled' sub_en || sub_en='no'
   if [ "$sub_en" = 'yes' ]; then
     sub_tls_core=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_tls_core=''
     if [ "$sub_tls_core" = 'singbox' ]; then
@@ -354,11 +354,11 @@ agsbx_core_singbox_render() {
       agsbx_log_err "missing, corrupted, or unpaired ${secrets_dir}/reality-singbox.kv (R3-17)"
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
-    priv=$(agsbx_kv_get SB_RENDER_RE 'private_key' 2>/dev/null) || priv=''
-    pub=$(agsbx_kv_get SB_RENDER_RE 'public_key' 2>/dev/null) || pub=''
-    sid=$(agsbx_kv_get SB_RENDER_RE 'short_id' 2>/dev/null) || sid=''
-    sni=$(agsbx_kv_get SB_RENDER_RE 'sni' 2>/dev/null) || sni=''
-    spec_reym=$(agsbx_kv_get SPEC 'common.reym' 2>/dev/null) || spec_reym=''
+    _agsbx_kv_get_into SB_RENDER_RE 'private_key' priv || priv=''
+    _agsbx_kv_get_into SB_RENDER_RE 'public_key' pub || pub=''
+    _agsbx_kv_get_into SB_RENDER_RE 'short_id' sid || sid=''
+    _agsbx_kv_get_into SB_RENDER_RE 'sni' sni || sni=''
+    _agsbx_kv_get_into SPEC 'common.reym' spec_reym || spec_reym=''
     [ -z "$spec_reym" ] || sni="$spec_reym"
     if ! agsbx_secrets_valid_reality_key "$priv" \
       || ! agsbx_secrets_valid_reality_key "$pub" \
@@ -374,8 +374,8 @@ agsbx_core_singbox_render() {
       agsbx_log_err "missing or invalid ${secrets_dir}/ss2022.kv"
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
-    ss_method=$(agsbx_kv_get SB_RENDER_SS 'method') || return 3
-    ss_key=$(agsbx_kv_get SB_RENDER_SS 'key') || return 3
+    _agsbx_kv_get_into SB_RENDER_SS 'method' ss_method || return 3
+    _agsbx_kv_get_into SB_RENDER_SS 'key' ss_key || return 3
   fi
 
   if [ "$need_socks" = 'yes' ]; then
@@ -383,8 +383,8 @@ agsbx_core_singbox_render() {
       agsbx_log_err "missing or invalid ${secrets_dir}/socks.kv"
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
-    socks_user=$(agsbx_kv_get SB_RENDER_SOCKS 'username') || return 3
-    socks_pass=$(agsbx_kv_get SB_RENDER_SOCKS 'password') || return 3
+    _agsbx_kv_get_into SB_RENDER_SOCKS 'username' socks_user || return 3
+    _agsbx_kv_get_into SB_RENDER_SOCKS 'password' socks_pass || return 3
   fi
 
   if [ "$need_tpaths" = 'yes' ]; then
@@ -403,8 +403,8 @@ agsbx_core_singbox_render() {
       fi
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
-    tls_cert=$(agsbx_kv_get SB_RENDER_CERT 'cert_path') || return 3
-    tls_key=$(agsbx_kv_get SB_RENDER_CERT 'key_path') || return 3
+    _agsbx_kv_get_into SB_RENDER_CERT 'cert_path' tls_cert || return 3
+    _agsbx_kv_get_into SB_RENDER_CERT 'key_path' tls_key || return 3
   fi
 
   if [ -z "$listen_addr" ] || [ -z "$domain_strategy" ]; then
@@ -429,25 +429,25 @@ agsbx_core_singbox_render() {
     dns_cache_fields=', "independent_cache": true'
   fi
 
-  e_listen=$(agsbx_json_escape_str "$listen_addr") || return 1
-  e_uuid=$(agsbx_json_escape_str "$uuid") || return 1
-  e_obfs=$(agsbx_json_escape_str "$obfs_pass") || return 1
-  e_sni=$(agsbx_json_escape_str "$sni") || return 1
-  e_priv=$(agsbx_json_escape_str "$priv") || return 1
-  e_sid=$(agsbx_json_escape_str "$sid") || return 1
-  e_strat=$(agsbx_json_escape_str "$domain_strategy") || return 1
-  e_cert=$(agsbx_json_escape_str "$tls_cert") || return 1
-  e_key=$(agsbx_json_escape_str "$tls_key") || return 1
-  e_ss_method=$(agsbx_json_escape_str "$ss_method") || return 1
-  e_ss_key=$(agsbx_json_escape_str "$ss_key") || return 1
-  e_suser=$(agsbx_json_escape_str "$socks_user") || return 1
-  e_spass=$(agsbx_json_escape_str "$socks_pass") || return 1
+  _agsbx_json_escape_into "$listen_addr" e_listen || return 1
+  _agsbx_json_escape_into "$uuid" e_uuid || return 1
+  _agsbx_json_escape_into "$obfs_pass" e_obfs || return 1
+  _agsbx_json_escape_into "$sni" e_sni || return 1
+  _agsbx_json_escape_into "$priv" e_priv || return 1
+  _agsbx_json_escape_into "$sid" e_sid || return 1
+  _agsbx_json_escape_into "$domain_strategy" e_strat || return 1
+  _agsbx_json_escape_into "$tls_cert" e_cert || return 1
+  _agsbx_json_escape_into "$tls_key" e_key || return 1
+  _agsbx_json_escape_into "$ss_method" e_ss_method || return 1
+  _agsbx_json_escape_into "$ss_key" e_ss_key || return 1
+  _agsbx_json_escape_into "$socks_user" e_suser || return 1
+  _agsbx_json_escape_into "$socks_pass" e_spass || return 1
 
   for p in $sb_protos; do
     ib=''
     case "$p" in
       shypt)
-        port=$(agsbx_kv_get PLAN 'port.shypt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.shypt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for shypt"; return 3; }
         ib=$(cat <<EOF_SB_HY2
     {
@@ -476,7 +476,7 @@ EOF_SB_HY2
 )
         ;;
       tupt)
-        port=$(agsbx_kv_get PLAN 'port.tupt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.tupt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for tupt"; return 3; }
         # R3-15 pre-render field guard: ensure uuid, password, cert, and key are all non-empty and valid
         if ! agsbx_valid_uuid "$uuid" || [ -z "$tls_cert" ] || [ -z "$tls_key" ]; then
@@ -507,7 +507,7 @@ EOF_SB_TUIC
 )
         ;;
       anpt)
-        port=$(agsbx_kv_get PLAN 'port.anpt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.anpt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for anpt"; return 3; }
         ib=$(cat <<EOF_SB_ANYTLS
     {
@@ -531,7 +531,7 @@ EOF_SB_ANYTLS
 )
         ;;
       arpt)
-        port=$(agsbx_kv_get PLAN 'port.arpt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.arpt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for arpt"; return 3; }
         ib=$(cat <<EOF_SB_ANYREALITY
     {
@@ -563,7 +563,7 @@ EOF_SB_ANYREALITY
 )
         ;;
       sspt)
-        port=$(agsbx_kv_get PLAN 'port.sspt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.sspt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for sspt"; return 3; }
         ib=$(cat <<EOF_SB_SS
     {
@@ -578,11 +578,11 @@ EOF_SB_SS
 )
         ;;
       vmpt)
-        port=$(agsbx_kv_get PLAN 'port.vmpt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.vmpt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for vmpt"; return 3; }
-        tpath=$(agsbx_kv_get SB_RENDER_TP 'path.vm' 2>/dev/null) || tpath=''
+        _agsbx_kv_get_into SB_RENDER_TP 'path.vm' tpath || tpath=''
         agsbx_secrets_valid_transport_path "$tpath" || { agsbx_log_err "missing transport path for vmpt"; return 3; }
-        e_tpath=$(agsbx_json_escape_str "$tpath") || return 1
+        _agsbx_json_escape_into "$tpath" e_tpath || return 1
         ib=$(cat <<EOF_SB_VMESS
     {
       "type": "vmess",
@@ -606,7 +606,7 @@ EOF_SB_VMESS
 )
         ;;
       sopt)
-        port=$(agsbx_kv_get PLAN 'port.sopt' 2>/dev/null) || port=''
+        _agsbx_kv_get_into PLAN 'port.sopt' port || port=''
         agsbx_valid_port "$port" || { agsbx_log_err "invalid planned port for sopt"; return 3; }
         ib=$(cat <<EOF_SB_SOCKS
     {
@@ -647,14 +647,14 @@ ${sec_ib_json}"
 
   # P5/S5.1: Subscription HTTPS TLS fallback proxy inbound on Sing-box
   if [ "$need_sub_proxy" = 'yes' ]; then
-    sub_port=$(agsbx_kv_get PLAN 'port.sub_proxy' 2>/dev/null) || sub_port=''
-    sub_be_port=$(agsbx_kv_get PLAN 'port.sub_backend' 2>/dev/null) || sub_be_port=''
+    _agsbx_kv_get_into PLAN 'port.sub_proxy' sub_port || sub_port=''
+    _agsbx_kv_get_into PLAN 'port.sub_backend' sub_be_port || sub_be_port=''
     if ! agsbx_valid_port "$sub_port" || ! agsbx_valid_port "$sub_be_port"; then
       agsbx_log_err "missing or invalid planned subscription proxy/backend ports for Sing-box"
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
     sub_guard=$(agsbx_secrets_rand_hex 32) || return $?
-    e_sub_guard=$(agsbx_json_escape_str "$sub_guard") || return 1
+    _agsbx_json_escape_into "$sub_guard" e_sub_guard || return 1
     ib=$(cat <<EOF_SB_SUBPROXY
     {
       "type": "trojan",
@@ -700,7 +700,7 @@ ${ib}"
     fi
   fi
 
-  warp_rule=$(agsbx_kv_get SPEC 'warp.rule' 2>/dev/null) || warp_rule=''
+  _agsbx_kv_get_into SPEC 'warp.rule' warp_rule || warp_rule=''
   if [ -n "$warp_rule" ] && declare -F agsbx_warp_resolve_rule >/dev/null 2>&1; then
     agsbx_warp_resolve_rule "$warp_rule" SB_RENDER_WARP || return $?
     _agsbx_kv_get_into SB_RENDER_WARP 'sb_used' sb_warp_used || sb_warp_used='no'
@@ -878,9 +878,9 @@ agsbx_core_singbox_health() {
     agsbx_log_err "singbox health check failed: cannot inspect service state"
     return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
   fi
-  active_st=$(agsbx_kv_get SB_HEALTH_SVC 'active_state' 2>/dev/null) || active_st='unknown'
-  main_pid=$(agsbx_kv_get SB_HEALTH_SVC 'main_pid' 2>/dev/null) || main_pid='0'
-  starttime=$(agsbx_kv_get SB_HEALTH_SVC 'starttime' 2>/dev/null) || starttime=''
+  _agsbx_kv_get_into SB_HEALTH_SVC 'active_state' active_st || active_st='unknown'
+  _agsbx_kv_get_into SB_HEALTH_SVC 'main_pid' main_pid || main_pid='0'
+  _agsbx_kv_get_into SB_HEALTH_SVC 'starttime' starttime || starttime=''
 
   if [ "$active_st" != 'active' ] || ! agsbx_proc_valid_pid "$main_pid" || [ -z "$starttime" ]; then
     agsbx_log_err "singbox health check failed: active=${active_st}, pid=${main_pid}"
@@ -888,7 +888,7 @@ agsbx_core_singbox_health() {
   fi
 
   if [ -z "$protos" ]; then
-    protos=$(agsbx_kv_get SPEC 'protocols' 2>/dev/null) || protos=''
+    _agsbx_kv_get_into SPEC 'protocols' protos || protos=''
   fi
   if [ -z "$protos" ]; then
     for p in shypt tupt anpt arpt sspt vmpt sopt; do
@@ -942,7 +942,7 @@ agsbx_core_singbox_health() {
 
   # Verify subscription HTTPS TLS proxy listener when hosted by Sing-box (P5/S5.1)
   local sub_en_h='' sub_prov_h='' sub_port_h=''
-  sub_en_h=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en_h='no'
+  _agsbx_kv_get_into SPEC 'sub.enabled' sub_en_h || sub_en_h='no'
   if [ "$sub_en_h" = 'yes' ] || agsbx_kv_has "$plan_ns" 'port.sub_proxy'; then
     sub_prov_h=$(agsbx_core_sub_tls_provider "$(agsbx_kv_get SPEC 'cores' 2>/dev/null)") || sub_prov_h=''
     if [ "$sub_prov_h" = 'singbox' ]; then
@@ -997,14 +997,14 @@ _agsbx_singbox_vmess_b64_payload() {
   local e_ps e_add e_port e_uuid e_host e_path e_tls e_sni
 
   [ -n "$ps" ] && [ -n "$add" ] && agsbx_valid_port "$port" && [ -n "$uuid" ] && [ -n "$path" ] || return 3
-  e_ps=$(agsbx_json_escape_str "$ps") || return 1
-  e_add=$(agsbx_json_escape_str "$add") || return 1
-  e_port=$(agsbx_json_escape_str "$port") || return 1
-  e_uuid=$(agsbx_json_escape_str "$uuid") || return 1
-  e_host=$(agsbx_json_escape_str "$host") || return 1
-  e_path=$(agsbx_json_escape_str "$path") || return 1
-  e_tls=$(agsbx_json_escape_str "$tls") || return 1
-  e_sni=$(agsbx_json_escape_str "$sni") || return 1
+  _agsbx_json_escape_into "$ps" e_ps || return 1
+  _agsbx_json_escape_into "$add" e_add || return 1
+  _agsbx_json_escape_into "$port" e_port || return 1
+  _agsbx_json_escape_into "$uuid" e_uuid || return 1
+  _agsbx_json_escape_into "$host" e_host || return 1
+  _agsbx_json_escape_into "$path" e_path || return 1
+  _agsbx_json_escape_into "$tls" e_tls || return 1
+  _agsbx_json_escape_into "$sni" e_sni || return 1
 
   printf '{"v":"2","ps":"%s","add":"%s","port":"%s","id":"%s","aid":"0","scy":"auto","net":"ws","type":"none","host":"%s","path":"%s","tls":"%s","sni":"%s","fp":"chrome"}' \
     "$e_ps" "$e_add" "$e_port" "$e_uuid" "$e_host" "$e_path" "$e_tls" "$e_sni" | agsbx_enc_b64_raw
@@ -1018,7 +1018,7 @@ _agsbx_singbox_secondary_share_link() {
     agsbx_log_err "secondary share endpoint exceeds 4096 chars; refusing truncated link"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
-  q_label=$(agsbx_enc_uri_component "$raw_label") || return 1
+  _agsbx_enc_uri_component_into "$raw_label" q_label || return 1
   if [ $(( ${#endpoint} + ${#q_label} + 1 )) -le 4096 ]; then
     printf '%s#%s\n' "$endpoint" "$q_label"
   else
@@ -1066,22 +1066,22 @@ agsbx_core_singbox_export() {
     argo_target=$(agsbx_kv_get "$deploy_ns" 'argo_target' 2>/dev/null) || argo_target=''
     hop_range=$(agsbx_kv_get "$deploy_ns" 'hop_shypt' 2>/dev/null) || hop_range=''
   else
-    cdnym=$(agsbx_kv_get SPEC 'cdn.domain' 2>/dev/null) || cdnym=''
-    argo_dom=$(agsbx_kv_get SPEC 'argo.domain' 2>/dev/null) || argo_dom=''
-    argo_target=$(agsbx_kv_get SPEC 'argo.target' 2>/dev/null) || argo_target=''
-    hop_range=$(agsbx_kv_get SPEC 'hop.shypt.range' 2>/dev/null) || hop_range=''
+    _agsbx_kv_get_into SPEC 'cdn.domain' cdnym || cdnym=''
+    _agsbx_kv_get_into SPEC 'argo.domain' argo_dom || argo_dom=''
+    _agsbx_kv_get_into SPEC 'argo.target' argo_target || argo_target=''
+    _agsbx_kv_get_into SPEC 'hop.shypt.range' hop_range || hop_range=''
   fi
 
-  q_name=$(agsbx_enc_uri_component "$node_name") || return 1
+  _agsbx_enc_uri_component_into "$node_name" q_name || return 1
 
   case "$proto_id" in
     shypt)
       uuid=$(agsbx_secrets_read_uuid "${secrets_dir}/uuid") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       agsbx_secrets_load_active_cert "$certs_dir" SB_EXP_CERT "$certs_active_kv" || cert_rc=$?
       [ "$cert_rc" -eq 0 ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      cert_mode=$(agsbx_kv_get SB_EXP_CERT 'mode') || return 3
-      cert_sni=$(agsbx_kv_get SB_EXP_CERT 'sni') || return 3
-      cert_hash=$(agsbx_kv_get SB_EXP_CERT 'sha256') || return 3
+      _agsbx_kv_get_into SB_EXP_CERT 'mode' cert_mode || return 3
+      _agsbx_kv_get_into SB_EXP_CERT 'sni' cert_sni || return 3
+      _agsbx_kv_get_into SB_EXP_CERT 'sha256' cert_hash || return 3
 
       # R3-16: Enforce strict consistency with effective hy2-sb obfs config (never silently drop obfs!)
       if [ -n "$cfg_file" ] && [ -f "$cfg_file" ] && [ ! -L "$cfg_file" ]; then
@@ -1097,7 +1097,7 @@ agsbx_core_singbox_export() {
         fi
         if [ "$eff_obfs_type" = 'salamander' ]; then
           res=$(_agsbx_singbox_flat_query "$cfg_flat" "/inbounds/${cfg_idx}/obfs/password") || return 3
-          eff_obfs_pass=$(agsbx_json_unescape_str "${res#*	}") || return 3
+          _agsbx_json_unescape_into "${res#*	}" eff_obfs_pass || return 3
           obfs_pass="$eff_obfs_pass"
         else
           obfs_pass=''
@@ -1110,14 +1110,14 @@ agsbx_core_singbox_export() {
       fi
 
       if [ -n "$obfs_pass" ]; then
-        q_obfs=$(agsbx_enc_uri_component "$obfs_pass") || return 1
+        _agsbx_enc_uri_component_into "$obfs_pass" q_obfs || return 1
         obfs_qs="&obfs=salamander&obfs-password=${q_obfs}"
       fi
       if [ -n "$hop_range" ]; then
         mport_qs="&mport=${hop_range//:/-}"
       fi
-      q_uuid=$(agsbx_enc_uri_component "$uuid") || return 1
-      q_sni=$(agsbx_enc_uri_component "$cert_sni") || return 1
+      _agsbx_enc_uri_component_into "$uuid" q_uuid || return 1
+      _agsbx_enc_uri_component_into "$cert_sni" q_sni || return 1
 
       if agsbx_secrets_cert_is_trusted "$cert_mode"; then
         printf 'hysteria2://%s@%s:%s?security=tls&alpn=h3&sni=%s&insecure=0&allowInsecure=0%s%s#%s\n' \
@@ -1144,9 +1144,9 @@ agsbx_core_singbox_export() {
         }
         _agsbx_singbox_validate_tuic_inbound "$cfg_flat" "$cfg_idx" "$secrets_dir" || return $?
         res=$(_agsbx_singbox_flat_query "$cfg_flat" "/inbounds/${cfg_idx}/users/0/uuid") || return 3
-        tu_uuid=$(agsbx_json_unescape_str "${res#*	}") || return 3
+        _agsbx_json_unescape_into "${res#*	}" tu_uuid || return 3
         res=$(_agsbx_singbox_flat_query "$cfg_flat" "/inbounds/${cfg_idx}/users/0/password") || return 3
-        tu_pass=$(agsbx_json_unescape_str "${res#*	}") || return 3
+        _agsbx_json_unescape_into "${res#*	}" tu_pass || return 3
       fi
       if ! agsbx_valid_uuid "$tu_uuid" || [ -z "$tu_pass" ]; then
         agsbx_log_err "TUIC export failed: invalid uuid or empty password (R3-15)"
@@ -1154,13 +1154,13 @@ agsbx_core_singbox_export() {
       fi
       agsbx_secrets_load_active_cert "$certs_dir" SB_EXP_CERT "$certs_active_kv" || cert_rc=$?
       [ "$cert_rc" -eq 0 ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      cert_sni=$(agsbx_kv_get SB_EXP_CERT 'sni') || return 3
-      cert_hash=$(agsbx_kv_get SB_EXP_CERT 'sha256') || return 3
+      _agsbx_kv_get_into SB_EXP_CERT 'sni' cert_sni || return 3
+      _agsbx_kv_get_into SB_EXP_CERT 'sha256' cert_hash || return 3
       [ -n "$cert_sni" ] && [ "${#cert_hash}" -eq 64 ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
 
-      q_uuid=$(agsbx_enc_uri_component "$tu_uuid") || return 1
-      q_pass=$(agsbx_enc_uri_component "$tu_pass") || return 1
-      q_sni=$(agsbx_enc_uri_component "$cert_sni") || return 1
+      _agsbx_enc_uri_component_into "$tu_uuid" q_uuid || return 1
+      _agsbx_enc_uri_component_into "$tu_pass" q_pass || return 1
+      _agsbx_enc_uri_component_into "$cert_sni" q_sni || return 1
       printf 'tuic://%s:%s@%s:%s?congestion_control=bbr&udp_relay_mode=native&alpn=h3&sni=%s&insecure=0&allow_insecure=0&allowInsecure=0#%s\n' \
         "$q_uuid" "$q_pass" "$bracketed_host" "$port" "$q_sni" "$q_name"
       return 0
@@ -1169,10 +1169,10 @@ agsbx_core_singbox_export() {
       uuid=$(agsbx_secrets_read_uuid "${secrets_dir}/uuid") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       agsbx_secrets_load_active_cert "$certs_dir" SB_EXP_CERT "$certs_active_kv" || cert_rc=$?
       [ "$cert_rc" -eq 0 ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      cert_sni=$(agsbx_kv_get SB_EXP_CERT 'sni') || return 3
+      _agsbx_kv_get_into SB_EXP_CERT 'sni' cert_sni || return 3
       [ -n "$cert_sni" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      q_uuid=$(agsbx_enc_uri_component "$uuid") || return 1
-      q_sni=$(agsbx_enc_uri_component "$cert_sni") || return 1
+      _agsbx_enc_uri_component_into "$uuid" q_uuid || return 1
+      _agsbx_enc_uri_component_into "$cert_sni" q_sni || return 1
       printf 'anytls://%s@%s:%s?sni=%s&insecure=0&allowInsecure=0#%s\n' \
         "$q_uuid" "$bracketed_host" "$port" "$q_sni" "$q_name"
       return 0
@@ -1180,28 +1180,28 @@ agsbx_core_singbox_export() {
     arpt)
       uuid=$(agsbx_secrets_read_uuid "${secrets_dir}/uuid") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       agsbx_kv_load "${secrets_dir}/reality-singbox.kv" SB_EXP_RE 'reality_keypair' 1 || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      pub=$(agsbx_kv_get SB_EXP_RE 'public_key' 2>/dev/null) || pub=''
-      sid=$(agsbx_kv_get SB_EXP_RE 'short_id' 2>/dev/null) || sid=''
-      sni=$(agsbx_kv_get SB_EXP_RE 'sni' 2>/dev/null) || sni=''
+      _agsbx_kv_get_into SB_EXP_RE 'public_key' pub || pub=''
+      _agsbx_kv_get_into SB_EXP_RE 'short_id' sid || sid=''
+      _agsbx_kv_get_into SB_EXP_RE 'sni' sni || sni=''
       if ! agsbx_secrets_valid_reality_key "$pub" \
         || ! agsbx_secrets_valid_short_id "$sid" \
         || ! agsbx_valid_domain "$sni"; then
         return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       fi
-      q_uuid=$(agsbx_enc_uri_component "$uuid") || return 1
-      q_sni=$(agsbx_enc_uri_component "$sni") || return 1
-      q_pbk=$(agsbx_enc_uri_component "$pub") || return 1
-      q_sid=$(agsbx_enc_uri_component "$sid") || return 1
+      _agsbx_enc_uri_component_into "$uuid" q_uuid || return 1
+      _agsbx_enc_uri_component_into "$sni" q_sni || return 1
+      _agsbx_enc_uri_component_into "$pub" q_pbk || return 1
+      _agsbx_enc_uri_component_into "$sid" q_sid || return 1
       printf 'anytls://%s@%s:%s?security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=tcp&headerType=none#%s\n' \
         "$q_uuid" "$bracketed_host" "$port" "$q_sni" "$q_pbk" "$q_sid" "$q_name"
       return 0
       ;;
     sspt)
       agsbx_secrets_load_ss2022_kv "${secrets_dir}/ss2022.kv" SB_EXP_SS || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      ss_method=$(agsbx_kv_get SB_EXP_SS 'method') || return 3
-      ss_key=$(agsbx_kv_get SB_EXP_SS 'key') || return 3
-      q_method=$(agsbx_enc_uri_component "$ss_method") || return 1
-      q_key=$(agsbx_enc_uri_component "$ss_key") || return 1
+      _agsbx_kv_get_into SB_EXP_SS 'method' ss_method || return 3
+      _agsbx_kv_get_into SB_EXP_SS 'key' ss_key || return 3
+      _agsbx_enc_uri_component_into "$ss_method" q_method || return 1
+      _agsbx_enc_uri_component_into "$ss_key" q_key || return 1
       endpoint="ss://${q_method}:${q_key}@${bracketed_host}:${port}"
       _agsbx_singbox_secondary_share_link "$endpoint" "$node_name"
       return $?
@@ -1209,7 +1209,7 @@ agsbx_core_singbox_export() {
     vmpt)
       uuid=$(agsbx_secrets_read_uuid "${secrets_dir}/uuid") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       agsbx_secrets_load_transport_paths "$tpaths_kv" SB_EXP_TP || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      tpath=$(agsbx_kv_get SB_EXP_TP 'path.vm' 2>/dev/null) || tpath=''
+      _agsbx_kv_get_into SB_EXP_TP 'path.vm' tpath || tpath=''
       agsbx_secrets_valid_transport_path "$tpath" || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       b64_vm=$(_agsbx_singbox_vmess_b64_payload "$node_name" "$host_addr" "$port" "$uuid" 'www.bing.com' "$tpath" '' '') || return 3
       printf 'vmess://%s\n' "$b64_vm"
@@ -1227,10 +1227,10 @@ agsbx_core_singbox_export() {
       ;;
     sopt)
       agsbx_secrets_load_socks_kv "${secrets_dir}/socks.kv" SB_EXP_SOCKS || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-      socks_user=$(agsbx_kv_get SB_EXP_SOCKS 'username') || return 3
-      socks_pass=$(agsbx_kv_get SB_EXP_SOCKS 'password') || return 3
-      q_user=$(agsbx_enc_uri_component "$socks_user") || return 1
-      q_pass=$(agsbx_enc_uri_component "$socks_pass") || return 1
+      _agsbx_kv_get_into SB_EXP_SOCKS 'username' socks_user || return 3
+      _agsbx_kv_get_into SB_EXP_SOCKS 'password' socks_pass || return 3
+      _agsbx_enc_uri_component_into "$socks_user" q_user || return 1
+      _agsbx_enc_uri_component_into "$socks_pass" q_pass || return 1
       endpoint="socks5://${q_user}:${q_pass}@${bracketed_host}:${port}"
       _agsbx_singbox_secondary_share_link "$endpoint" "$node_name"
       return $?

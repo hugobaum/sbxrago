@@ -16,8 +16,8 @@ _agsbx_deploy_check_p4_scope() {
   local unsupported_protos='' unsupported_cores='' needs_shared_tls='no'
   local cert_mode='auto'
 
-  protos=$(agsbx_kv_get SPEC 'protocols' 2>/dev/null) || protos=''
-  cores=$(agsbx_kv_get SPEC 'cores' 2>/dev/null) || cores=''
+  _agsbx_kv_get_into SPEC 'protocols' protos || protos=''
+  _agsbx_kv_get_into SPEC 'cores' cores || cores=''
   if [ -z "$protos" ] || [ -z "$cores" ]; then
     agsbx_log_err "deployment SPEC is empty or not normalized"
     return "${AGSBX_EXIT_INPUT_ERR:-2}"
@@ -65,7 +65,7 @@ _agsbx_deploy_check_p4_scope() {
     return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
   fi
 
-  sub_en=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_en='no'
+  _agsbx_kv_get_into SPEC 'sub.enabled' sub_en || sub_en='no'
   if [ "$sub_en" = 'yes' ]; then
     needs_shared_tls='yes'
     if ! declare -F agsbx_sub_resolve_plan >/dev/null 2>&1 \
@@ -76,7 +76,7 @@ _agsbx_deploy_check_p4_scope() {
   fi
 
   if [ "$needs_shared_tls" = 'yes' ]; then
-    cert_mode=$(agsbx_kv_get SPEC 'cert.mode' 2>/dev/null) || cert_mode='auto'
+    _agsbx_kv_get_into SPEC 'cert.mode' cert_mode || cert_mode='auto'
     if [ "$cert_mode" = 'interactive' ]; then
       agsbx_log_err "certificate mode 'interactive' is scheduled for P5/S5.4 TUI"
       return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
@@ -120,9 +120,9 @@ _agsbx_deploy_build_managed_map() {
     insp_rc=0
     agsbx_svc_inspect "$comp" DEPLOY_MAP_SVC 2>/dev/null || insp_rc=$?
     [ "$insp_rc" -eq 0 ] || continue
-    managed_st=$(agsbx_kv_get DEPLOY_MAP_SVC 'managed' 2>/dev/null) || managed_st='unknown'
-    active_st=$(agsbx_kv_get DEPLOY_MAP_SVC 'active_state' 2>/dev/null) || active_st='unknown'
-    main_pid=$(agsbx_kv_get DEPLOY_MAP_SVC 'main_pid' 2>/dev/null) || main_pid='0'
+    _agsbx_kv_get_into DEPLOY_MAP_SVC 'managed' managed_st || managed_st='unknown'
+    _agsbx_kv_get_into DEPLOY_MAP_SVC 'active_state' active_st || active_st='unknown'
+    _agsbx_kv_get_into DEPLOY_MAP_SVC 'main_pid' main_pid || main_pid='0'
     if [ "$comp" = 'mita' ]; then
       if declare -F agsbx_core_mita_is_managed >/dev/null 2>&1 && agsbx_core_mita_is_managed \
         && [ "$active_st" = 'active' ] && agsbx_proc_valid_pid "$main_pid" && agsbx_proc_is_alive "$main_pid"; then
@@ -347,7 +347,7 @@ _agsbx_deploy_check_concurrency_tokens() {
   if [ -n "$exp_rel" ]; then
     if [ -f "${AGSBX_FILE_APP_CURRENT}" ] && [ ! -L "${AGSBX_FILE_APP_CURRENT}" ]; then
       if agsbx_kv_load "${AGSBX_FILE_APP_CURRENT}" DEPLOY_CONC_APP 'app_current' 1 2>/dev/null; then
-        cur_rel=$(agsbx_kv_get DEPLOY_CONC_APP 'release_id' 2>/dev/null) || cur_rel='unknown'
+        _agsbx_kv_get_into DEPLOY_CONC_APP 'release_id' cur_rel || cur_rel='unknown'
       else
         cur_rel='corrupt'
       fi
@@ -361,7 +361,7 @@ _agsbx_deploy_check_concurrency_tokens() {
   if [ -n "$exp_tx" ]; then
     agsbx_install_json_read DEPLOY_CONC_INST >/dev/null 2>&1 || inst_rc=$?
     if [ "$inst_rc" -eq 0 ]; then
-      cur_tx=$(agsbx_kv_get DEPLOY_CONC_INST 'last_tx_id' 2>/dev/null) || cur_tx='unknown'
+      _agsbx_kv_get_into DEPLOY_CONC_INST 'last_tx_id' cur_tx || cur_tx='unknown'
     elif [ "$inst_rc" -eq 1 ]; then
       cur_tx='none'
     else
@@ -433,8 +433,8 @@ agsbx_engine_deploy_preview_text() {
     agsbx_kv_clear PREV || return 1
   fi
 
-  protos=$(agsbx_kv_get SPEC 'protocols' 2>/dev/null) || protos=''
-  cores=$(agsbx_kv_get SPEC 'cores' 2>/dev/null) || cores=''
+  _agsbx_kv_get_into SPEC 'protocols' protos || protos=''
+  _agsbx_kv_get_into SPEC 'cores' cores || cores=''
   for p in $protos; do
     if [ "$(agsbx_proto_field "$p" tls_mode 2>/dev/null)" = 'shared_tls' ]; then
       need_tls='yes'
@@ -449,7 +449,7 @@ agsbx_engine_deploy_preview_text() {
     if [ "$cert_rc" -ne 0 ]; then
       return "$cert_rc"
     fi
-    rport=$(agsbx_kv_get DEPLOY_PREV_CERT 'renewal_port' 2>/dev/null) || rport='none'
+    _agsbx_kv_get_into DEPLOY_PREV_CERT 'renewal_port' rport || rport='none'
   fi
 
   agsbx_port_plan_compute "$rport" || plan_rc=$?
@@ -614,8 +614,8 @@ agsbx_engine_deploy_run() {
       ;;
   esac
 
-  protos=$(agsbx_kv_get SPEC 'protocols') || protos=''
-  cores=$(agsbx_kv_get SPEC 'cores') || cores=''
+  _agsbx_kv_get_into SPEC 'protocols' protos || protos=''
+  _agsbx_kv_get_into SPEC 'cores' cores || cores=''
   _agsbx_deploy_check_prewrite_types "$cores" || {
     rc=$?
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
@@ -648,9 +648,9 @@ agsbx_engine_deploy_run() {
     _agsbx_deploy_fail_abort 'host_ip_detect_failed' "$rc" "$we_acquired_lock" '' || rc=$?
     return "$rc"
   }
-  has_v6=$(agsbx_kv_get DEPLOY_NET 'has_ipv6' 2>/dev/null) || has_v6='no'
-  server_v4=$(agsbx_kv_get DEPLOY_NET 'ipv4' 2>/dev/null) || server_v4=''
-  server_v6=$(agsbx_kv_get DEPLOY_NET 'ipv6' 2>/dev/null) || server_v6=''
+  _agsbx_kv_get_into DEPLOY_NET 'has_ipv6' has_v6 || has_v6='no'
+  _agsbx_kv_get_into DEPLOY_NET 'ipv4' server_v4 || server_v4=''
+  _agsbx_kv_get_into DEPLOY_NET 'ipv6' server_v6 || server_v6=''
   if [ -z "$server_v4" ] && [ "$has_v6" = 'yes' ]; then
     has_v4='no'
   fi
@@ -665,7 +665,7 @@ agsbx_engine_deploy_run() {
     agsbx_kv_load "${AGSBX_FILE_STATE_DEPLOY}" DEPLOY_PREV_DEP 'deployment' 1 2>/dev/null || agsbx_kv_clear DEPLOY_PREV_DEP
     if [ -f "${AGSBX_DIR_SECONDARY}/index.kv" ] && [ ! -L "${AGSBX_DIR_SECONDARY}/index.kv" ]; then
       if agsbx_kv_load "${AGSBX_DIR_SECONDARY}/index.kv" DEPLOY_PREV_SEC 'secondary_index' 1 2>/dev/null; then
-        old_sec_groups=$(agsbx_kv_get DEPLOY_PREV_SEC 'groups' 2>/dev/null) || old_sec_groups=''
+        _agsbx_kv_get_into DEPLOY_PREV_SEC 'groups' old_sec_groups || old_sec_groups=''
       fi
     fi
   else
@@ -832,12 +832,12 @@ agsbx_engine_deploy_run() {
       _agsbx_deploy_fail_abort 'cert_source_decision_failed' "$cert_rc" "$we_acquired_lock" '' || rc=$?
       return "$rc"
     fi
-    cert_source=$(agsbx_kv_get DEPLOY_CERT_PLAN 'source' 2>/dev/null) || cert_source='selfsigned'
-    cert_rport=$(agsbx_kv_get DEPLOY_CERT_PLAN 'renewal_port' 2>/dev/null) || cert_rport='none'
-    cert_need_cron=$(agsbx_kv_get DEPLOY_CERT_PLAN 'need_cron' 2>/dev/null) || cert_need_cron='no'
-    cert_ext_c=$(agsbx_kv_get DEPLOY_CERT_PLAN 'cert_src_path' 2>/dev/null) || cert_ext_c=''
-    cert_ext_k=$(agsbx_kv_get DEPLOY_CERT_PLAN 'key_src_path' 2>/dev/null) || cert_ext_k=''
-    cert_sni=$(agsbx_kv_get DEPLOY_CERT_PLAN 'sni' 2>/dev/null) || cert_sni=''
+    _agsbx_kv_get_into DEPLOY_CERT_PLAN 'source' cert_source || cert_source='selfsigned'
+    _agsbx_kv_get_into DEPLOY_CERT_PLAN 'renewal_port' cert_rport || cert_rport='none'
+    _agsbx_kv_get_into DEPLOY_CERT_PLAN 'need_cron' cert_need_cron || cert_need_cron='no'
+    _agsbx_kv_get_into DEPLOY_CERT_PLAN 'cert_src_path' cert_ext_c || cert_ext_c=''
+    _agsbx_kv_get_into DEPLOY_CERT_PLAN 'key_src_path' cert_ext_k || cert_ext_k=''
+    _agsbx_kv_get_into DEPLOY_CERT_PLAN 'sni' cert_sni || cert_sni=''
     if agsbx_cert_is_class_b "$cert_source" "$cert_rport" HOST; then
       cert_class_b='yes'
     fi
@@ -976,16 +976,16 @@ EOF_DEPLOY_CONFLICTS
     eff_ipv_mode="$ipv_val"
   fi
 
-  hop_shy_r=$(agsbx_kv_get PLAN 'hop.shypt.range' 2>/dev/null) || hop_shy_r=''
-  hop_shy_t=$(agsbx_kv_get PLAN 'hop.shypt.target' 2>/dev/null) || hop_shy_t=''
-  hop_xhy_r=$(agsbx_kv_get PLAN 'hop.xhypt.range' 2>/dev/null) || hop_xhy_r=''
-  hop_xhy_t=$(agsbx_kv_get PLAN 'hop.xhypt.target' 2>/dev/null) || hop_xhy_t=''
+  _agsbx_kv_get_into PLAN 'hop.shypt.range' hop_shy_r || hop_shy_r=''
+  _agsbx_kv_get_into PLAN 'hop.shypt.target' hop_shy_t || hop_shy_t=''
+  _agsbx_kv_get_into PLAN 'hop.xhypt.range' hop_xhy_r || hop_xhy_r=''
+  _agsbx_kv_get_into PLAN 'hop.xhypt.target' hop_xhy_t || hop_xhy_t=''
   [ -n "$hop_shy_r" ] && [ -n "$hop_shy_t" ] && hop_specs="${hop_specs}${hop_specs:+ }shypt:${hop_shy_r}:${hop_shy_t}"
   [ -n "$hop_xhy_r" ] && [ -n "$hop_xhy_t" ] && hop_specs="${hop_specs}${hop_specs:+ }xhypt:${hop_xhy_r}:${hop_xhy_t}"
 
   if [ -f "${AGSBX_FILE_STATE_FIREWALL}" ] && [ ! -L "${AGSBX_FILE_STATE_FIREWALL}" ]; then
     if agsbx_kv_load "${AGSBX_FILE_STATE_FIREWALL}" DEPLOY_PREV_FW 'firewall' 1 2>/dev/null; then
-      prev_hop_managed=$(agsbx_kv_get DEPLOY_PREV_FW 'hop.managed' 2>/dev/null) || prev_hop_managed='no'
+      _agsbx_kv_get_into DEPLOY_PREV_FW 'hop.managed' prev_hop_managed || prev_hop_managed='no'
     else
       _agsbx_deploy_fail_abort 'firewall_state_corrupt' 3 "$we_acquired_lock" '' || rc=$?
       return "$rc"
@@ -1020,9 +1020,9 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   # Resolve deterministic server_addr & node_name
-  server_addr=$(agsbx_kv_get DEPLOY_NET 'override' 2>/dev/null) || server_addr=''
+  _agsbx_kv_get_into DEPLOY_NET 'override' server_addr || server_addr=''
   if [ -z "$server_addr" ] && [ "$op" = 'rep' ]; then
-    server_addr=$(agsbx_kv_get DEPLOY_PREV_DEP 'server_addr' 2>/dev/null) || server_addr=''
+    _agsbx_kv_get_into DEPLOY_PREV_DEP 'server_addr' server_addr || server_addr=''
     [ -n "$server_v4" ] || server_v4=$(agsbx_kv_get DEPLOY_PREV_DEP 'server_ipv4' 2>/dev/null) || server_v4=''
     [ -n "$server_v6" ] || server_v6=$(agsbx_kv_get DEPLOY_PREV_DEP 'server_ipv6' 2>/dev/null) || server_v6=''
   fi
@@ -1042,7 +1042,7 @@ EOF_DEPLOY_CONFLICTS
   if [ -n "$spec_name" ]; then
     node_name="$spec_name"
   elif [ "$op" = 'rep' ] && agsbx_kv_has DEPLOY_PREV_DEP 'node_name'; then
-    node_name=$(agsbx_kv_get DEPLOY_PREV_DEP 'node_name' 2>/dev/null) || node_name=''
+    _agsbx_kv_get_into DEPLOY_PREV_DEP 'node_name' node_name || node_name=''
   fi
   if [ -z "$node_name" ]; then
     node_name=$(hostname -s 2>/dev/null || hostname 2>/dev/null) || node_name='Airgosbx'
@@ -1119,7 +1119,7 @@ EOF_DEPLOY_CONFLICTS
         return "$rc"
       fi
       agsbx_kv_load "${sc_xr_dir}/candidate.kv" DEPLOY_SC_XRAY 'sc_candidate' 1 || { _agsbx_deploy_fail_abort 'candidate_kv_load_failed' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
-      cand_xray_bin=$(agsbx_kv_get DEPLOY_SC_XRAY 'candidate_path') || { _agsbx_deploy_fail_abort 'candidate_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      _agsbx_kv_get_into DEPLOY_SC_XRAY 'candidate_path' cand_xray_bin || { _agsbx_deploy_fail_abort 'candidate_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       xray_ver=$(agsbx_core_xray_binary_version "$cand_xray_bin" 2>/dev/null) || { xray_ver=$(agsbx_kv_get DEPLOY_SC_XRAY 'version' 2>/dev/null) || xray_ver=''; }
     fi
   fi
@@ -1147,7 +1147,7 @@ EOF_DEPLOY_CONFLICTS
         return "$rc"
       fi
       agsbx_kv_load "${sc_sb_dir}/candidate.kv" DEPLOY_SC_SB 'sc_candidate' 1 || { _agsbx_deploy_fail_abort 'sb_candidate_kv_load_failed' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
-      cand_sb_bin=$(agsbx_kv_get DEPLOY_SC_SB 'candidate_path') || { _agsbx_deploy_fail_abort 'sb_candidate_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      _agsbx_kv_get_into DEPLOY_SC_SB 'candidate_path' cand_sb_bin || { _agsbx_deploy_fail_abort 'sb_candidate_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       sb_ver=$(agsbx_core_singbox_binary_version "$cand_sb_bin" 2>/dev/null) || { sb_ver=$(agsbx_kv_get DEPLOY_SC_SB 'version' 2>/dev/null) || sb_ver=''; }
     fi
   fi
@@ -1192,8 +1192,8 @@ EOF_DEPLOY_CONFLICTS
         return "$rc"
       fi
       agsbx_kv_load "${sc_mt_dir}/candidate.kv" DEPLOY_SC_MITA 'sc_candidate' 1 || { _agsbx_deploy_fail_abort 'mita_cand_kv_failed' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
-      cand_mita_pkg=$(agsbx_kv_get DEPLOY_SC_MITA 'candidate_path') || { _agsbx_deploy_fail_abort 'mita_cand_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
-      mita_ver=$(agsbx_kv_get DEPLOY_SC_MITA 'version' 2>/dev/null) || mita_ver=''
+      _agsbx_kv_get_into DEPLOY_SC_MITA 'candidate_path' cand_mita_pkg || { _agsbx_deploy_fail_abort 'mita_cand_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      _agsbx_kv_get_into DEPLOY_SC_MITA 'version' mita_ver || mita_ver=''
     fi
   fi
 
@@ -1217,7 +1217,7 @@ EOF_DEPLOY_CONFLICTS
         return "$rc"
       fi
       agsbx_kv_load "${sc_cf_dir}/candidate.kv" DEPLOY_SC_CF 'sc_candidate' 1 || { _agsbx_deploy_fail_abort 'cf_cand_kv_failed' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
-      cand_cf_bin=$(agsbx_kv_get DEPLOY_SC_CF 'candidate_path') || { _agsbx_deploy_fail_abort 'cf_cand_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      _agsbx_kv_get_into DEPLOY_SC_CF 'candidate_path' cand_cf_bin || { _agsbx_deploy_fail_abort 'cf_cand_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       cf_ver=$(agsbx_argo_binary_version "$cand_cf_bin" 2>/dev/null) || { cf_ver=$(agsbx_kv_get DEPLOY_SC_CF 'version' 2>/dev/null) || cf_ver=''; }
     fi
     if [ "$argo_mode" = 'fixed' ]; then
@@ -1292,15 +1292,15 @@ EOF_DEPLOY_CONFLICTS
           }
       else
         if [ "$(agsbx_kv_get DEPLOY_CERT 'created_gen' 2>/dev/null)" = 'yes' ]; then
-          created_gen_id=$(agsbx_kv_get DEPLOY_CERT 'generation' 2>/dev/null) || created_gen_id=''
+          _agsbx_kv_get_into DEPLOY_CERT 'generation' created_gen_id || created_gen_id=''
           [ -z "$created_gen_id" ] || created_cert_gen_dir="${AGSBX_DIR_CERT_RELEASES}/${created_gen_id}"
         fi
-        cert_cur_gen=$(agsbx_kv_get DEPLOY_CERT 'generation' 2>/dev/null) || cert_cur_gen=''
-        cert_prev_gen=$(agsbx_kv_get DEPLOY_CERT 'previous_generation' 2>/dev/null) || cert_prev_gen=''
-        cert_sni=$(agsbx_kv_get DEPLOY_CERT 'sni' 2>/dev/null) || cert_sni="$cert_sni"
-        cert_sha=$(agsbx_kv_get DEPLOY_CERT 'sha256' 2>/dev/null) || cert_sha=''
-        cert_path=$(agsbx_kv_get DEPLOY_CERT 'cert_path' 2>/dev/null) || cert_path=''
-        key_path=$(agsbx_kv_get DEPLOY_CERT 'key_path' 2>/dev/null) || key_path=''
+        _agsbx_kv_get_into DEPLOY_CERT 'generation' cert_cur_gen || cert_cur_gen=''
+        _agsbx_kv_get_into DEPLOY_CERT 'previous_generation' cert_prev_gen || cert_prev_gen=''
+        _agsbx_kv_get_into DEPLOY_CERT 'sni' cert_sni || cert_sni="$cert_sni"
+        _agsbx_kv_get_into DEPLOY_CERT 'sha256' cert_sha || cert_sha=''
+        _agsbx_kv_get_into DEPLOY_CERT 'cert_path' cert_path || cert_path=''
+        _agsbx_kv_get_into DEPLOY_CERT 'key_path' key_path || key_path=''
         if [ "$cert_source" = 'external' ] && [ -n "$cert_ext_c" ] && [ -n "$cert_ext_k" ]; then
           stage_ext_src="${AGSBX_TX_STAGING_DIR}/external-source.kv"
           agsbx_cert_external_write_source_kv "$stage_ext_src" "$cert_ext_c" "$cert_ext_k" "$cert_sni" || {
@@ -1679,8 +1679,8 @@ EOF_DEPLOY_CONFLICTS
     if [ "$retire_mita" = 'yes' ] && [ -f "${AGSBX_FILE_STATE_MITA}" ]; then
       local r_ver='' r_fmt=''
       if agsbx_kv_load "${AGSBX_FILE_STATE_MITA}" DEPLOY_RET_MS 'mita_state' 1 2>/dev/null; then
-        r_ver=$(agsbx_kv_get DEPLOY_RET_MS 'installed_ver' 2>/dev/null) || r_ver=''
-        r_fmt=$(agsbx_kv_get DEPLOY_RET_MS 'pkg_fmt' 2>/dev/null) || r_fmt=''
+        _agsbx_kv_get_into DEPLOY_RET_MS 'installed_ver' r_ver || r_ver=''
+        _agsbx_kv_get_into DEPLOY_RET_MS 'pkg_fmt' r_fmt || r_fmt=''
         [ -n "$r_ver" ] && [ -n "$r_fmt" ] && retire_rb_pkg=$(agsbx_core_mita_find_verified_cached_pkg "$r_ver" "$r_fmt" 2>/dev/null) || retire_rb_pkg=''
       fi
     fi
@@ -1718,31 +1718,31 @@ EOF_DEPLOY_CONFLICTS
 
   if [ "$need_xray" = 'yes' ]; then
     if agsbx_kv_load "${AGSBX_TX_SNAPSHOT_DIR}/svc/svc_xray.kv" DEPLOY_SNAP_XR 'svc_snapshot' 1 2>/dev/null; then
-      prev_xr_active=$(agsbx_kv_get DEPLOY_SNAP_XR 'active_state' 2>/dev/null) || prev_xr_active='not-found'
+      _agsbx_kv_get_into DEPLOY_SNAP_XR 'active_state' prev_xr_active || prev_xr_active='not-found'
     fi
     [ "$prev_xr_active" = 'active' ] && xr_svc_act='restart' || xr_svc_act='start'
   fi
   if [ "$need_singbox" = 'yes' ]; then
     if agsbx_kv_load "${AGSBX_TX_SNAPSHOT_DIR}/svc/svc_singbox.kv" DEPLOY_SNAP_SB 'svc_snapshot' 1 2>/dev/null; then
-      prev_sb_active=$(agsbx_kv_get DEPLOY_SNAP_SB 'active_state' 2>/dev/null) || prev_sb_active='not-found'
+      _agsbx_kv_get_into DEPLOY_SNAP_SB 'active_state' prev_sb_active || prev_sb_active='not-found'
     fi
     [ "$prev_sb_active" = 'active' ] && sb_svc_act='restart' || sb_svc_act='start'
   fi
   if [ "$need_caddy" = 'yes' ] && [ "$caddy_preserved" != 'yes' ]; then
     if agsbx_kv_load "${AGSBX_TX_SNAPSHOT_DIR}/svc/svc_caddy.kv" DEPLOY_SNAP_CD 'svc_snapshot' 1 2>/dev/null; then
-      prev_caddy_active=$(agsbx_kv_get DEPLOY_SNAP_CD 'active_state' 2>/dev/null) || prev_caddy_active='not-found'
+      _agsbx_kv_get_into DEPLOY_SNAP_CD 'active_state' prev_caddy_active || prev_caddy_active='not-found'
     fi
     [ "$prev_caddy_active" = 'active' ] && caddy_svc_act='restart' || caddy_svc_act='start'
   fi
   if [ "$need_argo" = 'yes' ]; then
     if agsbx_kv_load "${AGSBX_TX_SNAPSHOT_DIR}/svc/svc_argo.kv" DEPLOY_SNAP_AR 'svc_snapshot' 1 2>/dev/null; then
-      prev_argo_active=$(agsbx_kv_get DEPLOY_SNAP_AR 'active_state' 2>/dev/null) || prev_argo_active='not-found'
+      _agsbx_kv_get_into DEPLOY_SNAP_AR 'active_state' prev_argo_active || prev_argo_active='not-found'
     fi
     [ "$prev_argo_active" = 'active' ] && argo_svc_act='restart' || argo_svc_act='start'
   fi
   if [ "$sub_en" = 'yes' ]; then
     if agsbx_kv_load "${AGSBX_TX_SNAPSHOT_DIR}/svc/svc_sub_httpd.kv" DEPLOY_SNAP_SUB 'svc_snapshot' 1 2>/dev/null; then
-      prev_sub_active=$(agsbx_kv_get DEPLOY_SNAP_SUB 'active_state' 2>/dev/null) || prev_sub_active='not-found'
+      _agsbx_kv_get_into DEPLOY_SNAP_SUB 'active_state' prev_sub_active || prev_sub_active='not-found'
     fi
   fi
 
@@ -1896,15 +1896,15 @@ EOF_DEPLOY_CONFLICTS
       && agsbx_cert_write_active_kv "$stage_cert_active" DEPLOY_CERT || cut_ok=0
     if [ "$cut_ok" -eq 1 ]; then
       if [ "$(agsbx_kv_get DEPLOY_CERT 'created_gen' 2>/dev/null)" = 'yes' ]; then
-        created_gen_id=$(agsbx_kv_get DEPLOY_CERT 'generation' 2>/dev/null) || created_gen_id=''
+        _agsbx_kv_get_into DEPLOY_CERT 'generation' created_gen_id || created_gen_id=''
         [ -z "$created_gen_id" ] || created_cert_gen_dir="${AGSBX_DIR_CERT_RELEASES}/${created_gen_id}"
       fi
-      cert_cur_gen=$(agsbx_kv_get DEPLOY_CERT 'generation' 2>/dev/null) || cert_cur_gen=''
-      cert_prev_gen=$(agsbx_kv_get DEPLOY_CERT 'previous_generation' 2>/dev/null) || cert_prev_gen=''
-      cert_sni=$(agsbx_kv_get DEPLOY_CERT 'sni' 2>/dev/null) || cert_sni="$naive_domain"
-      cert_sha=$(agsbx_kv_get DEPLOY_CERT 'sha256' 2>/dev/null) || cert_sha=''
-      cert_path=$(agsbx_kv_get DEPLOY_CERT 'cert_path' 2>/dev/null) || cert_path=''
-      key_path=$(agsbx_kv_get DEPLOY_CERT 'key_path' 2>/dev/null) || key_path=''
+      _agsbx_kv_get_into DEPLOY_CERT 'generation' cert_cur_gen || cert_cur_gen=''
+      _agsbx_kv_get_into DEPLOY_CERT 'previous_generation' cert_prev_gen || cert_prev_gen=''
+      _agsbx_kv_get_into DEPLOY_CERT 'sni' cert_sni || cert_sni="$naive_domain"
+      _agsbx_kv_get_into DEPLOY_CERT 'sha256' cert_sha || cert_sha=''
+      _agsbx_kv_get_into DEPLOY_CERT 'cert_path' cert_path || cert_path=''
+      _agsbx_kv_get_into DEPLOY_CERT 'key_path' key_path || key_path=''
       if [ "$need_xray" = 'yes' ]; then
         "$xr_render" "${AGSBX_TX_STAGING_DIR}/xray.json" "$stage_sec" '' '' "$cand_xray_bin" \
           "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" "$stage_xdrive_json" "$stage_sec_state" "${stage_sec}/warp.kv" \
@@ -1931,15 +1931,15 @@ EOF_DEPLOY_CONFLICTS
     fi
     if [ "$cut_ok" -eq 1 ]; then
       if [ "$(agsbx_kv_get DEPLOY_CERT 'created_gen' 2>/dev/null)" = 'yes' ]; then
-        created_gen_id=$(agsbx_kv_get DEPLOY_CERT 'generation' 2>/dev/null) || created_gen_id=''
+        _agsbx_kv_get_into DEPLOY_CERT 'generation' created_gen_id || created_gen_id=''
         [ -z "$created_gen_id" ] || created_cert_gen_dir="${AGSBX_DIR_CERT_RELEASES}/${created_gen_id}"
       fi
-      cert_cur_gen=$(agsbx_kv_get DEPLOY_CERT 'generation' 2>/dev/null) || cert_cur_gen=''
-      cert_prev_gen=$(agsbx_kv_get DEPLOY_CERT 'previous_generation' 2>/dev/null) || cert_prev_gen=''
-      cert_sni=$(agsbx_kv_get DEPLOY_CERT 'sni' 2>/dev/null) || cert_sni="$cert_sni"
-      cert_sha=$(agsbx_kv_get DEPLOY_CERT 'sha256' 2>/dev/null) || cert_sha=''
-      cert_path=$(agsbx_kv_get DEPLOY_CERT 'cert_path' 2>/dev/null) || cert_path=''
-      key_path=$(agsbx_kv_get DEPLOY_CERT 'key_path' 2>/dev/null) || key_path=''
+      _agsbx_kv_get_into DEPLOY_CERT 'generation' cert_cur_gen || cert_cur_gen=''
+      _agsbx_kv_get_into DEPLOY_CERT 'previous_generation' cert_prev_gen || cert_prev_gen=''
+      _agsbx_kv_get_into DEPLOY_CERT 'sni' cert_sni || cert_sni="$cert_sni"
+      _agsbx_kv_get_into DEPLOY_CERT 'sha256' cert_sha || cert_sha=''
+      _agsbx_kv_get_into DEPLOY_CERT 'cert_path' cert_path || cert_path=''
+      _agsbx_kv_get_into DEPLOY_CERT 'key_path' key_path || key_path=''
     fi
     if [ "$cut_ok" -eq 1 ] && [ "$need_xray" = 'yes' ]; then
       "$xr_render" "${AGSBX_TX_STAGING_DIR}/xray.json" "$stage_sec" '' '' "$cand_xray_bin" \
@@ -2336,7 +2336,7 @@ agsbx_engine_service_ctl() {
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
-  deployed_cores=$(agsbx_kv_get SVC_CTL_DEP 'cores' 2>/dev/null) || deployed_cores=''
+  _agsbx_kv_get_into SVC_CTL_DEP 'cores' deployed_cores || deployed_cores=''
   local sub_dep_en=''
   _agsbx_kv_get_into SVC_CTL_DEP 'sub_enabled' sub_dep_en || sub_dep_en='no'
   if [ -z "$deployed_cores" ]; then

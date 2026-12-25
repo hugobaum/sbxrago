@@ -288,19 +288,6 @@ _p_stage_bundle_tree() {
   return 0
 }
 
-_p_stat_mode4() {
-  local target="${1:-}"
-  local raw re_oct='^[0-7]{3,4}$'
-  raw=$(stat -c '%a' -- "$target" 2>/dev/null) || return 1
-  [[ "$raw" =~ $re_oct ]] || return 1
-  if [ "${#raw}" -eq 3 ]; then
-    printf '0%s\n' "$raw"
-  else
-    printf '%s\n' "$raw"
-  fi
-  return 0
-}
-
 _p_generate_manifests() {
   local bundle_dir="${1:-}"
   local member_list_out="${2:-}"
@@ -308,8 +295,9 @@ _p_generate_manifests() {
   local sha_file="${bundle_dir}/manifest.sha256"
   local raw_find="${_P_STAGE}/bundle_find.raw"
   local norm_find="${_P_STAGE}/bundle_find.norm"
-  local rel full actual_mode expected_mode
-  local hash_files=()
+  local rel full raw_mode actual_mode expected_mode stat_out='' idx=0
+  local re_oct='^[0-7]{3,4}$'
+  local hash_files=() stat_paths=() stat_rels=() stat_types=() stat_exps=()
 
   : > "$meta_file" || return 1
   : > "$sha_file" || return 1
@@ -329,7 +317,6 @@ _p_generate_manifests() {
     return 1
   fi
 
-  : > "$meta_file" || return 1
   while IFS= read -r rel || [ -n "$rel" ]; do
     [ -n "$rel" ] || continue
     full="${bundle_dir}/${rel}"
@@ -338,24 +325,19 @@ _p_generate_manifests() {
       return 3
     fi
     if [ -d "$full" ]; then
-      expected_mode='0755'
-      actual_mode=$(_p_stat_mode4 "$full") || return 1
-      if [ "$actual_mode" != "$expected_mode" ]; then
-        _p_err "directory mode mismatch for ${rel} (expected=${expected_mode}, actual=${actual_mode})"
-        return 3
-      fi
-      printf '%s\tdir\t%s\n' "$rel" "$expected_mode" >> "$meta_file" || return 1
+      stat_paths+=( "$full" )
+      stat_rels+=( "$rel" )
+      stat_types+=( 'dir' )
+      stat_exps+=( '0755' )
     elif [ -f "$full" ]; then
       case "$rel" in
         launcher.sh|main.sh) expected_mode='0755' ;;
         *)                   expected_mode='0644' ;;
       esac
-      actual_mode=$(_p_stat_mode4 "$full") || return 1
-      if [ "$actual_mode" != "$expected_mode" ]; then
-        _p_err "file mode mismatch for ${rel} (expected=${expected_mode}, actual=${actual_mode})"
-        return 3
-      fi
-      printf '%s\tfile\t%s\n' "$rel" "$expected_mode" >> "$meta_file" || return 1
+      stat_paths+=( "$full" )
+      stat_rels+=( "$rel" )
+      stat_types+=( 'file' )
+      stat_exps+=( "$expected_mode" )
       if [ "$rel" != 'manifest.sha256' ]; then
         hash_files+=( "$rel" )
       fi
@@ -365,10 +347,42 @@ _p_generate_manifests() {
     fi
   done < "$member_list_out"
 
-  if [ "${#hash_files[@]}" -eq 0 ]; then
+  if [ "${#stat_paths[@]}" -eq 0 ] || [ "${#hash_files[@]}" -eq 0 ]; then
     _p_err "no files collected for manifest.sha256"
     return 3
   fi
+
+  # Single-process batched stat check + single-open manifest.meta writer
+  stat_out=$(LC_ALL=C stat -c '%a' -- "${stat_paths[@]}" 2>/dev/null) || {
+    _p_err "failed reading staged bundle entry permissions"
+    return 1
+  }
+  while IFS= read -r raw_mode; do
+    [ "$idx" -lt "${#stat_paths[@]}" ] || { _p_err "unexpected extra stat output"; return 1; }
+    [[ "$raw_mode" =~ $re_oct ]] || return 1
+    if [ "${#raw_mode}" -eq 3 ]; then
+      actual_mode="0${raw_mode}"
+    else
+      actual_mode="$raw_mode"
+    fi
+    expected_mode="${stat_exps[$idx]}"
+    if [ "$actual_mode" != "$expected_mode" ]; then
+      _p_err "${stat_types[$idx]} mode mismatch for ${stat_rels[$idx]} (expected=${expected_mode}, actual=${actual_mode})"
+      return 3
+    fi
+    idx=$(( idx + 1 ))
+  done <<EOF_P_STAT
+$stat_out
+EOF_P_STAT
+  [ "$idx" -eq "${#stat_paths[@]}" ] || { _p_err "incomplete stat output for staged bundle"; return 1; }
+
+  idx=0
+  {
+    while [ "$idx" -lt "${#stat_paths[@]}" ]; do
+      printf '%s\t%s\t%s\n' "${stat_rels[$idx]}" "${stat_types[$idx]}" "${stat_exps[$idx]}"
+      idx=$(( idx + 1 ))
+    done
+  } > "$meta_file" || return 1
 
   # Single-process ordered sha256sum generation (includes manifest.meta, excludes manifest.sha256)
   if ! (

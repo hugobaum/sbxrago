@@ -15,9 +15,9 @@ agsbx_export_redact_uri() {
 agsbx_export_has_subscription_protos() {
   local IFS=$' \t\n'
   local protos="${1:-}"
-  local p is_sub
+  local p is_sub=''
   for p in $protos; do
-    is_sub=$(agsbx_proto_field "$p" subscription 2>/dev/null) || continue
+    _agsbx_proto_field_into "$p" subscription is_sub || continue
     if [ "$is_sub" = 'yes' ]; then
       return 0
     fi
@@ -29,9 +29,9 @@ agsbx_export_has_subscription_protos() {
 agsbx_export_has_special_json_protos() {
   local IFS=$' \t\n'
   local protos="${1:-}"
-  local p exp_fmt
+  local p exp_fmt=''
   for p in $protos; do
-    exp_fmt=$(agsbx_proto_field "$p" export_formats 2>/dev/null) || continue
+    _agsbx_proto_field_into "$p" export_formats exp_fmt || continue
     if [ "$exp_fmt" = 'client_json' ]; then
       return 0
     fi
@@ -143,16 +143,16 @@ agsbx_export_collect_nodes() {
   [ -n "$node_name" ] || node_name='Airgosbx'
 
   for p in $protos; do
-    exp_fmt=$(agsbx_proto_field "$p" export_formats 2>/dev/null) || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+    _agsbx_proto_field_into "$p" export_formats exp_fmt || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     if [ "$exp_fmt" = 'client_json' ]; then
       continue
     fi
-    is_sub=$(agsbx_proto_field "$p" subscription 2>/dev/null) || is_sub='no'
+    _agsbx_proto_field_into "$p" subscription is_sub || is_sub='no'
     if [ "$filter_mode" = 'subscription' ] && [ "$is_sub" != 'yes' ]; then
       continue
     fi
 
-    core=$(agsbx_proto_resolve_core "$p" "$protos") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+    _agsbx_proto_resolve_core_into "$p" "$protos" core || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     exp_fn=$(agsbx_core_get_hook "$core" 'export') || {
       agsbx_log_err "export hook not registered for core '${core}'"
       return "${AGSBX_EXIT_PLATFORM_ERR:-6}"

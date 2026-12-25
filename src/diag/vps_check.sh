@@ -183,9 +183,9 @@ _agsbx_diag_probe_external_net() {
   work_dir=$(mktemp -d "${TMPDIR:-/tmp}/.agsbx-diag-net.XXXXXX") || return 1
   chmod 0700 -- "$work_dir" || { rm -rf -- "$work_dir"; return 1; }
 
-  ( _agsbx_diag_https_get 4 "${AGSBX_DIAG_IP4_URL}" "${work_dir}/ip4.txt" ) </dev/null 8>&- 9>&- &
+  ( _agsbx_diag_https_get 4 "${AGSBX_DIAG_IP4_URL}" "${work_dir}/ip4.txt" ) </dev/null 3>&- 8>&- 9>&- &
   pid4=$!
-  ( _agsbx_diag_https_get 6 "${AGSBX_DIAG_IP6_URL}" "${work_dir}/ip6.txt" ) </dev/null 8>&- 9>&- &
+  ( _agsbx_diag_https_get 6 "${AGSBX_DIAG_IP6_URL}" "${work_dir}/ip6.txt" ) </dev/null 3>&- 8>&- 9>&- &
   pid6=$!
   pids=( "$pid4" "$pid6" )
   agsbx_proc_wait_pids "${pids[@]}"
@@ -202,12 +202,12 @@ _agsbx_diag_probe_external_net() {
   if [ "$mode" = 'full' ]; then
     pids=()
     if [ -n "$pub4" ]; then
-      ( _agsbx_diag_https_get 4 "${AGSBX_DIAG_IPINFO_BASE}/${pub4}/json" "${work_dir}/geo4.json" ) </dev/null 8>&- 9>&- &
+      ( _agsbx_diag_https_get 4 "${AGSBX_DIAG_IPINFO_BASE}/${pub4}/json" "${work_dir}/geo4.json" ) </dev/null 3>&- 8>&- 9>&- &
       pid_g4=$!
       pids+=( "$pid_g4" )
     fi
     if [ -n "$pub6" ]; then
-      ( _agsbx_diag_https_get 6 "${AGSBX_DIAG_IPINFO_BASE}/${pub6}/json" "${work_dir}/geo6.json" ) </dev/null 8>&- 9>&- &
+      ( _agsbx_diag_https_get 6 "${AGSBX_DIAG_IPINFO_BASE}/${pub6}/json" "${work_dir}/geo6.json" ) </dev/null 3>&- 8>&- 9>&- &
       pid_g6=$!
       pids+=( "$pid_g6" )
     fi

@@ -76,9 +76,10 @@ agsbx_semver_normalize() {
 # Tri-state: 0=prerelease, 1=stable, 2=invalid SemVer
 agsbx_semver_is_prerelease() {
   local raw="${1:-}"
-  local norm no_build
-  norm=$(agsbx_semver_normalize "$raw") || return 2
-  no_build="${norm%%+*}"
+  local no_build
+  agsbx_semver_valid "$raw" || return 2
+  no_build="${raw#v}"
+  no_build="${no_build%%+*}"
   case "$no_build" in
     *-*) return 0 ;;
     *)   return 1 ;;
@@ -89,90 +90,116 @@ agsbx_semver_is_prerelease() {
 agsbx_semver_major() {
   local raw="${1:-}"
   local norm
-  norm=$(agsbx_semver_normalize "$raw") || return 2
+  agsbx_semver_valid "$raw" || return 2
+  norm="${raw#v}"
   printf '%s\n' "${norm%%.*}"
+}
+
+_agsbx_semver_cmp_num_str_into() {
+  local LC_ALL=C
+  local _sx="${1:-}" _sy="${2:-}"
+  if [ "${#_sx}" -ne "${#_sy}" ]; then
+    if [ "${#_sx}" -lt "${#_sy}" ]; then printf -v "$3" '%s' '-1'; else printf -v "$3" '%s' '1'; fi
+    return 0
+  fi
+  if [ "$_sx" = "$_sy" ]; then
+    printf -v "$3" '%s' '0'
+  elif [[ "$_sx" < "$_sy" ]]; then
+    printf -v "$3" '%s' '-1'
+  else
+    printf -v "$3" '%s' '1'
+  fi
+}
+
+# Pure-Bash SemVer 2.0.0 §11 comparator (zero forks/awk; build metadata ignored).
+# Stores -1, 0, or 1 into $3; returns 0 on success, 2 on invalid input.
+_agsbx_semver_cmp_into() {
+  local LC_ALL=C
+  local _sa="${1:-}" _sb="${2:-}"
+  local _va _vb _ca _cb _pa='' _pb='' _r='0'
+  local _a1 _a2 _a3 _b1 _b2 _b3 _rest _ia _ib _an _bn
+  local _re_num='^[0-9]+$'
+
+  agsbx_semver_valid "$_sa" || return 2
+  agsbx_semver_valid "$_sb" || return 2
+  _va="${_sa#v}"; _va="${_va%%+*}"
+  _vb="${_sb#v}"; _vb="${_vb%%+*}"
+
+  case "$_va" in
+    *-*) _ca="${_va%%-*}"; _pa="${_va#*-}" ;;
+    *)   _ca="$_va" ;;
+  esac
+  case "$_vb" in
+    *-*) _cb="${_vb%%-*}"; _pb="${_vb#*-}" ;;
+    *)   _cb="$_vb" ;;
+  esac
+
+  _a1="${_ca%%.*}"; _rest="${_ca#*.}"; _a2="${_rest%%.*}"; _a3="${_rest#*.}"
+  _b1="${_cb%%.*}"; _rest="${_cb#*.}"; _b2="${_rest%%.*}"; _b3="${_rest#*.}"
+
+  _agsbx_semver_cmp_num_str_into "$_a1" "$_b1" _r
+  if [ "$_r" != '0' ]; then printf -v "$3" '%s' "$_r"; return 0; fi
+  _agsbx_semver_cmp_num_str_into "$_a2" "$_b2" _r
+  if [ "$_r" != '0' ]; then printf -v "$3" '%s' "$_r"; return 0; fi
+  _agsbx_semver_cmp_num_str_into "$_a3" "$_b3" _r
+  if [ "$_r" != '0' ]; then printf -v "$3" '%s' "$_r"; return 0; fi
+
+  if [ -z "$_pa" ] && [ -z "$_pb" ]; then printf -v "$3" '%s' '0'; return 0; fi
+  if [ -z "$_pa" ]; then printf -v "$3" '%s' '1'; return 0; fi
+  if [ -z "$_pb" ]; then printf -v "$3" '%s' '-1'; return 0; fi
+
+  while [ -n "$_pa" ] && [ -n "$_pb" ]; do
+    case "$_pa" in
+      *.*) _ia="${_pa%%.*}"; _pa="${_pa#*.}" ;;
+      *)   _ia="$_pa"; _pa='' ;;
+    esac
+    case "$_pb" in
+      *.*) _ib="${_pb%%.*}"; _pb="${_pb#*.}" ;;
+      *)   _ib="$_pb"; _pb='' ;;
+    esac
+    [ "$_ia" != "$_ib" ] || continue
+    _an=0; _bn=0
+    [[ "$_ia" =~ $_re_num ]] && _an=1
+    [[ "$_ib" =~ $_re_num ]] && _bn=1
+    if [ "$_an" -eq 1 ] && [ "$_bn" -eq 1 ]; then
+      _agsbx_semver_cmp_num_str_into "$_ia" "$_ib" _r
+      printf -v "$3" '%s' "$_r"
+      return 0
+    elif [ "$_an" -eq 1 ]; then
+      printf -v "$3" '%s' '-1'; return 0
+    elif [ "$_bn" -eq 1 ]; then
+      printf -v "$3" '%s' '1'; return 0
+    elif [[ "$_ia" < "$_ib" ]]; then
+      printf -v "$3" '%s' '-1'; return 0
+    else
+      printf -v "$3" '%s' '1'; return 0
+    fi
+  done
+
+  if [ -z "$_pa" ] && [ -n "$_pb" ]; then
+    printf -v "$3" '%s' '-1'
+  elif [ -n "$_pa" ] && [ -z "$_pb" ]; then
+    printf -v "$3" '%s' '1'
+  else
+    printf -v "$3" '%s' '0'
+  fi
+  return 0
 }
 
 # Compare two SemVer strings per SemVer 2.0.0 §11 (build metadata ignored).
 # Prints -1 (a < b), 0 (a == b), or 1 (a > b); returns 0 on success, 2 on invalid input.
 agsbx_semver_cmp() {
-  local a="${1:-}"
-  local b="${2:-}"
-  local na nb
-  na=$(agsbx_semver_normalize "$a") || return 2
-  nb=$(agsbx_semver_normalize "$b") || return 2
-
-  printf '%s\n%s\n' "${na%%+*}" "${nb%%+*}" | LC_ALL=C awk '
-    function cmp_num_str(x, y) {
-      if (length(x) != length(y)) return (length(x) < length(y)) ? -1 : 1
-      if (x == y) return 0
-      return (x < y) ? -1 : 1
-    }
-    function split_ver(v, out,    dash, core, pre, c) {
-      dash = index(v, "-")
-      if (dash > 0) {
-        core = substr(v, 1, dash - 1)
-        pre = substr(v, dash + 1)
-      } else {
-        core = v
-        pre = ""
-      }
-      split(core, c, ".")
-      out["maj"] = c[1]
-      out["min"] = c[2]
-      out["pat"] = c[3]
-      out["pre"] = pre
-    }
-    NR == 1 { va = $0 }
-    NR == 2 { vb = $0 }
-    END {
-      split_ver(va, pa)
-      split_ver(vb, pb)
-
-      r = cmp_num_str(pa["maj"], pb["maj"])
-      if (r != 0) { print r; exit 0 }
-      r = cmp_num_str(pa["min"], pb["min"])
-      if (r != 0) { print r; exit 0 }
-      r = cmp_num_str(pa["pat"], pb["pat"])
-      if (r != 0) { print r; exit 0 }
-
-      if (pa["pre"] == "" && pb["pre"] == "") { print 0; exit 0 }
-      if (pa["pre"] == "") { print 1; exit 0 }
-      if (pb["pre"] == "") { print -1; exit 0 }
-
-      na_cnt = split(pa["pre"], la, ".")
-      nb_cnt = split(pb["pre"], lb, ".")
-      lim = (na_cnt < nb_cnt) ? na_cnt : nb_cnt
-      for (i = 1; i <= lim; i++) {
-        ia = la[i]
-        ib = lb[i]
-        if (ia == ib) continue
-        a_num = (ia ~ /^[0-9]+$/)
-        b_num = (ib ~ /^[0-9]+$/)
-        if (a_num && b_num) {
-          r = cmp_num_str(ia, ib)
-          if (r != 0) { print r; exit 0 }
-        } else if (a_num && !b_num) {
-          print -1; exit 0
-        } else if (!a_num && b_num) {
-          print 1; exit 0
-        } else {
-          print (ia < ib) ? -1 : 1; exit 0
-        }
-      }
-      if (na_cnt < nb_cnt) { print -1; exit 0 }
-      if (na_cnt > nb_cnt) { print 1; exit 0 }
-      print 0
-    }
-  '
+  local _sc_r=''
+  _agsbx_semver_cmp_into "${1:-}" "${2:-}" _sc_r || return 2
+  printf '%s\n' "$_sc_r"
 }
 
 # Tri-state predicates: 0=true, 1=false, 2=invalid SemVer
-agsbx_semver_lt() { local c; c=$(agsbx_semver_cmp "${1:-}" "${2:-}") || return 2; [ "$c" = '-1' ]; }
-agsbx_semver_le() { local c; c=$(agsbx_semver_cmp "${1:-}" "${2:-}") || return 2; [ "$c" = '-1' ] || [ "$c" = '0' ]; }
-agsbx_semver_eq() { local c; c=$(agsbx_semver_cmp "${1:-}" "${2:-}") || return 2; [ "$c" = '0' ]; }
-agsbx_semver_ge() { local c; c=$(agsbx_semver_cmp "${1:-}" "${2:-}") || return 2; [ "$c" = '1' ] || [ "$c" = '0' ]; }
-agsbx_semver_gt() { local c; c=$(agsbx_semver_cmp "${1:-}" "${2:-}") || return 2; [ "$c" = '1' ]; }
+agsbx_semver_lt() { local c=''; _agsbx_semver_cmp_into "${1:-}" "${2:-}" c || return 2; [ "$c" = '-1' ]; }
+agsbx_semver_le() { local c=''; _agsbx_semver_cmp_into "${1:-}" "${2:-}" c || return 2; [ "$c" = '-1' ] || [ "$c" = '0' ]; }
+agsbx_semver_eq() { local c=''; _agsbx_semver_cmp_into "${1:-}" "${2:-}" c || return 2; [ "$c" = '0' ]; }
+agsbx_semver_ge() { local c=''; _agsbx_semver_cmp_into "${1:-}" "${2:-}" c || return 2; [ "$c" = '1' ] || [ "$c" = '0' ]; }
+agsbx_semver_gt() { local c=''; _agsbx_semver_cmp_into "${1:-}" "${2:-}" c || return 2; [ "$c" = '1' ]; }
 
 # Upgrade/downgrade direction guard (R3-12):
 # Returns: 0=valid direction, 1=wrong direction, 2=invalid arg/version, 3=same version
@@ -180,8 +207,8 @@ agsbx_semver_check_direction() {
   local op="${1:-}"
   local installed="${2:-}"
   local target="${3:-}"
-  local cmp
-  cmp=$(agsbx_semver_cmp "$target" "$installed") || return 2
+  local cmp=''
+  _agsbx_semver_cmp_into "$target" "$installed" cmp || return 2
   case "$op" in
     upgrade)
       case "$cmp" in

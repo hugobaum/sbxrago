@@ -172,8 +172,10 @@ _b_verify_tar_members() {
 
 _b_verify_unpacked_bundle() {
   local dir="${1:-}"
-  local req rel_path f_type f_mode full meta_count=0
+  local req rel_path f_type f_mode full stat_out='' actual_perm idx=0
+  local stat_paths=() exp_modes=() rel_paths=()
   local re_rel='^[A-Za-z0-9_./-]+$'
+  local re_perm='^[0-7]{3,4}$'
 
   for req in launcher.sh main.sh modules.list manifest.sha256 manifest.meta; do
     if [ ! -f "${dir}/${req}" ] || [ -L "${dir}/${req}" ]; then
@@ -187,9 +189,6 @@ _b_verify_unpacked_bundle() {
       return 1
     fi
   done
-
-  local actual_perm
-  local re_perm='^[0-7]{3,4}$'
 
   while IFS=$'\t' read -r rel_path f_type f_mode; do
     [ -n "$rel_path" ] || continue
@@ -205,16 +204,29 @@ _b_verify_unpacked_bundle() {
       dir)  [ -d "$full" ] || { _b_err "type mismatch (dir): ${rel_path}"; return 1; } ;;
       *)    _b_err "unknown type in manifest.meta: ${f_type}"; return 1 ;;
     esac
-    actual_perm=$(_b_run_clean_env stat -c '%a' -- "$full" 2>/dev/null) || { _b_err "cannot stat bundle entry: ${rel_path}"; return 1; }
+    stat_paths+=( "$full" )
+    exp_modes+=( "$f_mode" )
+    rel_paths+=( "$rel_path" )
+  done < "${dir}/manifest.meta"
+  [ "${#stat_paths[@]}" -gt 0 ] || { _b_err "empty manifest.meta"; return 1; }
+
+  stat_out=$(_b_run_clean_env stat -c '%a' -- "${stat_paths[@]}" 2>/dev/null) || {
+    _b_err "cannot stat bundle entries"
+    return 1
+  }
+  while IFS= read -r actual_perm; do
+    [ "$idx" -lt "${#stat_paths[@]}" ] || { _b_err "unexpected extra stat output"; return 1; }
     if ! [[ "$actual_perm" =~ $re_perm ]] \
       || [ $(( 8#$actual_perm & 022 )) -ne 0 ] \
-      || [ $(( 8#$actual_perm )) -ne $(( 8#$f_mode )) ]; then
-      _b_err "mode mismatch for ${rel_path} (expected=${f_mode}, actual=${actual_perm})"
+      || [ $(( 8#$actual_perm )) -ne $(( 8#${exp_modes[$idx]} )) ]; then
+      _b_err "mode mismatch for ${rel_paths[$idx]} (expected=${exp_modes[$idx]}, actual=${actual_perm})"
       return 1
     fi
-    meta_count=$(( meta_count + 1 ))
-  done < "${dir}/manifest.meta"
-  [ "$meta_count" -gt 0 ] || { _b_err "empty manifest.meta"; return 1; }
+    idx=$(( idx + 1 ))
+  done <<EOF_B_STAT
+$stat_out
+EOF_B_STAT
+  [ "$idx" -eq "${#stat_paths[@]}" ] || { _b_err "incomplete stat output for bundle entries"; return 1; }
 
   if ! ( cd -- "$dir" && _b_run_clean_env sha256sum -c manifest.sha256 >/dev/null 2>&1 ); then
     _b_err "release bundle manifest.sha256 verification failed"

@@ -132,6 +132,14 @@ _agsbx_kv_get_into() {
   printf -v "$3" '%s' "${!_kv_vvar:-}"
 }
 
+# Populates $4 with key value if present, otherwise $3 (default); zero subshells.
+_agsbx_kv_get_or_into() {
+  if ! _agsbx_kv_get_into "${1:-}" "${2:-}" "$4"; then
+    printf -v "$4" '%s' "${3:-}"
+  fi
+  return 0
+}
+
 # Prints value (even empty string) and returns 0 if key exists; returns 1 if absent
 agsbx_kv_get() {
   local val
@@ -194,12 +202,12 @@ agsbx_kv_set_b64() {
 agsbx_kv_get_b64() {
   local ns="${1:-}"
   local key="${2:-}"
-  local encoded
+  local encoded=''
   case "$key" in
     *_b64) ;;
     *) return 1 ;;
   esac
-  encoded=$(agsbx_kv_get "$ns" "$key") || return 1
+  _agsbx_kv_get_into "$ns" "$key" encoded || return 1
   printf '%s' "$encoded" | agsbx_dec_b64_raw
 }
 
@@ -212,7 +220,9 @@ agsbx_kv_load() {
   local stage_ns='AGSBX_INTERNAL_STAGE'
   local header_re='^# AIRGOSBX_KV_V1 schema=([a-z][a-z0-9_.-]*) version=([1-9][0-9]*)$'
   local line lineno=0 file_schema file_ver raw_key raw_val
-  local rc_nul stage_keys enc val_var stage_val
+  local rc_nul rc_ctrl stage_keys='' enc set_var val_var nl
+  nl='
+'
 
   _agsbx_kv_valid_ns "$ns" || return 1
   [ "$ns" != "$stage_ns" ] || return 1
@@ -255,19 +265,31 @@ agsbx_kv_load() {
         ;;
     esac
 
-    if ! agsbx_kv_valid_key "$raw_key"; then
+    if ! _agsbx_kv_encode_key_into "$raw_key" enc; then
       agsbx_kv_clear "$stage_ns"
       return 1
     fi
-    if agsbx_kv_has "$stage_ns" "$raw_key"; then
+    set_var="_AGSBX_KV_S_${stage_ns}__${enc}"
+    if [ "${!set_var:-}" = '1' ]; then
       # Reject duplicate keys
       agsbx_kv_clear "$stage_ns"
       return 1
     fi
-    if ! agsbx_kv_set "$stage_ns" "$raw_key" "$raw_val"; then
+    rc_ctrl=0
+    agsbx_str_has_ctrl "$raw_val" || rc_ctrl=$?
+    if [ "$rc_ctrl" -ne 1 ]; then
       agsbx_kv_clear "$stage_ns"
       return 1
     fi
+    val_var="_AGSBX_KV_V_${stage_ns}__${enc}"
+    printf -v "$set_var" '%s' '1'
+    printf -v "$val_var" '%s' "$raw_val"
+    if [ -n "$stage_keys" ]; then
+      stage_keys="${stage_keys}${nl}${enc}"
+    else
+      stage_keys="$enc"
+    fi
+    _AGSBX_KV_KEYS_AGSBX_INTERNAL_STAGE="$stage_keys"
   done < "$file"
 
   if [ "$lineno" -lt 1 ]; then
@@ -275,19 +297,18 @@ agsbx_kv_load() {
     return 1
   fi
 
-  # Commit staged data atomically to target namespace
+  # Commit already-validated staged entries atomically without re-encoding or re-scanning
   agsbx_kv_clear "$ns" || { agsbx_kv_clear "$stage_ns"; return 1; }
   printf -v "_AGSBX_KV_SCHEMA_${ns}" '%s' "$file_schema"
   printf -v "_AGSBX_KV_VER_${ns}" '%s' "$file_ver"
 
-  stage_keys="${_AGSBX_KV_KEYS_AGSBX_INTERNAL_STAGE:-}"
   if [ -n "$stage_keys" ]; then
+    printf -v "_AGSBX_KV_KEYS_${ns}" '%s' "$stage_keys"
     while IFS= read -r enc; do
       [ -n "$enc" ] || continue
-      _agsbx_kv_decode_key_into "$enc" raw_key || { agsbx_kv_clear "$stage_ns"; agsbx_kv_clear "$ns"; return 1; }
       val_var="_AGSBX_KV_V_${stage_ns}__${enc}"
-      stage_val="${!val_var:-}"
-      agsbx_kv_set "$ns" "$raw_key" "$stage_val" || { agsbx_kv_clear "$stage_ns"; agsbx_kv_clear "$ns"; return 1; }
+      printf -v "_AGSBX_KV_S_${ns}__${enc}" '%s' '1'
+      printf -v "_AGSBX_KV_V_${ns}__${enc}" '%s' "${!val_var:-}"
     done <<EOF_STAGE_KEYS
 $stage_keys
 EOF_STAGE_KEYS

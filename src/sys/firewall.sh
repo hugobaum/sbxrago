@@ -367,7 +367,7 @@ agsbx_fw_restore_hop_snapshot() {
     fi
   done
 
-  fw_existed=$(agsbx_kv_get FW_RSNAP 'firewall_kv_existed' 2>/dev/null) || fw_existed='no'
+  _agsbx_kv_get_into FW_RSNAP 'firewall_kv_existed' fw_existed || fw_existed='no'
   if [ "$fw_existed" = 'yes' ] && [ -f "${snap_dir}/firewall.kv.orig" ]; then
     agsbx_fs_atomic_write_file "${AGSBX_FILE_STATE_FIREWALL}" 0600 < "${snap_dir}/firewall.kv.orig" || fail_cnt=$(( fail_cnt + 1 ))
   elif [ "$fw_existed" = 'no' ] && [ -e "${AGSBX_FILE_STATE_FIREWALL:-}" ] && [ ! -L "${AGSBX_FILE_STATE_FIREWALL:-}" ]; then
@@ -527,7 +527,7 @@ agsbx_fw_hop_cleanup() {
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
 
-  hop_m=$(agsbx_kv_get FW_CLN_ST 'hop.managed' 2>/dev/null) || hop_m='no'
+  _agsbx_kv_get_into FW_CLN_ST 'hop.managed' hop_m || hop_m='no'
   if [ "$hop_m" != 'yes' ]; then
     return 0
   fi
@@ -586,13 +586,13 @@ agsbx_fw_restore_hops_from_state() {
   elif [ "$st_rc" -eq 2 ]; then
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
-  hop_m=$(agsbx_kv_get FW_BOOT_ST 'hop.managed' 2>/dev/null) || hop_m='no'
+  _agsbx_kv_get_into FW_BOOT_ST 'hop.managed' hop_m || hop_m='no'
   [ "$hop_m" = 'yes' ] || return 0
 
-  shy_r=$(agsbx_kv_get FW_BOOT_ST 'hop.shypt.range' 2>/dev/null) || shy_r=''
-  shy_t=$(agsbx_kv_get FW_BOOT_ST 'hop.shypt.target' 2>/dev/null) || shy_t=''
-  xhy_r=$(agsbx_kv_get FW_BOOT_ST 'hop.xhypt.range' 2>/dev/null) || xhy_r=''
-  xhy_t=$(agsbx_kv_get FW_BOOT_ST 'hop.xhypt.target' 2>/dev/null) || xhy_t=''
+  _agsbx_kv_get_into FW_BOOT_ST 'hop.shypt.range' shy_r || shy_r=''
+  _agsbx_kv_get_into FW_BOOT_ST 'hop.shypt.target' shy_t || shy_t=''
+  _agsbx_kv_get_into FW_BOOT_ST 'hop.xhypt.range' xhy_r || xhy_r=''
+  _agsbx_kv_get_into FW_BOOT_ST 'hop.xhypt.target' xhy_t || xhy_t=''
 
   if [ -n "$shy_r" ] && [ -n "$shy_t" ]; then
     specs="${specs}${specs:+ }shypt:${shy_r}:${shy_t}"
@@ -742,7 +742,7 @@ agsbx_fw_ufw_ensure_rule() {
     return 1
   fi
 
-  slots=$(agsbx_kv_get FW_UFW_ST 'ufw.slots' 2>/dev/null) || slots=''
+  _agsbx_kv_get_into FW_UFW_ST 'ufw.slots' slots || slots=''
   case " ${slots} " in
     *" ${slot} "*) ;;
     *) slots="${slots}${slots:+ }${slot}" ;;
@@ -820,7 +820,7 @@ agsbx_fw_ufw_cleanup_rule() {
       ;;
   esac
 
-  slots=$(agsbx_kv_get FW_UFW_CLN 'ufw.slots' 2>/dev/null) || slots=''
+  _agsbx_kv_get_into FW_UFW_CLN 'ufw.slots' slots || slots=''
   for s in $slots; do
     [ "$s" != "$slot" ] || continue
     new_slots="${new_slots}${new_slots:+ }${s}"
@@ -847,7 +847,7 @@ agsbx_fw_ufw_cleanup_all() {
   elif [ "$st_rc" -eq 2 ]; then
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
-  slots=$(agsbx_kv_get FW_UFW_ALL 'ufw.slots' 2>/dev/null) || slots=''
+  _agsbx_kv_get_into FW_UFW_ALL 'ufw.slots' slots || slots=''
   for slot in $slots; do
     rc=0
     agsbx_fw_ufw_cleanup_rule "$slot" "$mode" || rc=$?
@@ -915,10 +915,10 @@ agsbx_fw_restore_ufw_slot() {
 
   [ -f "${snap_dir}/ufw-slot.kv" ] && [ ! -L "${snap_dir}/ufw-slot.kv" ] || return 1
   agsbx_kv_load "${snap_dir}/ufw-slot.kv" FW_URSNAP 'fw_ufw_snapshot' 1 || return 1
-  slot=$(agsbx_kv_get FW_URSNAP 'slot') || return 1
-  had=$(agsbx_kv_get FW_URSNAP 'had_rule' 2>/dev/null) || had='no'
-  rule=$(agsbx_kv_get FW_URSNAP 'rule' 2>/dev/null) || rule=''
-  comment=$(agsbx_kv_get FW_URSNAP 'comment' 2>/dev/null) || comment='Airgosbx-Managed'
+  _agsbx_kv_get_into FW_URSNAP 'slot' slot || return 1
+  _agsbx_kv_get_into FW_URSNAP 'had_rule' had || had='no'
+  _agsbx_kv_get_into FW_URSNAP 'rule' rule || rule=''
+  _agsbx_kv_get_into FW_URSNAP 'comment' comment || comment='Airgosbx-Managed'
 
   if [ "$had" = 'yes' ] && [ -n "$rule" ]; then
     agsbx_fw_ufw_ensure_rule "$slot" "$rule" "$comment"

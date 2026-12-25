@@ -138,7 +138,7 @@ agsbx_warp_register() {
   agsbx_kv_clear WARP_GEN_KP || true
 
   tos=$(LC_ALL=C date -u '+%Y-%m-%dT%H:%M:%S.000Z' 2>/dev/null) || tos='2026-01-01T00:00:00.000Z'
-  e_pub=$(agsbx_json_escape_str "$pub") || return 1
+  _agsbx_json_escape_into "$pub" e_pub || return 1
   payload="{\"key\":\"${e_pub}\",\"install_id\":\"\",\"fcm_token\":\"\",\"tos\":\"${tos}\",\"model\":\"Linux\",\"serial_number\":\"\",\"locale\":\"en_US\"}"
 
   tmp_resp=$(mktemp "${TMPDIR:-/tmp}/.agsbx-warp-reg.XXXXXX") || return 1
@@ -167,13 +167,13 @@ agsbx_warp_register() {
     [ "$jtype" = 'string' ] || continue
     case "$ptr" in
       /config/client_id)
-        cid=$(agsbx_json_unescape_str "$jval") || cid=''
+        _agsbx_json_unescape_into "$jval" cid || cid=''
         ;;
       /config/interface/addresses/v4)
-        v4=$(agsbx_json_unescape_str "$jval") || v4='172.16.0.2'
+        _agsbx_json_unescape_into "$jval" v4 || v4='172.16.0.2'
         ;;
       /config/interface/addresses/v6)
-        v6=$(agsbx_json_unescape_str "$jval") || v6=''
+        _agsbx_json_unescape_into "$jval" v6 || v6=''
         ;;
     esac
   done <<EOF_WARP_FLAT
@@ -384,12 +384,12 @@ agsbx_warp_render_xray_outbounds() {
     ep="${ep_host}:${AGSBX_WARP_ENDPOINT_PORT}"
   fi
 
-  e_pvk=$(agsbx_json_escape_str "$pvk") || return 1
-  e_v4=$(agsbx_json_escape_str "$v4") || return 1
-  e_v6=$(agsbx_json_escape_str "$v6") || return 1
-  e_pub=$(agsbx_json_escape_str "$AGSBX_WARP_PEER_PUBKEY") || return 1
-  e_ep=$(agsbx_json_escape_str "$ep") || return 1
-  e_ws=$(agsbx_json_escape_str "$xr_wstrat") || return 1
+  _agsbx_json_escape_into "$pvk" e_pvk || return 1
+  _agsbx_json_escape_into "$v4" e_v4 || return 1
+  _agsbx_json_escape_into "$v6" e_v6 || return 1
+  _agsbx_json_escape_into "$AGSBX_WARP_PEER_PUBKEY" e_pub || return 1
+  _agsbx_json_escape_into "$ep" e_ep || return 1
+  _agsbx_json_escape_into "$xr_wstrat" e_ws || return 1
 
   cat <<EOF_WARP_XR
     {
@@ -441,11 +441,11 @@ agsbx_warp_render_singbox_endpoint() {
   _agsbx_kv_get_into WARP_SB_CRED 'reserved' res || return 3
 
   ep_host=$(_agsbx_warp_select_endpoint_host)
-  e_pvk=$(agsbx_json_escape_str "$pvk") || return 1
-  e_v4=$(agsbx_json_escape_str "$v4") || return 1
-  e_v6=$(agsbx_json_escape_str "$v6") || return 1
-  e_pub=$(agsbx_json_escape_str "$AGSBX_WARP_PEER_PUBKEY") || return 1
-  e_ep=$(agsbx_json_escape_str "$ep_host") || return 1
+  _agsbx_json_escape_into "$pvk" e_pvk || return 1
+  _agsbx_json_escape_into "$v4" e_v4 || return 1
+  _agsbx_json_escape_into "$v6" e_v6 || return 1
+  _agsbx_json_escape_into "$AGSBX_WARP_PEER_PUBKEY" e_pub || return 1
+  _agsbx_json_escape_into "$ep_host" e_ep || return 1
 
   cat <<EOF_WARP_SB
     {

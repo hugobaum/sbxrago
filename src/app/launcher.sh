@@ -105,18 +105,56 @@ _l_kv1_get() {
   return 0
 }
 
+# Single-pass app/current.kv loader (populates _L_CUR_REL_ID, _L_CUR_COMPAT, _L_CUR_PREV_ID; zero subshells)
+_l_read_current_kv() {
+  local file="${1:-}"
+  local header_re='^# AIRGOSBX_KV_V1 schema=([a-z][a-z0-9_.-]*) version=([1-9][0-9]*)$'
+  local line lineno=0 k v has_rel=0
+
+  _L_CUR_REL_ID=''
+  _L_CUR_COMPAT=''
+  _L_CUR_PREV_ID=''
+  [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    lineno=$(( lineno + 1 ))
+    if [ "$lineno" -eq 1 ]; then
+      if ! [[ "$line" =~ $header_re ]] || [ "${BASH_REMATCH[1]}" != 'app_current' ]; then
+        return 1
+      fi
+      continue
+    fi
+    case "$line" in
+      *=*)
+        k="${line%%=*}"
+        v="${line#*=}"
+        case "$k" in
+          release_id)          _L_CUR_REL_ID="$v"; has_rel=1 ;;
+          launcher_compat)     _L_CUR_COMPAT="$v" ;;
+          previous_release_id) _L_CUR_PREV_ID="$v" ;;
+        esac
+        ;;
+      *) return 1 ;;
+    esac
+  done < "$file"
+  [ "$lineno" -ge 1 ] && [ "$has_rel" -eq 1 ]
+}
+
 _l_valid_release_id() {
   local rel="${1:-}"
   local re='^v2\.[0-9]+\.[0-9]+-[0-9]{6}(\.[1-9][0-9]*)?-[0-9a-f]{7,12}$'
   [[ "$rel" =~ $re ]]
 }
 
-# Single-process batch manifest integrity check (D-8) + metadata type/symlink verification
+# Single-process batch stat + batch sha256sum integrity check (D-8)
 _l_verify_release_dir() {
   local rel_dir="${1:-}"
   local check_root_owner="${2:-yes}"
-  local rel_path f_type f_mode full_path meta_count=0
+  local rel_path f_type f_mode full_path stat_out='' st_line uid perm exp_mode
+  local idx=0
+  local stat_paths=() exp_modes=()
   local re_rel='^[A-Za-z0-9_./-]+$'
+  local re_uid='^[0-9]+$'
+  local re_perm='^[0-7]{3,4}$'
 
   _l_check_safe_node "$rel_dir" dir "$check_root_owner" || return 1
   _l_check_safe_node "${rel_dir}/main.sh" file "$check_root_owner" || return 1
@@ -130,19 +168,38 @@ _l_verify_release_dir() {
       /*|.|..|./*|../*|*/.|*/..|*/./*|*/../*|*//*) return 1 ;;
     esac
     [[ "$rel_path" =~ $re_rel ]] || return 1
-    [ -n "$f_mode" ] || return 1
+    [[ "$f_mode" =~ $re_perm ]] || return 1
     full_path="${rel_dir}/${rel_path}"
+    [ ! -L "$full_path" ] || return 1
     case "$f_type" in
-      file|dir)
-        _l_check_safe_node "$full_path" "$f_type" "$check_root_owner" "$f_mode" || return 1
-        meta_count=$(( meta_count + 1 ))
-        ;;
-      *)
-        return 1
-        ;;
+      file) [ -f "$full_path" ] && [ ! -d "$full_path" ] || return 1 ;;
+      dir)  [ -d "$full_path" ] || return 1 ;;
+      *)    return 1 ;;
     esac
+    stat_paths+=( "$full_path" )
+    exp_modes+=( "$f_mode" )
   done < "${rel_dir}/manifest.meta"
-  [ "$meta_count" -gt 0 ] || return 1
+  [ "${#stat_paths[@]}" -gt 0 ] || return 1
+
+  if ! stat_out=$(stat -c '%u %a' -- "${stat_paths[@]}" 2>/dev/null); then
+    stat_out=$(stat -f '%u %Lp' -- "${stat_paths[@]}" 2>/dev/null) || return 1
+  fi
+  while IFS= read -r st_line; do
+    [ "$idx" -lt "${#stat_paths[@]}" ] || return 1
+    uid="${st_line%% *}"
+    perm="${st_line##* }"
+    exp_mode="${exp_modes[$idx]}"
+    [[ "$uid" =~ $re_uid ]] && [[ "$perm" =~ $re_perm ]] || return 1
+    if [ "$check_root_owner" = 'yes' ] && [ "$uid" != '0' ]; then
+      return 1
+    fi
+    [ $(( 8#$perm & 022 )) -eq 0 ] || return 1
+    [ $(( 8#$perm )) -eq $(( 8#$exp_mode )) ] || return 1
+    idx=$(( idx + 1 ))
+  done <<EOF_L_STAT
+$stat_out
+EOF_L_STAT
+  [ "$idx" -eq "${#stat_paths[@]}" ] || return 1
 
   if ! command -v sha256sum >/dev/null 2>&1; then
     _l_err "missing sha256sum; cannot verify release integrity"
@@ -395,12 +452,13 @@ _l_main() {
     return 3
   fi
 
-  rel_id=$(_l_kv1_get "$_L_CURRENT_KV" 'app_current' 'release_id') || {
+  _l_read_current_kv "$_L_CURRENT_KV" || {
     _l_err "corrupted app/current.kv; cannot resolve release_id"
     return 3
   }
-  compat=$(_l_kv1_get "$_L_CURRENT_KV" 'app_current' 'launcher_compat') || compat=''
-  prev_id=$(_l_kv1_get "$_L_CURRENT_KV" 'app_current' 'previous_release_id' 2>/dev/null) || prev_id=''
+  rel_id="$_L_CUR_REL_ID"
+  compat="$_L_CUR_COMPAT"
+  prev_id="$_L_CUR_PREV_ID"
 
   if ! _l_valid_release_id "$rel_id"; then
     _l_err "invalid release_id in app/current.kv: ${rel_id}"

@@ -247,8 +247,8 @@ agsbx_core_caddy_render() {
       _agsbx_kv_get_into CADDY_RND_SC 'user' sidecar_user || return 3
       _agsbx_kv_get_into CADDY_RND_SC 'pass' sidecar_pass || return 3
       agsbx_valid_port "$sidecar_port" || return 3
-      q_su=$(agsbx_enc_uri_component "$sidecar_user") || return 1
-      q_sp=$(agsbx_enc_uri_component "$sidecar_pass") || return 1
+      _agsbx_enc_uri_component_into "$sidecar_user" q_su || return 1
+      _agsbx_enc_uri_component_into "$sidecar_pass" q_sp || return 1
       sidecar_active='yes'
     fi
   fi
@@ -539,10 +539,10 @@ agsbx_core_caddy_export() {
   _agsbx_kv_get_into CADDY_EXP_CRED 'username' user || return 3
   _agsbx_kv_get_into CADDY_EXP_CRED 'password' pass || return 3
 
-  q_u=$(agsbx_enc_uri_component "$user") || return 1
-  q_p=$(agsbx_enc_uri_component "$pass") || return 1
-  q_h2=$(agsbx_enc_uri_component "${node_name}-h2") || return 1
-  q_h3=$(agsbx_enc_uri_component "${node_name}-h3") || return 1
+  _agsbx_enc_uri_component_into "$user" q_u || return 1
+  _agsbx_enc_uri_component_into "$pass" q_p || return 1
+  _agsbx_enc_uri_component_into "${node_name}-h2" q_h2 || return 1
+  _agsbx_enc_uri_component_into "${node_name}-h3" q_h3 || return 1
 
   printf 'naive+https://%s:%s@%s:443?padding=1&security=tls&sni=%s&insecure=0&allowInsecure=0#%s\n' \
     "$q_u" "$q_p" "$domain" "$domain" "$q_h2"

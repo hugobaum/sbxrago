@@ -10,7 +10,13 @@ AGSBX_JSON_MAX_DEPTH="${AGSBX_JSON_MAX_DEPTH:-64}"
 
 # Encode a single JSON object key segment for RFC 6901 pointer + TSV safety
 agsbx_json_encode_ptr_seg() {
+  local LC_ALL=C
   local seg="${1:-}"
+  local re_clean='^[A-Za-z0-9_.-]*$'
+  if [[ "$seg" =~ $re_clean ]]; then
+    printf '%s' "$seg"
+    return 0
+  fi
   printf '%sx' "$seg" | LC_ALL=C awk '
     BEGIN {
       for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i
@@ -58,6 +64,9 @@ _agsbx_json_flatten_checked_file() {
       for (i = 0; i < 6; i++) {
         hexv[substr(hex_upper, i + 1, 1)] = 10 + i
       }
+      for (i = 0; i < 10; i++) {
+        is_digit[i ""] = 1
+      }
       src = ""
       chunk = ""
       obj_seq = 0
@@ -86,6 +95,7 @@ _agsbx_json_flatten_checked_file() {
       }
     }
     function encode_ptr_seg(raw,    i, n, c, code, out) {
+      if (raw ~ /^[A-Za-z0-9_.-]*$/) return raw
       out = ""
       n = length(raw)
       for (i = 1; i <= n; i++) {
@@ -100,6 +110,7 @@ _agsbx_json_flatten_checked_file() {
       return out
     }
     function escape_json_body(raw,    i, n, c, code, out) {
+      if (raw ~ /^[A-Za-z0-9_.:\/,@+= -]*$/) return raw
       out = ""
       n = length(raw)
       for (i = 1; i <= n; i++) {
@@ -213,17 +224,17 @@ _agsbx_json_flatten_checked_file() {
       c = substr(src, pos, 1)
       if (c == "0") {
         pos++
-        if (pos <= slen && substr(src, pos, 1) ~ /^[0-9]$/) return fail()
-      } else if (c ~ /^[1-9]$/) {
+        if (pos <= slen && (substr(src, pos, 1) in is_digit)) return fail()
+      } else if (c in is_digit) {
         pos++
-        while (pos <= slen && substr(src, pos, 1) ~ /^[0-9]$/) pos++
+        while (pos <= slen && (substr(src, pos, 1) in is_digit)) pos++
       } else {
         return fail()
       }
       if (pos <= slen && substr(src, pos, 1) == ".") {
         pos++
         digits = 0
-        while (pos <= slen && substr(src, pos, 1) ~ /^[0-9]$/) {
+        while (pos <= slen && (substr(src, pos, 1) in is_digit)) {
           pos++
           digits++
         }
@@ -233,7 +244,7 @@ _agsbx_json_flatten_checked_file() {
         pos++
         if (pos <= slen && (substr(src, pos, 1) == "+" || substr(src, pos, 1) == "-")) pos++
         digits = 0
-        while (pos <= slen && substr(src, pos, 1) ~ /^[0-9]$/) {
+        while (pos <= slen && (substr(src, pos, 1) in is_digit)) {
           pos++
           digits++
         }
@@ -331,7 +342,7 @@ _agsbx_json_flatten_checked_file() {
         emit_cnt++
         emit[emit_cnt] = path "\tstring\t" escape_json_body(last_str)
         return 1
-      } else if (c == "-" || c ~ /^[0-9]$/) {
+      } else if (c == "-" || (c in is_digit)) {
         if (!parse_number()) return 0
         emit_cnt++
         emit[emit_cnt] = path "\tnumber\t" last_num
@@ -380,7 +391,8 @@ _agsbx_json_check_file_guards() {
 
   [[ "$max_bytes" =~ $re_pos ]] || return 2
   [ -n "$file" ] && [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 2
-  size=$(LC_ALL=C wc -c < "$file" 2>/dev/null | LC_ALL=C tr -d ' \t\r\n') || return 2
+  size=$(LC_ALL=C wc -c < "$file" 2>/dev/null) || return 2
+  size="${size//[[:space:]]/}"
   [[ "$size" =~ $re_pos ]] || return 2
   [ "$size" -le "$max_bytes" ] || return 2
   rc_nul=0
@@ -416,62 +428,78 @@ agsbx_json_validate() {
   agsbx_json_flatten "${1:-}" >/dev/null
 }
 
-# Decode canonical JSON-escaped string body back to exact raw bytes (stdin avoids -v mangling)
-agsbx_json_unescape_str() {
-  local escaped="${1:-}"
-  printf '%sx' "$escaped" | LC_ALL=C awk '
-    BEGIN {
-      hex_chars = "0123456789abcdef"
-      for (i = 0; i < 16; i++) hexv[substr(hex_chars, i + 1, 1)] = i
-      hex_upper = "ABCDEF"
-      for (i = 0; i < 6; i++) hexv[substr(hex_upper, i + 1, 1)] = 10 + i
-    }
-    {
-      if (NR > 1) s = s "\n"
-      s = s $0
-    }
-    END {
-      s = substr(s, 1, length(s) - 1)
-      out = ""
-      n = length(s)
-      i = 1
-      while (i <= n) {
-        c = substr(s, i, 1)
-        if (c == "\\") {
-          i++
-          if (i > n) exit 2
-          e = substr(s, i, 1)
-          i++
-          if (e == "\\")      out = out "\\"
-          else if (e == "\"") out = out "\""
-          else if (e == "b")  out = out sprintf("%c", 8)
-          else if (e == "f")  out = out sprintf("%c", 12)
-          else if (e == "n")  out = out "\n"
-          else if (e == "r")  out = out "\r"
-          else if (e == "t")  out = out "\t"
-          else if (e == "u") {
-            if (i + 3 > n) exit 2
-            h4 = substr(s, i, 4)
-            v = 0
-            for (k = 1; k <= 4; k++) {
-              hc = substr(h4, k, 1)
-              if (!(hc in hexv)) exit 2
-              v = v * 16 + hexv[hc]
-            }
-            if (v <= 0 || v > 127) exit 2
-            out = out sprintf("%c", v)
-            i += 4
-          } else {
-            exit 2
-          }
-        } else {
-          out = out c
-          i++
+# Decode canonical JSON-escaped string body back to exact raw bytes (zero-fork fast path when no '\')
+_agsbx_json_unescape_into() {
+  local _ju_esc="${1:-}"
+  local _ju_out=''
+  case "$_ju_esc" in
+    *\\*)
+      _ju_out=$(printf '%sx' "$_ju_esc" | LC_ALL=C awk '
+        BEGIN {
+          hex_chars = "0123456789abcdef"
+          for (i = 0; i < 16; i++) hexv[substr(hex_chars, i + 1, 1)] = i
+          hex_upper = "ABCDEF"
+          for (i = 0; i < 6; i++) hexv[substr(hex_upper, i + 1, 1)] = 10 + i
         }
-      }
-      printf "%s", out
-    }
-  '
+        {
+          if (NR > 1) s = s "\n"
+          s = s $0
+        }
+        END {
+          s = substr(s, 1, length(s) - 1)
+          out = ""
+          n = length(s)
+          i = 1
+          while (i <= n) {
+            c = substr(s, i, 1)
+            if (c == "\\") {
+              i++
+              if (i > n) exit 2
+              e = substr(s, i, 1)
+              i++
+              if (e == "\\")      out = out "\\"
+              else if (e == "\"") out = out "\""
+              else if (e == "b")  out = out sprintf("%c", 8)
+              else if (e == "f")  out = out sprintf("%c", 12)
+              else if (e == "n")  out = out "\n"
+              else if (e == "r")  out = out "\r"
+              else if (e == "t")  out = out "\t"
+              else if (e == "u") {
+                if (i + 3 > n) exit 2
+                h4 = substr(s, i, 4)
+                v = 0
+                for (k = 1; k <= 4; k++) {
+                  hc = substr(h4, k, 1)
+                  if (!(hc in hexv)) exit 2
+                  v = v * 16 + hexv[hc]
+                }
+                if (v <= 0 || v > 127) exit 2
+                out = out sprintf("%c", v)
+                i += 4
+              } else {
+                exit 2
+              }
+            } else {
+              out = out c
+              i++
+            }
+          }
+          printf "%sx", out
+        }
+      ') || return 2
+      printf -v "$2" '%s' "${_ju_out%x}"
+      ;;
+    *)
+      printf -v "$2" '%s' "$_ju_esc"
+      ;;
+  esac
+  return 0
+}
+
+agsbx_json_unescape_str() {
+  local _ju_val=''
+  _agsbx_json_unescape_into "${1:-}" _ju_val || return $?
+  printf '%s' "$_ju_val"
 }
 
 # Query JSON pointer: prints "<type>\t<canonical_escaped_value>"

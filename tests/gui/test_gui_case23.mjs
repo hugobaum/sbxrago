@@ -80,6 +80,58 @@ class MiniNode {
   get firstChild() {
     return this.childNodes[0] || null;
   }
+  _normalizeItem(item) {
+    if (item instanceof MiniNode) {
+      if (item.parentNode) {
+        const idx = item.parentNode.childNodes.indexOf(item);
+        if (idx >= 0) item.parentNode.childNodes.splice(idx, 1);
+      }
+      item.parentNode = this;
+      return item;
+    }
+    const t = new MiniText(String(item), this.ownerDocument);
+    t.parentNode = this;
+    return t;
+  }
+  append(...items) {
+    for (const item of items) this.childNodes.push(this._normalizeItem(item));
+  }
+  prepend(...items) {
+    const norm = items.map(item => this._normalizeItem(item));
+    this.childNodes.unshift(...norm);
+  }
+  insertBefore(newNode, refNode) {
+    const norm = this._normalizeItem(newNode);
+    if (!refNode) {
+      this.childNodes.push(norm);
+      return norm;
+    }
+    const idx = this.childNodes.indexOf(refNode);
+    if (idx >= 0) this.childNodes.splice(idx, 0, norm);
+    else this.childNodes.push(norm);
+    return norm;
+  }
+  removeChild(child) {
+    const idx = this.childNodes.indexOf(child);
+    if (idx >= 0) {
+      this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+    }
+    return child;
+  }
+  replaceChildren(...items) {
+    for (const c of this.childNodes) c.parentNode = null;
+    this.childNodes = [];
+    this.append(...items);
+  }
+  contains(other) {
+    let cur = other;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
   addEventListener(type, fn) {
     if (!this._listeners.has(type)) this._listeners.set(type, []);
     this._listeners.get(type).push(fn);
@@ -126,7 +178,7 @@ class MiniText extends MiniNode {
 
 function parseSimpleSelector(part) {
   let rest = part.trim();
-  const cond = { tag: null, classes: [], attrs: [], checked: false };
+  const cond = { tag: null, id: null, classes: [], attrs: [], checked: false };
   if (rest.endsWith(':checked')) {
     cond.checked = true;
     rest = rest.slice(0, -8);
@@ -147,7 +199,16 @@ function parseSimpleSelector(part) {
     return '';
   });
   const classParts = rest.split('.');
-  if (classParts[0]) cond.tag = classParts[0].toLowerCase();
+  if (classParts[0]) {
+    const hashIdx = classParts[0].indexOf('#');
+    if (hashIdx >= 0) {
+      const t = classParts[0].slice(0, hashIdx);
+      if (t) cond.tag = t.toLowerCase();
+      cond.id = classParts[0].slice(hashIdx + 1);
+    } else {
+      cond.tag = classParts[0].toLowerCase();
+    }
+  }
   for (let i = 1; i < classParts.length; i++) {
     if (classParts[i]) cond.classes.push(classParts[i]);
   }
@@ -157,6 +218,7 @@ function parseSimpleSelector(part) {
 function matchesSimple(el, cond) {
   if (!el || el.nodeType !== 1) return false;
   if (cond.tag && cond.tag !== '*' && el.tagName.toLowerCase() !== cond.tag) return false;
+  if (cond.id && el.getAttribute('id') !== cond.id) return false;
   for (const cls of cond.classes) {
     if (!el.classList.contains(cls)) return false;
   }
@@ -319,13 +381,21 @@ class MiniElement extends MiniNode {
   set rows(v) { this.setAttribute('rows', String(v)); }
   get maxLength() { return Number(this.getAttribute('maxlength') || -1); }
   set maxLength(v) { this.setAttribute('maxlength', String(v)); }
+  get title() { return this.getAttribute('title') || ''; }
+  set title(v) { if (v) this.setAttribute('title', String(v)); else this.removeAttribute('title'); }
+  get tabIndex() { return this.hasAttribute('tabindex') ? Number(this.getAttribute('tabindex')) : -1; }
+  set tabIndex(v) { this.setAttribute('tabindex', String(v)); }
 
   get hidden() { return this.hasAttribute('hidden'); }
   set hidden(v) { if (v) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); }
+  get inert() { return this.hasAttribute('inert'); }
+  set inert(v) { if (v) this.setAttribute('inert', ''); else this.removeAttribute('inert'); }
   get disabled() { return this.hasAttribute('disabled'); }
   set disabled(v) { if (v) this.setAttribute('disabled', ''); else this.removeAttribute('disabled'); }
   get open() { return this.hasAttribute('open'); }
   set open(v) { if (v) this.setAttribute('open', ''); else this.removeAttribute('open'); }
+  get selected() { return this.hasAttribute('selected'); }
+  set selected(v) { if (v) this.setAttribute('selected', ''); else this.removeAttribute('selected'); }
 
   get options() {
     if (this.tagName !== 'SELECT') return [];
@@ -390,31 +460,6 @@ class MiniElement extends MiniNode {
     this._attrs.delete(String(name).toLowerCase());
   }
 
-  _normalizeItem(item) {
-    if (item instanceof MiniNode) {
-      if (item.parentNode) {
-        const idx = item.parentNode.childNodes.indexOf(item);
-        if (idx >= 0) item.parentNode.childNodes.splice(idx, 1);
-      }
-      item.parentNode = this;
-      return item;
-    }
-    const t = new MiniText(String(item), this.ownerDocument);
-    t.parentNode = this;
-    return t;
-  }
-  append(...items) {
-    for (const item of items) this.childNodes.push(this._normalizeItem(item));
-  }
-  prepend(...items) {
-    const norm = items.map(item => this._normalizeItem(item));
-    this.childNodes.unshift(...norm);
-  }
-  replaceChildren(...items) {
-    for (const c of this.childNodes) c.parentNode = null;
-    this.childNodes = [];
-    this.append(...items);
-  }
   remove() {
     if (!this.parentNode) return;
     const idx = this.parentNode.childNodes.indexOf(this);
@@ -450,6 +495,8 @@ class MiniElement extends MiniNode {
   focus() {}
   select() {}
   setSelectionRange() {}
+  scrollIntoView() {}
+  animate() { return { cancel() {}, finish() {} }; }
   getAnimations() { return []; }
 }
 
@@ -629,6 +676,12 @@ globalThis.__TEST_EXPORTS__ = {
   parseSavedCommand, savedCommandPlan, restoreSavedCommand, scriptInterface,
   resolveScriptURL, parseChannelURL, normalizeDomain, validDomain, domainsEqual,
   validXdnsResolver, isForbiddenXdriveDir, validMieruIdle, update, validate,
+  validateCurrent: () => {
+    const op = value('operation');
+    const deploy = ['install', 'rep'].includes(op);
+    const protocols = selectedProtocols();
+    return validate(deploy, protocols, collect(deploy, protocols));
+  },
   translateUiText, translateUiTree, effectiveGeneration
 };
 `;
@@ -827,7 +880,9 @@ async function main() {
   // 2. scriptInterface() & file-picker validation
   const schemaInfo = api.scriptInterface(JSON.stringify(cliSchema), 'cli-schema.json');
   assert.equal(schemaInfo.kind, 'schema');
-  assert.equal(schemaInfo.version, '2.0.0');
+  assert.equal(schemaInfo.schemaVersion, '2.0.0');
+  assert.equal(schemaInfo.contractVersion, '2.0.0');
+  assert.equal(schemaInfo.version, 'v2.0.0 (contract 2.0.0)');
   assert.equal(schemaInfo.commands.size, cliSchema.commands.length);
 
   // Trigger real #source-file change listener with cli-schema.json
@@ -852,10 +907,10 @@ async function main() {
   assert.throws(() => api.scriptInterface('{bad json', 'cli-schema.json'), /JSON 解析失败/);
   assert.throws(() => api.scriptInterface(JSON.stringify({ ...cliSchema, contract_version: '9.0.0' }), 'cli-schema.json'), /不支持的契约版本/);
   assert.throws(() => api.scriptInterface(JSON.stringify({ ...cliSchema, commands: [...cliSchema.commands, cliSchema.commands[0]] }), 'cli-schema.json'), /重复命令区块/);
-  assert.throws(() => api.scriptInterface('showvars(){ vrow "vlpt"; }\n', 'airgosbx.sh'), /未识别到脚本版本号/);
-  assert.throws(() => api.scriptInterface('AIRGOSBX_VERSION="v9.0.0 (261225)"\nshowvars(){ vrow "vlpt"; }\n', 'airgosbx.sh'), /不支持或未知的脚本版本/);
-  assert.throws(() => api.scriptInterface('AIRGOSBX_VERSION="v1.3.5 (261218)"\nAIRGOSBX_VERSION="v1.3.5 (261218)"\nshowvars(){ vrow "vlpt"; }\n', 'airgosbx.sh'), /重复的 AIRGOSBX_VERSION/);
-  assert.throws(() => api.scriptInterface('AIRGOSBX_VERSION="v1.3.5 (261218)"\nshowvars(){ vrow "vlpt"; }\nshowvars(){ vrow "xhpt"; }\n', 'airgosbx.sh'), /重复的 showvars/);
+  assert.throws(() => api.scriptInterface('# agsbx\nshowvars(){ vrow "vlpt"; }\n', 'airgosbx.sh'), /未识别到脚本版本号/);
+  assert.throws(() => api.scriptInterface('# agsbx\nAIRGOSBX_VERSION="v9.0.0 (261225)"\nshowvars(){ vrow "vlpt"; }\n', 'airgosbx.sh'), /不支持或未知的脚本版本/);
+  assert.throws(() => api.scriptInterface('# agsbx\nAIRGOSBX_VERSION="v1.3.5 (261218)"\nAIRGOSBX_VERSION="v1.3.5 (261218)"\nshowvars(){ vrow "vlpt"; }\n', 'airgosbx.sh'), /重复的 AIRGOSBX_VERSION/);
+  assert.throws(() => api.scriptInterface('# agsbx\nAIRGOSBX_VERSION="v1.3.5 (261218)"\nshowvars(){ vrow "vlpt"; }\nshowvars(){ vrow "xhpt"; }\n', 'airgosbx.sh'), /重复的 showvars/);
   $('clear-compare').dispatchEvent({ type: 'click', bubbles: true });
 
   // 3. Boundary Scenario 14 — Dual-generation URL isolation
@@ -888,21 +943,23 @@ async function main() {
   $('scriptSource').value = 'v1';
   $('operation').value = 'export';
   api.update();
-  assert.ok(api.validate().some(i => i.level === 'error' && i.message.includes('不支持 dev2 操作 export')));
+  assert.ok(api.validateCurrent().some(i => i.severity === 'error' && i.message.includes('不支持 dev2 操作 export')));
 
   // Round-trip both v1 and dev2 commands without cross-gen contamination
   const dev2Cmd = `env vlpt=443 showlinks=n systune=net bash <(curl -fsSL ${api.BUILD.dev2Source}) install`;
-  const dev2Plan = api.savedCommandPlan(dev2Cmd);
-  assert.equal(dev2Plan.parsed.scriptSource, 'dev2');
-  assert.equal(dev2Plan.parsed.operation, 'install');
-  assert.equal(dev2Plan.values.showlinks, 'n');
-  assert.equal(dev2Plan.values.systune, 'net');
+  const dev2Parsed = api.parseSavedCommand(dev2Cmd);
+  const dev2Plan = api.savedCommandPlan(dev2Parsed);
+  assert.equal(dev2Parsed.scriptSource, 'dev2');
+  assert.equal(dev2Parsed.operation, 'install');
+  assert.equal(dev2Plan.fields.showlinks, 'n');
+  assert.equal(dev2Plan.fields.systune, 'net');
 
   const v1Cmd = `env vlpt=443 alns=y acmemode=http certym=v1.example.com bash <(curl -fsSL ${api.BUILD.v1Source})`;
-  const v1Plan = api.savedCommandPlan(v1Cmd);
-  assert.equal(v1Plan.parsed.scriptSource, 'v1');
-  assert.equal(v1Plan.values.certMode, 'acme');
-  assert.equal(v1Plan.values.acmeMethod, 'http');
+  const v1Parsed = api.parseSavedCommand(v1Cmd);
+  const v1Plan = api.savedCommandPlan(v1Parsed);
+  assert.equal(v1Parsed.scriptSource, 'v1');
+  assert.equal(v1Plan.fields.certMode, 'acme');
+  assert.equal(v1Plan.fields.acmeMethod, 'http');
 
   // 4. Dual-end validation (R3-25, R3-27, XDNS, Mieru) & Deferred-item protection
   // R3-25: normalized domain equality & Punycode TLD
@@ -920,7 +977,7 @@ async function main() {
   $('naive').value = 'Example.COM.';
   $('naivesite').value = 'example.com';
   api.update();
-  assert.ok(api.validate().some(i => i.level === 'error' && i.id === 'naivesite' && i.message.includes('不能与 Naive 域名相同')));
+  assert.ok(api.validateCurrent().some(i => i.severity === 'error' && i.id === 'naivesite' && i.message.includes('不能与 Naive 域名相同')));
 
   // R3-27: XDRIVE forbidden system dirs & CDN blank subpt warning (non-blocking) vs invalid port error
   for (const badDir of ['/', '/root', '/var', '/etc/xdrive', '/tmp/xdrive', '/var/tmp/x', '/usr/local/xdrive', '/root/agsbx/sub', '/root/websbx']) {
@@ -939,7 +996,7 @@ async function main() {
   $('mierutrans').value = 'udp';
   $('mieruidle').value = '15m';
   api.update();
-  assert.ok(api.validate().some(i => i.level === 'error' && i.id === 'mieruidle'));
+  assert.ok(api.validateCurrent().some(i => i.severity === 'error' && i.id === 'mieruidle'));
 
   api.resetConfiguration();
   $('operation').value = 'rep';
@@ -951,12 +1008,12 @@ async function main() {
   $('subauth').value = 'inherit';
   $('subpt').value = '';
   api.update();
-  const cdnSubIssues = api.validate();
-  assert.equal(cdnSubIssues.filter(i => i.level === 'error').length, 0, 'CDN blank subpt must be non-blocking warning');
-  assert.ok(cdnSubIssues.some(i => i.level === 'warn' && i.id === 'subpt' && i.message.includes('复用历史有效 CDN HTTPS')));
+  const cdnSubIssues = api.validateCurrent();
+  assert.equal(cdnSubIssues.filter(i => i.severity === 'error').length, 0, 'CDN blank subpt must be non-blocking warning');
+  assert.ok(cdnSubIssues.some(i => i.severity === 'warning' && i.id === 'subpt' && i.message.includes('复用历史有效 CDN HTTPS')));
   $('subpt').value = '9999';
   api.update();
-  assert.ok(api.validate().some(i => i.level === 'error' && i.id === 'subpt'));
+  assert.ok(api.validateCurrent().some(i => i.severity === 'error' && i.id === 'subpt'));
 
   // Deferred items: UI controls never expose them; import preserves command verbatim without altering form
   assert.equal($('subcipher').options.some(o => o.value === 'aead-v2'), false, 'UI must not expose subcipher=aead-v2');
@@ -1035,7 +1092,7 @@ async function main() {
     const p = t.parentElement;
     if (!p || p.closest('script,style,textarea,input,pre,[data-ui-raw]')) continue;
     const s = t.data.trim();
-    if (!s || s === '中文') continue;
+    if (!s || s === '中文' || s === '简体中文') continue;
     if (cjkRe.test(s)) cjkDomHits.push(`${p.tagName}#${p.id}: ${s}`);
   }
   assert.deepEqual(cjkDomHits, [], `untranslated CJK text nodes in EN mode: ${cjkDomHits.join(' | ')}`);
@@ -1046,7 +1103,7 @@ async function main() {
     'shyjpt 范围包含常见特征端口：1194（OpenVPN）、1195（OpenVPN） 等共 6 个，建议调整跳跃范围。',
     'mierurange 范围包含常见特征端口：7890（Clash / Mihomo） 等共 6 个，建议调整端口段。',
     '检测到 v2.0.0 首版延后项（subcipher=aead-v2）：CLI 将零副作用退出 6，当前 GUI 不主动生成且禁止静默降级或静默丢弃。已原样保留上方命令文本，未改动表单。',
-    'GUI v2.0.0 (261225.7) / 契约 2.0.0；三位版本格式校验通过；双代通道隔离通过（dev2/install.sh vs main/airgosbx.sh）。\n契约中 GUI 未覆盖的命令：无\n契约中 GUI 未覆盖的关键变量：无\n契约中 GUI 未覆盖的敏感键：无\n首版延后项保护：不主动生成 subcipher=aead-v2、--switch-source、--allow-sni-change，导入时保留原文提示。',
+    `GUI ${api.BUILD.version} / 契约 2.0.0；三位版本格式校验通过；双代通道隔离通过（dev2/install.sh vs main/airgosbx.sh）。\n契约中 GUI 未覆盖的命令：无\n契约中 GUI 未覆盖的关键变量：无\n契约中 GUI 未覆盖的敏感键：无\n首版延后项保护：不主动生成 subcipher=aead-v2、--switch-source、--allow-sni-change，导入时保留原文提示。`,
   ]) {
     const tr = api.translateUiText(composed, 'en');
     assert.equal(cjkRe.test(tr), false, `CJK residue in dynamic EN translation: ${tr}`);
@@ -1178,7 +1235,7 @@ async function main() {
 
   for (const sc of scenarios) {
     sc.setupGui();
-    const errs = api.validate().filter(i => i.level === 'error');
+    const errs = api.validateCurrent().filter(i => i.severity === 'error');
     assert.deepEqual(errs, [], `${sc.name}: GUI validation had unexpected errors: ${JSON.stringify(errs)}`);
 
     const guiCmd = api.getState().lastCommand;

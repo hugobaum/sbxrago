@@ -192,7 +192,7 @@ _agsbx_sec_json_csv_array() {
     elif [ "$mode" = 'ports' ]; then
       item="${item//-/:}"
     fi
-    esc=$(agsbx_json_escape_str "$item") || return 1
+    _agsbx_json_escape_into "$item" esc || return 1
     if [ "$first" -eq 1 ]; then
       out="\"${esc}\""
       first=0
@@ -1490,22 +1490,22 @@ _agsbx_sec_render_xray_stream() {
   _agsbx_kv_get_into "$ns" 'mport' mport || mport=''
 
   [ -n "$sni" ] || sni="$server"
-  e_sni=$(agsbx_json_escape_str "$sni") || return 1
+  _agsbx_json_escape_into "$sni" e_sni || return 1
 
   case "$transport" in
     tcp|raw) transport='tcp' ;;
     ws)
-      e_path=$(agsbx_json_escape_str "$path") || return 1
+      _agsbx_json_escape_into "$path" e_path || return 1
       fields=",\"wsSettings\":{\"path\":\"${e_path}\""
       if [ -n "$host" ]; then
-        e_host=$(agsbx_json_escape_str "$host") || return 1
+        _agsbx_json_escape_into "$host" e_host || return 1
         fields="${fields},\"headers\":{\"Host\":\"${e_host}\"}"
       fi
       fields="${fields}}"
       ;;
     grpc)
-      e_svc=$(agsbx_json_escape_str "$svc") || return 1
-      e_auth=$(agsbx_json_escape_str "$auth") || return 1
+      _agsbx_json_escape_into "$svc" e_svc || return 1
+      _agsbx_json_escape_into "$auth" e_auth || return 1
       [ "$gmode" = 'multi' ] && multi='true'
       fields=",\"grpcSettings\":{\"serviceName\":\"${e_svc}\",\"authority\":\"${e_auth}\",\"multiMode\":${multi}}"
       ;;
@@ -1517,25 +1517,25 @@ _agsbx_sec_render_xray_stream() {
     tls)
       tls_f="\"serverName\":\"${e_sni}\""
       if [ -n "$fp" ]; then
-        e_fp=$(agsbx_json_escape_str "$fp") || return 1
+        _agsbx_json_escape_into "$fp" e_fp || return 1
         tls_f="${tls_f},\"fingerprint\":\"${e_fp}\""
       fi
       if [ -n "$alpn" ]; then
         tls_f="${tls_f},\"alpn\":$(_agsbx_sec_json_csv_array "$alpn")"
       fi
       if [ -n "$pin" ]; then
-        e_pin=$(agsbx_json_escape_str "$pin") || return 1
+        _agsbx_json_escape_into "$pin" e_pin || return 1
         tls_f="${tls_f},\"pinnedPeerCertSha256\":[\"${e_pin}\"]"
       fi
       fields="${fields},\"tlsSettings\":{${tls_f}}"
       ;;
     reality)
-      e_pbk=$(agsbx_json_escape_str "$pbk") || return 1
-      e_sid=$(agsbx_json_escape_str "$sid") || return 1
-      e_fp=$(agsbx_json_escape_str "${fp:-chrome}") || return 1
+      _agsbx_json_escape_into "$pbk" e_pbk || return 1
+      _agsbx_json_escape_into "$sid" e_sid || return 1
+      _agsbx_json_escape_into "${fp:-chrome}" e_fp || return 1
       fields="${fields},\"realitySettings\":{\"serverName\":\"${e_sni}\",\"fingerprint\":\"${e_fp}\",\"publicKey\":\"${e_pbk}\",\"shortId\":\"${e_sid}\""
       if [ -n "$spx" ]; then
-        e_spx=$(agsbx_json_escape_str "$spx") || return 1
+        _agsbx_json_escape_into "$spx" e_spx || return 1
         fields="${fields},\"spiderX\":\"${e_spx}\""
       fi
       fields="${fields}}"
@@ -1545,14 +1545,14 @@ _agsbx_sec_render_xray_stream() {
 
   if [ "$scheme" = 'hysteria2' ]; then
     transport='hysteria'
-    e_pass=$(agsbx_json_escape_str "$pass") || return 1
+    _agsbx_json_escape_into "$pass" e_pass || return 1
     fields="${fields},\"hysteriaSettings\":{\"version\":2,\"auth\":\"${e_pass}\"}"
     if [ "$obfs" = 'salamander' ]; then
-      e_obfs=$(agsbx_json_escape_str "$obfs_pass") || return 1
+      _agsbx_json_escape_into "$obfs_pass" e_obfs || return 1
       mask_f="\"udp\":[{\"type\":\"salamander\",\"settings\":{\"password\":\"${e_obfs}\"}}]"
     fi
     if [ -n "$mport" ]; then
-      e_mport=$(agsbx_json_escape_str "$mport") || return 1
+      _agsbx_json_escape_into "$mport" e_mport || return 1
       mask_f="${mask_f}${mask_f:+,}\"quicParams\":{\"udpHop\":{\"ports\":\"${e_mport}\"}}"
     fi
     [ -z "$mask_f" ] || fields="${fields},\"finalmask\":{${mask_f}}"
@@ -1599,8 +1599,8 @@ agsbx_sec_render_xray_outbounds() {
       _agsbx_kv_get_into SEC_XR_BR "${g}.port" b_port || return 3
       _agsbx_kv_get_into SEC_XR_BR "${g}.user" b_user || return 3
       _agsbx_kv_get_into SEC_XR_BR "${g}.pass" b_pass || return 3
-      e_user=$(agsbx_json_escape_str "$b_user") || return 1
-      e_pass=$(agsbx_json_escape_str "$b_pass") || return 1
+      _agsbx_json_escape_into "$b_user" e_user || return 1
+      _agsbx_json_escape_into "$b_pass" e_pass || return 1
       out="${out}${out:+,
 }    {\"tag\":\"${e_tag}\",\"protocol\":\"socks\",\"settings\":{\"servers\":[{\"address\":\"127.0.0.1\",\"port\":${b_port},\"users\":[{\"user\":\"${e_user}\",\"pass\":\"${e_pass}\"}]}]}}"
       continue
@@ -1616,9 +1616,9 @@ agsbx_sec_render_xray_outbounds() {
     _agsbx_kv_get_into SEC_XR_G 'uuid' uuid || uuid=''
     _agsbx_kv_get_into SEC_XR_G 'flow' flow || flow=''
 
-    e_srv=$(agsbx_json_escape_str "$server") || return 1
-    e_user=$(agsbx_json_escape_str "$user") || return 1
-    e_pass=$(agsbx_json_escape_str "$pass") || return 1
+    _agsbx_json_escape_into "$server" e_srv || return 1
+    _agsbx_json_escape_into "$user" e_user || return 1
+    _agsbx_json_escape_into "$pass" e_pass || return 1
 
     if [ "$scheme" = 'wireguard' ]; then
       local wg_priv='' wg_pub='' wg_psk='' wg_addr='' wg_mtu='' wg_res='' wg_all='' wg_ka='' wg_dns='' ep=''
@@ -1635,12 +1635,12 @@ agsbx_sec_render_xray_outbounds() {
       ep="${server}:${port}"
       agsbx_valid_ipv6 "$server" && ep="[${server}]:${port}"
       local e_ep='' e_wpriv='' e_wpub='' e_wpsk=''
-      e_ep=$(agsbx_json_escape_str "$ep") || return 1
-      e_wpriv=$(agsbx_json_escape_str "$wg_priv") || return 1
-      e_wpub=$(agsbx_json_escape_str "$wg_pub") || return 1
+      _agsbx_json_escape_into "$ep" e_ep || return 1
+      _agsbx_json_escape_into "$wg_priv" e_wpriv || return 1
+      _agsbx_json_escape_into "$wg_pub" e_wpub || return 1
       settings="{\"secretKey\":\"${e_wpriv}\",\"address\":$(_agsbx_sec_json_csv_array "$wg_addr" addresses),\"noKernelTun\":true,\"mtu\":${wg_mtu},\"reserved\":[${wg_res}],\"remoteDNS\":$(_agsbx_sec_json_csv_array "$wg_dns"),\"peers\":[{\"endpoint\":\"${e_ep}\",\"publicKey\":\"${e_wpub}\",\"allowedIPs\":$(_agsbx_sec_json_csv_array "$wg_all"),\"keepAlive\":${wg_ka}"
       if [ -n "$wg_psk" ]; then
-        e_wpsk=$(agsbx_json_escape_str "$wg_psk") || return 1
+        _agsbx_json_escape_into "$wg_psk" e_wpsk || return 1
         settings="${settings},\"preSharedKey\":\"${e_wpsk}\""
       fi
       settings="${settings}}]}"
@@ -1664,13 +1664,13 @@ agsbx_sec_render_xray_outbounds() {
         ;;
       ss)
         proto='shadowsocks'
-        e_method=$(agsbx_json_escape_str "$method") || return 1
+        _agsbx_json_escape_into "$method" e_method || return 1
         settings="{\"servers\":[{\"address\":\"${e_srv}\",\"port\":${port},\"method\":\"${e_method}\",\"password\":\"${e_pass}\"}]}"
         ;;
       vless)
         proto='vless'
-        e_uuid=$(agsbx_json_escape_str "$uuid") || return 1
-        e_flow=$(agsbx_json_escape_str "$flow") || return 1
+        _agsbx_json_escape_into "$uuid" e_uuid || return 1
+        _agsbx_json_escape_into "$flow" e_flow || return 1
         settings="{\"vnext\":[{\"address\":\"${e_srv}\",\"port\":${port},\"users\":[{\"id\":\"${e_uuid}\",\"encryption\":\"none\",\"flow\":\"${e_flow}\"}]}]}"
         ;;
       trojan)
@@ -1762,8 +1762,8 @@ agsbx_sec_render_singbox_inbounds() {
       _agsbx_kv_get_into SEC_SBI_BR "${g}.port" b_port || return 3
       _agsbx_kv_get_into SEC_SBI_BR "${g}.user" b_user || return 3
       _agsbx_kv_get_into SEC_SBI_BR "${g}.pass" b_pass || return 3
-      e_u=$(agsbx_json_escape_str "$b_user") || return 1
-      e_p=$(agsbx_json_escape_str "$b_pass") || return 1
+      _agsbx_json_escape_into "$b_user" e_u || return 1
+      _agsbx_json_escape_into "$b_pass" e_p || return 1
       out="${out}${out:+,
 }    {\"type\":\"socks\",\"tag\":\"secondary-bridge-${g}\",\"listen\":\"127.0.0.1\",\"listen_port\":${b_port},\"users\":[{\"username\":\"${e_u}\",\"password\":\"${e_p}\"}]}"
     fi
@@ -1776,8 +1776,8 @@ agsbx_sec_render_singbox_inbounds() {
       _agsbx_kv_get_into SEC_SBI_NV 'port' n_port || return 3
       _agsbx_kv_get_into SEC_SBI_NV 'user' n_user || return 3
       _agsbx_kv_get_into SEC_SBI_NV 'pass' n_pass || return 3
-      e_u=$(agsbx_json_escape_str "$n_user") || return 1
-      e_p=$(agsbx_json_escape_str "$n_pass") || return 1
+      _agsbx_json_escape_into "$n_user" e_u || return 1
+      _agsbx_json_escape_into "$n_pass" e_p || return 1
       out="${out}${out:+,
 }    {\"type\":\"http\",\"tag\":\"naive-secondary-in\",\"listen\":\"127.0.0.1\",\"listen_port\":${n_port},\"users\":[{\"username\":\"${e_u}\",\"password\":\"${e_p}\"}]}"
     fi
@@ -1804,23 +1804,23 @@ _agsbx_sec_render_singbox_tls() {
   _agsbx_kv_get_into "$ns" 'pin_sha256' pin || pin=''
 
   [ -n "$sni" ] || sni="$server"
-  e_sni=$(agsbx_json_escape_str "$sni") || return 1
+  _agsbx_json_escape_into "$sni" e_sni || return 1
   fields="\"enabled\":true,\"server_name\":\"${e_sni}\",\"insecure\":${insecure}"
   if [ -n "$alpn" ]; then
     fields="${fields},\"alpn\":$(_agsbx_sec_json_csv_array "$alpn")"
   fi
   if [ -n "$fp" ] && [ "$scheme" != 'hysteria2' ]; then
-    e_fp=$(agsbx_json_escape_str "$fp") || return 1
+    _agsbx_json_escape_into "$fp" e_fp || return 1
     fields="${fields},\"utls\":{\"enabled\":true,\"fingerprint\":\"${e_fp}\"}"
   fi
   if [ "$security" = 'reality' ]; then
-    e_pbk=$(agsbx_json_escape_str "$pbk") || return 1
-    e_sid=$(agsbx_json_escape_str "$sid") || return 1
+    _agsbx_json_escape_into "$pbk" e_pbk || return 1
+    _agsbx_json_escape_into "$sid" e_sid || return 1
     fields="${fields},\"reality\":{\"enabled\":true,\"public_key\":\"${e_pbk}\",\"short_id\":\"${e_sid}\"}"
   fi
   if [ -n "$pin" ]; then
     pin_b64=$(_agsbx_sec_hex_sha256_to_b64 "$pin") || return 1
-    e_pin=$(agsbx_json_escape_str "$pin_b64") || return 1
+    _agsbx_json_escape_into "$pin_b64" e_pin || return 1
     fields="${fields},\"certificate_sha256\":[\"${e_pin}\"]"
   fi
   printf '{%s}' "$fields"
@@ -1868,7 +1868,7 @@ agsbx_sec_render_singbox_outbounds() {
   [ -f "${state_dir}/index.kv" ] || return 0
   agsbx_kv_load "${state_dir}/index.kv" SEC_SBO_IDX 'secondary_index' 1 || return 3
   _agsbx_kv_get_into SEC_SBO_IDX 'groups' groups || return 0
-  e_strat=$(agsbx_json_escape_str "$strat") || return 1
+  _agsbx_json_escape_into "$strat" e_strat || return 1
 
   for g in $groups; do
     _agsbx_kv_get_into SEC_SBO_IDX "${g}.scheme" scheme || scheme=''
@@ -1904,9 +1904,9 @@ agsbx_sec_render_singbox_outbounds() {
     _agsbx_kv_get_into SEC_SBO_G 'obfs_pass' obfs_pass || obfs_pass=''
     _agsbx_kv_get_into SEC_SBO_G 'network' net_mode || net_mode='tcp_udp'
 
-    e_srv=$(agsbx_json_escape_str "$server") || return 1
-    e_u=$(agsbx_json_escape_str "$user") || return 1
-    e_p=$(agsbx_json_escape_str "$pass") || return 1
+    _agsbx_json_escape_into "$server" e_srv || return 1
+    _agsbx_json_escape_into "$user" e_u || return 1
+    _agsbx_json_escape_into "$pass" e_p || return 1
 
     case "$scheme" in
       socks5)    sb_type='socks' ;;
@@ -1924,17 +1924,17 @@ agsbx_sec_render_singbox_outbounds() {
         [ "$has_auth" = 'yes' ] && fields="${fields},\"username\":\"${e_u}\",\"password\":\"${e_p}\""
         ;;
       ss)
-        e_m=$(agsbx_json_escape_str "$method") || return 1
+        _agsbx_json_escape_into "$method" e_m || return 1
         fields="${fields},\"method\":\"${e_m}\",\"password\":\"${e_p}\""
         if [ "$uot" = 'on' ]; then
           fields="${fields},\"udp_over_tcp\":{\"enabled\":true,\"version\":2}"
         fi
         ;;
       vless)
-        e_uuid=$(agsbx_json_escape_str "$uuid") || return 1
+        _agsbx_json_escape_into "$uuid" e_uuid || return 1
         fields="${fields},\"uuid\":\"${e_uuid}\""
         if [ -n "$flow" ]; then
-          e_flow=$(agsbx_json_escape_str "$flow") || return 1
+          _agsbx_json_escape_into "$flow" e_flow || return 1
           fields="${fields},\"flow\":\"${e_flow}\""
         fi
         ;;
@@ -1948,7 +1948,7 @@ agsbx_sec_render_singbox_outbounds() {
           fields="${fields},\"password\":\"${e_p}\""
         fi
         if [ "$obfs" = 'salamander' ]; then
-          e_obfs=$(agsbx_json_escape_str "$obfs_pass") || return 1
+          _agsbx_json_escape_into "$obfs_pass" e_obfs || return 1
           fields="${fields},\"obfs\":{\"type\":\"salamander\",\"password\":\"${e_obfs}\"}"
         fi
         ;;
@@ -1964,16 +1964,16 @@ agsbx_sec_render_singbox_outbounds() {
     case "$transport" in
       tcp|raw) ;;
       ws)
-        e_path=$(agsbx_json_escape_str "$path") || return 1
+        _agsbx_json_escape_into "$path" e_path || return 1
         tr_json="\"type\":\"ws\",\"path\":\"${e_path}\""
         if [ -n "$host" ]; then
-          e_host=$(agsbx_json_escape_str "$host") || return 1
+          _agsbx_json_escape_into "$host" e_host || return 1
           tr_json="${tr_json},\"headers\":{\"Host\":\"${e_host}\"}"
         fi
         fields="${fields},\"transport\":{${tr_json}}"
         ;;
       grpc)
-        e_svc=$(agsbx_json_escape_str "$svc") || return 1
+        _agsbx_json_escape_into "$svc" e_svc || return 1
         fields="${fields},\"transport\":{\"type\":\"grpc\",\"service_name\":\"${e_svc}\"}"
         ;;
     esac
@@ -2002,7 +2002,7 @@ agsbx_sec_render_singbox_endpoints() {
   [ -f "${state_dir}/index.kv" ] || return 0
   agsbx_kv_load "${state_dir}/index.kv" SEC_SBE_IDX 'secondary_index' 1 || return 3
   _agsbx_kv_get_into SEC_SBE_IDX 'groups' groups || return 0
-  e_strat=$(agsbx_json_escape_str "$strat") || return 1
+  _agsbx_json_escape_into "$strat" e_strat || return 1
 
   for g in $groups; do
     _agsbx_kv_get_into SEC_SBE_IDX "${g}.scheme" scheme || scheme=''
@@ -2031,12 +2031,12 @@ agsbx_sec_render_singbox_endpoints() {
     _agsbx_kv_get_into SEC_SBE_G 'wg_allowed' wg_all || wg_all='0.0.0.0/0,::/0'
     _agsbx_kv_get_into SEC_SBE_G 'wg_keepalive' wg_ka || wg_ka='0'
 
-    e_srv=$(agsbx_json_escape_str "$server") || return 1
-    e_priv=$(agsbx_json_escape_str "$wg_priv") || return 1
-    e_pub=$(agsbx_json_escape_str "$wg_pub") || return 1
+    _agsbx_json_escape_into "$server" e_srv || return 1
+    _agsbx_json_escape_into "$wg_priv" e_priv || return 1
+    _agsbx_json_escape_into "$wg_pub" e_pub || return 1
     peer="\"address\":\"${e_srv}\",\"port\":${port},\"public_key\":\"${e_pub}\",\"allowed_ips\":$(_agsbx_sec_json_csv_array "$wg_all"),\"persistent_keepalive_interval\":${wg_ka},\"reserved\":[${wg_res}]"
     if [ -n "$wg_psk" ]; then
-      e_psk=$(agsbx_json_escape_str "$wg_psk") || return 1
+      _agsbx_json_escape_into "$wg_psk" e_psk || return 1
       peer="${peer},\"pre_shared_key\":\"${e_psk}\""
     fi
     res_frag=''
@@ -2062,7 +2062,7 @@ agsbx_sec_render_singbox_rules() {
   [ -f "${state_dir}/index.kv" ] || return 0
   agsbx_kv_load "${state_dir}/index.kv" SEC_SBR_IDX 'secondary_index' 1 || return 3
   _agsbx_kv_get_into SEC_SBR_IDX 'groups' groups || return 0
-  e_strat=$(agsbx_json_escape_str "$strat") || return 1
+  _agsbx_json_escape_into "$strat" e_strat || return 1
 
   for g in $groups; do
     _agsbx_kv_get_into SEC_SBR_IDX "${g}.singbox_backend" sb_be || sb_be='none'
@@ -2148,11 +2148,11 @@ agsbx_sec_render_mita_egress() {
       _agsbx_kv_get_into SEC_ME_G 'password' pass || pass=''
     fi
 
-    e_host=$(agsbx_json_escape_str "$host") || return 1
+    _agsbx_json_escape_into "$host" e_host || return 1
     auth=''
     if [ -n "$user" ]; then
-      e_u=$(agsbx_json_escape_str "$user") || return 1
-      e_p=$(agsbx_json_escape_str "$pass") || return 1
+      _agsbx_json_escape_into "$user" e_u || return 1
+      _agsbx_json_escape_into "$pass" e_p || return 1
       auth=",\"socks5Authentication\":{\"user\":\"${e_u}\",\"password\":\"${e_p}\"}"
     fi
     printf '{"proxies":[{"name":"secondary-out-%s","protocol":"SOCKS5_PROXY_PROTOCOL","host":"%s","port":%s%s}],"rules":[{"ipRanges":["*"],"domainNames":["*"],"action":"PROXY","proxyNames":["secondary-out-%s"]}]}' \

@@ -210,27 +210,19 @@ EOF
   agsbx_core_xray_render "$cfg_out" "$sec_dir" '' '' "$mock_xr"
   [ -f "$cfg_out" ]
 
-  # Verify rendered JSON fields via src/lib/json.sh
-  run agsbx_json_get_str "$cfg_out" '/inbounds/0/tag'
-  [ "$output" = 'reality-vision' ]
-  run agsbx_json_get_str "$cfg_out" '/inbounds/0/listen'
-  [ "$output" = '0.0.0.0' ]
-  run agsbx_json_get_scalar "$cfg_out" '/inbounds/0/port'
-  [ "$output" = '443' ]
-  run agsbx_json_get_str "$cfg_out" '/inbounds/0/settings/clients/0/id'
-  [ "$output" = "$uuid" ]
-  run agsbx_json_get_str "$cfg_out" '/inbounds/0/settings/clients/0/flow'
-  [ "$output" = 'xtls-rprx-vision' ]
-  run agsbx_json_get_str "$cfg_out" '/inbounds/0/settings/decryption'
-  [ "$output" = 'mlkem768x25519plus.native.600s.PQ_MLKEM_SERVER_DEC_KEY' ]
-  run agsbx_json_get_str "$cfg_out" '/inbounds/0/streamSettings/realitySettings/dest'
-  [ "$output" = 'www.microsoft.com:443' ]
-  run agsbx_json_get_str "$cfg_out" '/inbounds/0/streamSettings/realitySettings/privateKey'
-  [ "$output" = "$priv" ]
-  run agsbx_json_get_str "$cfg_out" '/inbounds/0/streamSettings/realitySettings/shortIds/0'
-  [ "$output" = "$sid" ]
-  run agsbx_json_get_str "$cfg_out" '/outbounds/0/settings/domainStrategy'
-  [ "$output" = 'ForceIPv4' ]
+  # Verify rendered JSON fields via single-pass agsbx_json_flatten (preserves all 10 field assertions)
+  local cfg_flat=''
+  cfg_flat=$(agsbx_json_flatten "$cfg_out")
+  printf '%s\n' "$cfg_flat" | grep -Fxq $'/inbounds/0/tag\tstring\treality-vision'
+  printf '%s\n' "$cfg_flat" | grep -Fxq $'/inbounds/0/listen\tstring\t0.0.0.0'
+  printf '%s\n' "$cfg_flat" | grep -Fxq $'/inbounds/0/port\tnumber\t443'
+  printf '%s\n' "$cfg_flat" | grep -Fxq $'/inbounds/0/settings/clients/0/id\tstring\t'"${uuid}"
+  printf '%s\n' "$cfg_flat" | grep -Fxq $'/inbounds/0/settings/clients/0/flow\tstring\txtls-rprx-vision'
+  printf '%s\n' "$cfg_flat" | grep -Fxq $'/inbounds/0/settings/decryption\tstring\tmlkem768x25519plus.native.600s.PQ_MLKEM_SERVER_DEC_KEY'
+  printf '%s\n' "$cfg_flat" | grep -Fxq $'/inbounds/0/streamSettings/realitySettings/dest\tstring\twww.microsoft.com:443'
+  printf '%s\n' "$cfg_flat" | grep -Fxq $'/inbounds/0/streamSettings/realitySettings/privateKey\tstring\t'"${priv}"
+  printf '%s\n' "$cfg_flat" | grep -Fxq $'/inbounds/0/streamSettings/realitySettings/shortIds/0\tstring\t'"${sid}"
+  printf '%s\n' "$cfg_flat" | grep -Fxq $'/outbounds/0/settings/domainStrategy\tstring\tForceIPv4'
 
   # Official offline validate passes & leaks ZERO env secrets to xray subprocess
   export agk='secret-argo-must-not-leak'

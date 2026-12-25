@@ -114,7 +114,7 @@ agsbx_enc_b64_str() {
 
 # Raw Base64URL encoder without padding (reads stdin)
 agsbx_enc_b64url_raw() {
-  agsbx_enc_b64_raw | LC_ALL=C tr '/+' '_-' | LC_ALL=C tr -d '='
+  base64 | LC_ALL=C tr '/+' '_-' | LC_ALL=C tr -d '=\r\n'
 }
 
 _agsbx_probe_base64_dec_flag() {
@@ -147,10 +147,17 @@ agsbx_dec_b64_raw() {
   printf '%s' "$cleaned" | base64 "$_AGSBX_BASE64_DEC_FLAG"
 }
 
-# Portable RFC 3986 percent-encoder (stdin avoids argv leak & -v escape; mawk/gawk/BusyBox safe)
-agsbx_enc_uri_component() {
-  local raw="${1:-}"
-  printf '%sx' "$raw" | LC_ALL=C awk '
+# Portable RFC 3986 percent-encoder with zero-fork fast path (mawk/gawk/BusyBox safe)
+_agsbx_enc_uri_component_into() {
+  local LC_ALL=C
+  local _eu_raw="${1:-}"
+  local _eu_re='^[A-Za-z0-9_.~-]*$'
+  local _eu_out=''
+  if [[ "$_eu_raw" =~ $_eu_re ]]; then
+    printf -v "$2" '%s' "$_eu_raw"
+    return 0
+  fi
+  _eu_out=$(printf '%sx' "$_eu_raw" | LC_ALL=C awk '
     BEGIN {
       for (i = 1; i < 256; i++) {
         ord[sprintf("%c", i)] = i
@@ -172,14 +179,29 @@ agsbx_enc_uri_component() {
           out = out sprintf("%%%02X", ord[c])
         }
       }
-      printf "%s", out
+      printf "%sx", out
     }
-  '
+  ') || return 1
+  printf -v "$2" '%s' "${_eu_out%x}"
+  return 0
+}
+
+agsbx_enc_uri_component() {
+  local _eu_val=''
+  _agsbx_enc_uri_component_into "${1:-}" _eu_val || return 1
+  printf '%s' "$_eu_val"
 }
 
 # Portable RFC 3986 percent-decoder (rejects malformed %XX and %00 NUL; mawk/gawk/BusyBox safe)
 agsbx_dec_uri_component() {
   local raw="${1:-}"
+  case "$raw" in
+    *%*) ;;
+    *)
+      printf '%s' "$raw"
+      return 0
+      ;;
+  esac
   printf '%sx' "$raw" | LC_ALL=C awk '
     BEGIN {
       hex_l = "0123456789abcdef"
@@ -221,11 +243,15 @@ agsbx_dec_uri_component() {
 
 # Lossless Base64 / Base64URL decoder (reads $1 when given, else stdin; auto-pads '=' and normalizes -/_ -> +/)
 agsbx_dec_b64_compat() {
-  local raw='' cleaned='' rem=0
+  local LC_ALL=C
+  local cleaned='' rem=0
   local re='^[A-Za-z0-9+/]*={0,2}$'
   _agsbx_probe_base64_dec_flag || return 1
   if [ "$#" -ge 1 ]; then
-    cleaned=$(printf '%s' "${1:-}" | LC_ALL=C tr -d ' \t\r\n' | LC_ALL=C tr '_-' '/+') || return 1
+    cleaned="${1:-}"
+    cleaned="${cleaned//[ $'\t'$'\r'$'\n']/}"
+    cleaned="${cleaned//_/\/}"
+    cleaned="${cleaned//-/+}"
   else
     cleaned=$(LC_ALL=C tr -d ' \t\r\n' | LC_ALL=C tr '_-' '/+') || return 1
   fi

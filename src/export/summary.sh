@@ -51,7 +51,7 @@ agsbx_summary_print_redacted() {
     tuning_st='present'
   fi
 
-  printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261221.2)}" "$takeover_st" "$op_label"
+  printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261225.8)}" "$takeover_st" "$op_label"
   printf 'Host: os=%s arch=%s init=%s  |  App: %s (%s)  |  Sys-Tuning: %s\n' \
     "$os_name" "$arch" "$init_be" "$app_st" "${AGSBX_ACTIVE_RELEASE_ID:-source_tree}" "$tuning_st"
 

@@ -49,15 +49,11 @@ agsbx_cert_fingerprint_sha256() {
   command -v openssl >/dev/null 2>&1 || return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
 
   raw=$(agsbx_http_run_clean_env openssl x509 -in "$cert_pem" -noout -fingerprint -sha256 2>/dev/null) || return 1
-  hex=$(printf '%s\n' "$raw" | LC_ALL=C awk '
-    {
-      sub(/\r$/, "")
-      sub(/^.*=/, "")
-      gsub(/:/, "")
-      print tolower($0)
-      exit
-    }
-  ')
+  raw="${raw%%$'\n'*}"
+  raw="${raw%$'\r'}"
+  raw="${raw##*=}"
+  raw="${raw//:/}"
+  _agsbx_to_lower_into "$raw" hex
   if [[ "$hex" =~ $re_sha ]]; then
     printf '%s\n' "$hex"
     return 0
@@ -199,8 +195,8 @@ agsbx_cert_verify_keypair() {
     || [ ! -s "$tmp_kpub" ]; then
     rc=1
   else
-    c_sha=$(agsbx_fs_sha256_file "$tmp_cpub") || rc=1
-    k_sha=$(agsbx_fs_sha256_file "$tmp_kpub") || rc=1
+    _agsbx_fs_sha256_file_into "$tmp_cpub" c_sha || rc=1
+    _agsbx_fs_sha256_file_into "$tmp_kpub" k_sha || rc=1
     if [ "$rc" -eq 0 ]; then
       [ -n "$c_sha" ] && [ "$c_sha" = "$k_sha" ] || rc=1
     fi
@@ -289,8 +285,10 @@ agsbx_cert_validate_bundle() {
     fi
   fi
 
-  cert_sz=$(LC_ALL=C wc -c < "$cert_pem" 2>/dev/null | LC_ALL=C tr -d ' \t\r\n') || cert_sz='0'
-  key_sz=$(LC_ALL=C wc -c < "$key_pem" 2>/dev/null | LC_ALL=C tr -d ' \t\r\n') || key_sz='0'
+  cert_sz=$(LC_ALL=C wc -c < "$cert_pem" 2>/dev/null) || cert_sz='0'
+  key_sz=$(LC_ALL=C wc -c < "$key_pem" 2>/dev/null) || key_sz='0'
+  cert_sz="${cert_sz//[[:space:]]/}"
+  key_sz="${key_sz//[[:space:]]/}"
   if ! [[ "$cert_sz" =~ $re_int ]] || ! [[ "$key_sz" =~ $re_int ]] \
     || [ "$cert_sz" -le 0 ] || [ "$key_sz" -le 0 ] \
     || [ "$cert_sz" -gt "${AGSBX_CERT_MAX_BYTES:-1048576}" ] \
@@ -323,8 +321,8 @@ agsbx_cert_validate_bundle() {
     agsbx_log_err "cert L3 failed: unable to parse certificate notBefore/notAfter timestamps"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
-  nb_ymd=$(agsbx_kv_get CERT_VAL_DATES 'not_before_ymd' 2>/dev/null) || nb_ymd=''
-  na_ymd=$(agsbx_kv_get CERT_VAL_DATES 'not_after_ymd' 2>/dev/null) || na_ymd=''
+  _agsbx_kv_get_into CERT_VAL_DATES 'not_before_ymd' nb_ymd || nb_ymd=''
+  _agsbx_kv_get_into CERT_VAL_DATES 'not_after_ymd' na_ymd || na_ymd=''
   now_ymd=$(LC_ALL=C date -u '+%Y%m%d%H%M%S' 2>/dev/null) || now_ymd=''
   if [ -z "$nb_ymd" ] || [ -z "$na_ymd" ] || [ -z "$now_ymd" ]; then
     agsbx_log_err "cert L3 failed: clock/date parse unavailable"
@@ -358,7 +356,7 @@ agsbx_cert_validate_bundle() {
           agsbx_log_err "cert L4 failed: invalid wildcard identifier '${ident}'"
           return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
         fi
-        base_dom=$(agsbx_normalize_domain "$base_dom")
+        _agsbx_normalize_domain_into "$base_dom" base_dom
         if ! printf '%s\n' "$san_out" | grep -Fqx -- "*.${base_dom}"; then
           agsbx_log_err "cert L4 failed: certificate SAN does not contain wildcard '*.${base_dom}'"
           return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
@@ -378,7 +376,7 @@ agsbx_cert_validate_bundle() {
               ;;
           esac
         elif agsbx_valid_domain "$ident"; then
-          ident=$(agsbx_normalize_domain "$ident")
+          _agsbx_normalize_domain_into "$ident" ident
           check_out=$(agsbx_http_run_clean_env openssl x509 -checkhost "$ident" -noout -in "$cert_pem" 2>/dev/null) || {
             agsbx_log_err "cert L4 failed: openssl -checkhost rejected '${ident}'"
             return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"

@@ -184,7 +184,7 @@ _agsbx_tui_print_header() {
 
   _agsbx_tui_clear_screen
   printf '%s%s%s\n' "$c_g" '   ___   _                      __          ' "$c_0"
-  printf '%s%s%s  %s\n' "$c_g" '  / _ | (_)____ ___  ___  ___  / /  __ __   ' "$c_0" "${AGSBX_VERSION:-v2.0.0 (261225.7)}"
+  printf '%s%s%s  %s\n' "$c_g" '  / _ | (_)____ ___  ___  ___  / /  __ __   ' "$c_0" "${AGSBX_VERSION:-v2.0.0 (261225.8)}"
   printf '%s%s%s  [%s]\n' "$c_g" ' / __ |/ / __/ _ `/ / _ \(_-< / _ \ \ \ /   ' "$c_0" "$badge"
   printf '%s%s%s\n' "$c_g" '/_/ |_/_/_/  \_, /  \___/___//_.__//_\_\    ' "$c_0"
   printf '%s%s%s\n' "$c_g" '            /___/                           ' "$c_0"
@@ -227,7 +227,7 @@ _agsbx_tui_capture_tokens() {
 
   if [ -f "${AGSBX_FILE_APP_CURRENT:-}" ] && [ ! -L "${AGSBX_FILE_APP_CURRENT:-}" ]; then
     if agsbx_kv_load "${AGSBX_FILE_APP_CURRENT}" TUI_APP_CUR 'app_current' 1 2>/dev/null; then
-      rel_val=$(agsbx_kv_get TUI_APP_CUR 'release_id' 2>/dev/null) || rel_val='unknown'
+      _agsbx_kv_get_into TUI_APP_CUR 'release_id' rel_val || rel_val='unknown'
     else
       rel_val='corrupt'
     fi
@@ -235,7 +235,7 @@ _agsbx_tui_capture_tokens() {
 
   agsbx_install_json_read TUI_INST_CUR >/dev/null 2>&1 || inst_rc=$?
   if [ "$inst_rc" -eq 0 ]; then
-    tx_val=$(agsbx_kv_get TUI_INST_CUR 'last_tx_id' 2>/dev/null) || tx_val='unknown'
+    _agsbx_kv_get_into TUI_INST_CUR 'last_tx_id' tx_val || tx_val='unknown'
   elif [ "$inst_rc" -eq 1 ]; then
     tx_val='none'
   else
@@ -293,45 +293,45 @@ _agsbx_tui_preload_committed_draft() {
         p_val=$(agsbx_kv_get TUI_PRE_PORTS "port.${p}" 2>/dev/null) || p_val=''
         [ -n "$p_val" ] && agsbx_opt_set "$p" "$p_val"
       done
-      r_mieru=$(agsbx_kv_get TUI_PRE_PORTS 'range.mieru' 2>/dev/null) || r_mieru=''
+      _agsbx_kv_get_into TUI_PRE_PORTS 'range.mieru' r_mieru || r_mieru=''
       if [ -n "$r_mieru" ]; then
         agsbx_opt_set 'mierurange' "$r_mieru"
       else
-        p_val=$(agsbx_kv_get TUI_PRE_PORTS 'port.mieru' 2>/dev/null) || p_val=''
+        _agsbx_kv_get_into TUI_PRE_PORTS 'port.mieru' p_val || p_val=''
         [ -n "$p_val" ] && agsbx_opt_set 'mierupt' "$p_val"
       fi
-      sub_pt=$(agsbx_kv_get TUI_PRE_PORTS 'port.sub_proxy' 2>/dev/null) || sub_pt=''
+      _agsbx_kv_get_into TUI_PRE_PORTS 'port.sub_proxy' sub_pt || sub_pt=''
     fi
   fi
 
   if [ -f "${AGSBX_FILE_STATE_DEPLOY:-}" ] && [ ! -L "${AGSBX_FILE_STATE_DEPLOY:-}" ]; then
     if agsbx_kv_load "${AGSBX_FILE_STATE_DEPLOY}" TUI_PRE_DEP 'deployment' 1 2>/dev/null; then
-      d_protos=$(agsbx_kv_get TUI_PRE_DEP 'protocols' 2>/dev/null) || d_protos=''
-      d_cores=$(agsbx_kv_get TUI_PRE_DEP 'cores' 2>/dev/null) || d_cores=''
-      d_name=$(agsbx_kv_get TUI_PRE_DEP 'node_name' 2>/dev/null) || d_name=''
-      d_ipv_act=$(agsbx_kv_get TUI_PRE_DEP 'ipv.action' 2>/dev/null) || d_ipv_act='keep'
-      d_ipv_val=$(agsbx_kv_get TUI_PRE_DEP 'ipv.value' 2>/dev/null) || d_ipv_val=''
-      d_show=$(agsbx_kv_get TUI_PRE_DEP 'showlinks' 2>/dev/null) || d_show=''
-      d_tune=$(agsbx_kv_get TUI_PRE_DEP 'systune' 2>/dev/null) || d_tune=''
-      d_hop_s=$(agsbx_kv_get TUI_PRE_DEP 'hop_shypt' 2>/dev/null) || d_hop_s=''
-      d_hop_x=$(agsbx_kv_get TUI_PRE_DEP 'hop_xhypt' 2>/dev/null) || d_hop_x=''
-      d_cdn=$(agsbx_kv_get TUI_PRE_DEP 'cdn_domain' 2>/dev/null) || d_cdn=''
-      d_warp=$(agsbx_kv_get TUI_PRE_DEP 'warp_rule' 2>/dev/null) || d_warp=''
-      d_sub=$(agsbx_kv_get TUI_PRE_DEP 'sub_enabled' 2>/dev/null) || d_sub='no'
-      d_argo_m=$(agsbx_kv_get TUI_PRE_DEP 'argo_mode' 2>/dev/null) || d_argo_m=''
-      d_argo_t=$(agsbx_kv_get TUI_PRE_DEP 'argo_target' 2>/dev/null) || d_argo_t=''
-      d_argo_d=$(agsbx_kv_get TUI_PRE_DEP 'argo_domain' 2>/dev/null) || d_argo_d=''
-      d_naive_d=$(agsbx_kv_get TUI_PRE_DEP 'naive_domain' 2>/dev/null) || d_naive_d=''
-      d_naive_s=$(agsbx_kv_get TUI_PRE_DEP 'naive_site' 2>/dev/null) || d_naive_s=''
-      d_xdns_d=$(agsbx_kv_get TUI_PRE_DEP 'xdns_domain' 2>/dev/null) || d_xdns_d=''
-      d_xdns_r=$(agsbx_kv_get TUI_PRE_DEP 'xdns_resolver' 2>/dev/null) || d_xdns_r=''
-      d_xdrv_s=$(agsbx_kv_get TUI_PRE_DEP 'xdrive_service' 2>/dev/null) || d_xdrv_s=''
-      d_xdrv_f=$(agsbx_kv_get TUI_PRE_DEP 'xdrive_folder' 2>/dev/null) || d_xdrv_f=''
-      d_xdrv_a=$(agsbx_kv_get TUI_PRE_DEP 'xdrive_authfile' 2>/dev/null) || d_xdrv_a=''
-      d_xdrv_c=$(agsbx_kv_get TUI_PRE_DEP 'xdrive_client_folder' 2>/dev/null) || d_xdrv_c=''
-      d_xhy_cc=$(agsbx_kv_get TUI_PRE_DEP 'xhy_cc' 2>/dev/null) || d_xhy_cc=''
-      d_xhy_up=$(agsbx_kv_get TUI_PRE_DEP 'xhy_up' 2>/dev/null) || d_xhy_up=''
-      d_xhy_dn=$(agsbx_kv_get TUI_PRE_DEP 'xhy_down' 2>/dev/null) || d_xhy_dn=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'protocols' d_protos || d_protos=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'cores' d_cores || d_cores=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'node_name' d_name || d_name=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'ipv.action' d_ipv_act || d_ipv_act='keep'
+      _agsbx_kv_get_into TUI_PRE_DEP 'ipv.value' d_ipv_val || d_ipv_val=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'showlinks' d_show || d_show=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'systune' d_tune || d_tune=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'hop_shypt' d_hop_s || d_hop_s=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'hop_xhypt' d_hop_x || d_hop_x=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'cdn_domain' d_cdn || d_cdn=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'warp_rule' d_warp || d_warp=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'sub_enabled' d_sub || d_sub='no'
+      _agsbx_kv_get_into TUI_PRE_DEP 'argo_mode' d_argo_m || d_argo_m=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'argo_target' d_argo_t || d_argo_t=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'argo_domain' d_argo_d || d_argo_d=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'naive_domain' d_naive_d || d_naive_d=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'naive_site' d_naive_s || d_naive_s=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'xdns_domain' d_xdns_d || d_xdns_d=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'xdns_resolver' d_xdns_r || d_xdns_r=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'xdrive_service' d_xdrv_s || d_xdrv_s=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'xdrive_folder' d_xdrv_f || d_xdrv_f=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'xdrive_authfile' d_xdrv_a || d_xdrv_a=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'xdrive_client_folder' d_xdrv_c || d_xdrv_c=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'xhy_cc' d_xhy_cc || d_xhy_cc=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'xhy_up' d_xhy_up || d_xhy_up=''
+      _agsbx_kv_get_into TUI_PRE_DEP 'xhy_down' d_xhy_dn || d_xhy_dn=''
 
       _AGSBX_TUI_PREV_PROTOS="$d_protos"
       _AGSBX_TUI_PREV_CORES="$d_cores"
@@ -411,12 +411,12 @@ _agsbx_tui_preload_committed_draft() {
   # Read ONLY non-secret SNI from reality-xray.kv / reality-singbox.kv (never private_key!)
   if [ -f "${AGSBX_DIR_SECRETS:-}/reality-xray.kv" ] && [ ! -L "${AGSBX_DIR_SECRETS:-}/reality-xray.kv" ]; then
     if agsbx_kv_load "${AGSBX_DIR_SECRETS}/reality-xray.kv" TUI_PRE_RE 'reality_keypair' 1 2>/dev/null; then
-      re_sni=$(agsbx_kv_get TUI_PRE_RE 'sni' 2>/dev/null) || re_sni=''
+      _agsbx_kv_get_into TUI_PRE_RE 'sni' re_sni || re_sni=''
       [ -n "$re_sni" ] && agsbx_opt_set 'reym' "$re_sni"
     fi
   elif [ -f "${AGSBX_DIR_SECRETS:-}/reality-singbox.kv" ] && [ ! -L "${AGSBX_DIR_SECRETS:-}/reality-singbox.kv" ]; then
     if agsbx_kv_load "${AGSBX_DIR_SECRETS}/reality-singbox.kv" TUI_PRE_RE 'reality_keypair' 1 2>/dev/null; then
-      re_sni=$(agsbx_kv_get TUI_PRE_RE 'sni' 2>/dev/null) || re_sni=''
+      _agsbx_kv_get_into TUI_PRE_RE 'sni' re_sni || re_sni=''
       [ -n "$re_sni" ] && agsbx_opt_set 'reym' "$re_sni"
     fi
   fi
@@ -424,8 +424,8 @@ _agsbx_tui_preload_committed_draft() {
   # Read non-secret active certificate metadata for v2.0.0 same-source/same-SNI display on rep
   if [ -f "${AGSBX_FILE_CERT_ACTIVE:-}" ] && [ ! -L "${AGSBX_FILE_CERT_ACTIVE:-}" ]; then
     if agsbx_kv_load "${AGSBX_FILE_CERT_ACTIVE}" TUI_PRE_CERT 'cert_active' 1 2>/dev/null; then
-      cert_src=$(agsbx_kv_get TUI_PRE_CERT 'source' 2>/dev/null) || cert_src=''
-      cert_sni=$(agsbx_kv_get TUI_PRE_CERT 'sni' 2>/dev/null) || cert_sni=''
+      _agsbx_kv_get_into TUI_PRE_CERT 'source' cert_src || cert_src=''
+      _agsbx_kv_get_into TUI_PRE_CERT 'sni' cert_sni || cert_sni=''
       _AGSBX_TUI_PREV_CERT_SOURCE="$cert_src"
       _AGSBX_TUI_PREV_CERT_SNI="$cert_sni"
     fi
@@ -434,11 +434,11 @@ _agsbx_tui_preload_committed_draft() {
   # Read non-secret secondary group summary (never inject unverified securlN secrets into draft!)
   if [ -f "${AGSBX_DIR_SECONDARY:-}/index.kv" ] && [ ! -L "${AGSBX_DIR_SECONDARY:-}/index.kv" ]; then
     if agsbx_kv_load "${AGSBX_DIR_SECONDARY}/index.kv" TUI_PRE_SECI 'secondary_index' 1 2>/dev/null; then
-      sec_groups=$(agsbx_kv_get TUI_PRE_SECI 'groups' 2>/dev/null) || sec_groups=''
+      _agsbx_kv_get_into TUI_PRE_SECI 'groups' sec_groups || sec_groups=''
       for sg in $sec_groups; do
         if [ -f "${AGSBX_DIR_SECONDARY}/${sg}.kv" ] && [ ! -L "${AGSBX_DIR_SECONDARY}/${sg}.kv" ]; then
           if agsbx_kv_load "${AGSBX_DIR_SECONDARY}/${sg}.kv" TUI_PRE_SECG 'secondary_group' 1 2>/dev/null; then
-            sg_protos=$(agsbx_kv_get TUI_PRE_SECG 'protos' 2>/dev/null) || sg_protos=''
+            _agsbx_kv_get_into TUI_PRE_SECG 'protos' sg_protos || sg_protos=''
             sec_sum="${sec_sum}${sec_sum:+ | }${sg}(${sg_protos:-?})"
           fi
         fi
@@ -720,12 +720,12 @@ _agsbx_tui_toggle_proto_in_draft() {
 # Render live top overview bar from already-normalized SPEC (mirrors GUI #architecture)
 _agsbx_tui_render_overview_from_spec() {
   local selected cores warp_r sub_e argo_e argo_t in_sum out_sum sec_cnt=0 idx=1 c_c c_0
-  selected=$(agsbx_kv_get SPEC 'protocols' 2>/dev/null) || selected=''
-  cores=$(agsbx_kv_get SPEC 'cores' 2>/dev/null) || cores=''
-  warp_r=$(agsbx_kv_get SPEC 'warp.rule' 2>/dev/null) || warp_r=''
-  sub_e=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_e='no'
-  argo_e=$(agsbx_kv_get SPEC 'argo.enabled' 2>/dev/null) || argo_e='no'
-  argo_t=$(agsbx_kv_get SPEC 'argo.target' 2>/dev/null) || argo_t=''
+  _agsbx_kv_get_into SPEC 'protocols' selected || selected=''
+  _agsbx_kv_get_into SPEC 'cores' cores || cores=''
+  _agsbx_kv_get_into SPEC 'warp.rule' warp_r || warp_r=''
+  _agsbx_kv_get_into SPEC 'sub.enabled' sub_e || sub_e='no'
+  _agsbx_kv_get_into SPEC 'argo.enabled' argo_e || argo_e='no'
+  _agsbx_kv_get_into SPEC 'argo.target' argo_t || argo_t=''
 
   while [ "$idx" -le 16 ]; do
     if agsbx_kv_has SPEC "secondary.b${idx}.enabled"; then
@@ -761,12 +761,12 @@ _agsbx_tui_explain_core_reasons() {
   local p rc_core xr_p='' sb_p='' cd_p='' mi_p=''
   local sub_tls='' sb_extra=''
 
-  selected=$(agsbx_kv_get SPEC 'protocols' 2>/dev/null) || selected=''
-  cores=$(agsbx_kv_get SPEC 'cores' 2>/dev/null) || cores=''
-  sub_e=$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null) || sub_e='no'
-  argo_e=$(agsbx_kv_get SPEC 'argo.enabled' 2>/dev/null) || argo_e='no'
-  argo_t=$(agsbx_kv_get SPEC 'argo.target' 2>/dev/null) || argo_t=''
-  argo_m=$(agsbx_kv_get SPEC 'argo.mode' 2>/dev/null) || argo_m='temporary'
+  _agsbx_kv_get_into SPEC 'protocols' selected || selected=''
+  _agsbx_kv_get_into SPEC 'cores' cores || cores=''
+  _agsbx_kv_get_into SPEC 'sub.enabled' sub_e || sub_e='no'
+  _agsbx_kv_get_into SPEC 'argo.enabled' argo_e || argo_e='no'
+  _agsbx_kv_get_into SPEC 'argo.target' argo_t || argo_t=''
+  _agsbx_kv_get_into SPEC 'argo.mode' argo_m || argo_m='temporary'
 
   [ -n "$cores" ] || return 0
   for p in $selected; do
@@ -815,8 +815,8 @@ _agsbx_tui_render_change_diff() {
   [ "$op" = 'rep' ] || return 0
   [ -n "$_AGSBX_TUI_PREV_PROTOS" ] || [ -n "$_AGSBX_TUI_PREV_CORES" ] || return 0
 
-  next_p=$(agsbx_kv_get SPEC 'protocols' 2>/dev/null) || next_p=''
-  next_c=$(agsbx_kv_get SPEC 'cores' 2>/dev/null) || next_c=''
+  _agsbx_kv_get_into SPEC 'protocols' next_p || next_p=''
+  _agsbx_kv_get_into SPEC 'cores' next_c || next_c=''
 
   for item in $next_p; do
     case " ${_AGSBX_TUI_PREV_PROTOS} " in
@@ -1422,7 +1422,7 @@ _agsbx_tui_wb_outbound() {
         ;;
       CHAR:2)
         agsbx_spec_normalize "$op" >/dev/null 2>&1 || true
-        selected=$(agsbx_kv_get SPEC 'protocols' 2>/dev/null) || selected=''
+        _agsbx_kv_get_into SPEC 'protocols' selected || selected=''
         warp_cur=$(agsbx_opt_get 'warp' 2>/dev/null) || warp_cur=''
         printf '\n本次已選入站可分配清單：\n'
         if [ -z "$selected" ]; then
@@ -2088,7 +2088,7 @@ _agsbx_tui_print_committed_params_redacted() {
       p_val=$(agsbx_kv_get TUI_EFF_PORTS "port.${p}" 2>/dev/null) || p_val=''
       [ -n "$p_val" ] && printf ' %s=%s' "$p" "$p_val"
     done
-    p_val=$(agsbx_kv_get TUI_EFF_PORTS 'range.mieru' 2>/dev/null) || p_val=''
+    _agsbx_kv_get_into TUI_EFF_PORTS 'range.mieru' p_val || p_val=''
     [ -n "$p_val" ] && printf ' mierurange=%s' "$p_val"
     printf '\n'
   fi
@@ -2177,8 +2177,8 @@ _agsbx_tui_read_deployed_targets() {
   fi
   if [ -f "${AGSBX_FILE_STATE_DEPLOY:-}" ] && [ ! -L "${AGSBX_FILE_STATE_DEPLOY:-}" ] \
     && agsbx_kv_load "${AGSBX_FILE_STATE_DEPLOY}" TUI_SVC_DEP 'deployment' 1 2>/dev/null; then
-    cores=$(agsbx_kv_get TUI_SVC_DEP 'cores' 2>/dev/null) || cores=''
-    sub_en=$(agsbx_kv_get TUI_SVC_DEP 'sub_enabled' 2>/dev/null) || sub_en='no'
+    _agsbx_kv_get_into TUI_SVC_DEP 'cores' cores || cores=''
+    _agsbx_kv_get_into TUI_SVC_DEP 'sub_enabled' sub_en || sub_en='no'
   fi
   [ "$own_lock" -eq 1 ] && agsbx_lock_release
   out="$cores"
@@ -2405,7 +2405,7 @@ _agsbx_tui_menu_doctor() {
         _agsbx_tui_pause
         ;;
       CHAR:4)
-        cnt=$(agsbx_kv_get TUI_DOC_FIND 'count' 2>/dev/null) || cnt='0'
+        _agsbx_kv_get_into TUI_DOC_FIND 'count' cnt || cnt='0'
         did_fix='no'
         i=1
         while [ "$i" -le "$cnt" ]; do

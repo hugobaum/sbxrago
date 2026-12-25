@@ -16,7 +16,11 @@ _AGSBX_MOD_EXPORT_CLASH_LOADED=1
 
 AGSBX_EXPORT_CLASH_NONE=10
 
-# Double-quoted YAML scalar escape (reuses JSON string escaping for safe YAML double quotes)
+# Double-quoted YAML scalar escape (reuses zero-fork JSON string escaper for safe YAML double quotes)
+_agsbx_clash_yaml_esc_into() {
+  _agsbx_json_escape_into "${1:-}" "$2"
+}
+
 _agsbx_clash_yaml_esc() {
   agsbx_json_escape_str "${1:-}"
 }
@@ -97,13 +101,13 @@ _agsbx_clash_render_proto_block() {
   local e_name='' e_srv='' e_uuid='' e_pass='' e_enc='' e_sni='' e_pub='' e_sid='' e_path='' e_host='' e_obfs='' e_hop=''
   local mita_yaml=''
 
-  exp_fmts=$(agsbx_proto_field "$proto_id" export_formats 2>/dev/null) || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  _agsbx_proto_field_into "$proto_id" export_formats exp_fmts || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   case ",${exp_fmts}," in
     *,mihomo_yaml,*|*,mihomo_yaml_no_fm,*) ;;
     *) return "${AGSBX_EXPORT_CLASH_NONE}" ;;
   esac
 
-  core=$(agsbx_proto_resolve_core "$proto_id" "$all_protos") || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  _agsbx_proto_resolve_core_into "$proto_id" "$all_protos" core || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   label="${node_name}-${proto_id}"
 
   if [ -n "$deploy_ns" ]; then
@@ -137,13 +141,13 @@ _agsbx_clash_render_proto_block() {
         return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       fi
 
-      e_name=$(_agsbx_clash_yaml_esc "$label") || return 1
-      e_srv=$(_agsbx_clash_yaml_esc "$host_addr") || return 1
-      e_uuid=$(_agsbx_clash_yaml_esc "$uuid") || return 1
-      e_enc=$(_agsbx_clash_yaml_esc "$enkey") || return 1
-      e_sni=$(_agsbx_clash_yaml_esc "$sni") || return 1
-      e_pub=$(_agsbx_clash_yaml_esc "$pub") || return 1
-      e_sid=$(_agsbx_clash_yaml_esc "$sid") || return 1
+      _agsbx_clash_yaml_esc_into "$label" e_name || return 1
+      _agsbx_clash_yaml_esc_into "$host_addr" e_srv || return 1
+      _agsbx_clash_yaml_esc_into "$uuid" e_uuid || return 1
+      _agsbx_clash_yaml_esc_into "$enkey" e_enc || return 1
+      _agsbx_clash_yaml_esc_into "$sni" e_sni || return 1
+      _agsbx_clash_yaml_esc_into "$pub" e_pub || return 1
+      _agsbx_clash_yaml_esc_into "$sid" e_sid || return 1
 
       printf -- '- name: "%s"\n' "$e_name"
       printf '  type: vless\n'
@@ -188,10 +192,10 @@ _agsbx_clash_render_proto_block() {
         _agsbx_kv_get_into SPEC 'hop.xhypt.range' hop_range || hop_range=''
       fi
 
-      e_name=$(_agsbx_clash_yaml_esc "$label") || return 1
-      e_srv=$(_agsbx_clash_yaml_esc "$host_addr") || return 1
-      e_uuid=$(_agsbx_clash_yaml_esc "$uuid") || return 1
-      e_sni=$(_agsbx_clash_yaml_esc "$cert_sni") || return 1
+      _agsbx_clash_yaml_esc_into "$label" e_name || return 1
+      _agsbx_clash_yaml_esc_into "$host_addr" e_srv || return 1
+      _agsbx_clash_yaml_esc_into "$uuid" e_uuid || return 1
+      _agsbx_clash_yaml_esc_into "$cert_sni" e_sni || return 1
 
       printf -- '- name: "%s"\n' "$e_name"
       printf '  type: hysteria2\n'
@@ -199,7 +203,7 @@ _agsbx_clash_render_proto_block() {
       printf '  port: %s\n' "$port"
       if [ -n "$hop_range" ]; then
         hop_clean="${hop_range//:/-}"
-        e_hop=$(_agsbx_clash_yaml_esc "$hop_clean") || return 1
+        _agsbx_clash_yaml_esc_into "$hop_clean" e_hop || return 1
         printf '  ports: "%s"\n' "$e_hop"
       fi
       printf '  password: "%s"\n' "$e_uuid"
@@ -241,11 +245,15 @@ _agsbx_clash_render_proto_block() {
         _agsbx_singbox_validate_hy2_obfs "$cfg_flat" "$cfg_idx" "$secrets_dir" || return $?
         if res=$(_agsbx_singbox_flat_query "$cfg_flat" "/inbounds/${cfg_idx}/obfs/type"); then
           jtype="${res%%	*}"; jval="${res#*	}"
-          [ "$jtype" = 'string' ] && eff_obfs_type=$(agsbx_json_unescape_str "$jval") || eff_obfs_type=''
+          if [ "$jtype" = 'string' ]; then
+            _agsbx_json_unescape_into "$jval" eff_obfs_type || eff_obfs_type=''
+          else
+            eff_obfs_type=''
+          fi
         fi
         if [ "$eff_obfs_type" = 'salamander' ]; then
           res=$(_agsbx_singbox_flat_query "$cfg_flat" "/inbounds/${cfg_idx}/obfs/password") || return 3
-          eff_obfs_pass=$(agsbx_json_unescape_str "${res#*	}") || return 3
+          _agsbx_json_unescape_into "${res#*	}" eff_obfs_pass || return 3
           obfs_pass="$eff_obfs_pass"
         else
           obfs_pass=''
@@ -263,10 +271,10 @@ _agsbx_clash_render_proto_block() {
         _agsbx_kv_get_into SPEC 'hop.shypt.range' hop_range || hop_range=''
       fi
 
-      e_name=$(_agsbx_clash_yaml_esc "$label") || return 1
-      e_srv=$(_agsbx_clash_yaml_esc "$host_addr") || return 1
-      e_uuid=$(_agsbx_clash_yaml_esc "$uuid") || return 1
-      e_sni=$(_agsbx_clash_yaml_esc "$cert_sni") || return 1
+      _agsbx_clash_yaml_esc_into "$label" e_name || return 1
+      _agsbx_clash_yaml_esc_into "$host_addr" e_srv || return 1
+      _agsbx_clash_yaml_esc_into "$uuid" e_uuid || return 1
+      _agsbx_clash_yaml_esc_into "$cert_sni" e_sni || return 1
 
       printf -- '- name: "%s"\n' "$e_name"
       printf '  type: hysteria2\n'
@@ -274,7 +282,7 @@ _agsbx_clash_render_proto_block() {
       printf '  port: %s\n' "$port"
       if [ -n "$hop_range" ]; then
         hop_clean="${hop_range//:/-}"
-        e_hop=$(_agsbx_clash_yaml_esc "$hop_clean") || return 1
+        _agsbx_clash_yaml_esc_into "$hop_clean" e_hop || return 1
         printf '  ports: "%s"\n' "$e_hop"
       fi
       printf '  password: "%s"\n' "$e_uuid"
@@ -287,7 +295,7 @@ _agsbx_clash_render_proto_block() {
       fi
       printf '  fast-open: true\n'
       if [ -n "$obfs_pass" ]; then
-        e_obfs=$(_agsbx_clash_yaml_esc "$obfs_pass") || return 1
+        _agsbx_clash_yaml_esc_into "$obfs_pass" e_obfs || return 1
         printf '  obfs: salamander\n'
         printf '  obfs-password: "%s"\n' "$e_obfs"
       fi
@@ -315,9 +323,9 @@ _agsbx_clash_render_proto_block() {
         }
         _agsbx_singbox_validate_tuic_inbound "$cfg_flat" "$cfg_idx" "$secrets_dir" || return $?
         res=$(_agsbx_singbox_flat_query "$cfg_flat" "/inbounds/${cfg_idx}/users/0/uuid") || return 3
-        tu_uuid=$(agsbx_json_unescape_str "${res#*	}") || return 3
+        _agsbx_json_unescape_into "${res#*	}" tu_uuid || return 3
         res=$(_agsbx_singbox_flat_query "$cfg_flat" "/inbounds/${cfg_idx}/users/0/password") || return 3
-        tu_pass=$(agsbx_json_unescape_str "${res#*	}") || return 3
+        _agsbx_json_unescape_into "${res#*	}" tu_pass || return 3
       fi
       if ! agsbx_valid_uuid "$tu_uuid" || [ -z "$tu_pass" ]; then
         agsbx_log_err "clash export failed: invalid TUIC uuid or empty password (R3-15)"
@@ -330,11 +338,11 @@ _agsbx_clash_render_proto_block() {
       _agsbx_kv_get_into CLASH_TU_CERT 'sha256' cert_hash || return 3
       [ -n "$cert_sni" ] && [ "${#cert_hash}" -eq 64 ] || return 3
 
-      e_name=$(_agsbx_clash_yaml_esc "$label") || return 1
-      e_srv=$(_agsbx_clash_yaml_esc "$host_addr") || return 1
-      e_uuid=$(_agsbx_clash_yaml_esc "$tu_uuid") || return 1
-      e_pass=$(_agsbx_clash_yaml_esc "$tu_pass") || return 1
-      e_sni=$(_agsbx_clash_yaml_esc "$cert_sni") || return 1
+      _agsbx_clash_yaml_esc_into "$label" e_name || return 1
+      _agsbx_clash_yaml_esc_into "$host_addr" e_srv || return 1
+      _agsbx_clash_yaml_esc_into "$tu_uuid" e_uuid || return 1
+      _agsbx_clash_yaml_esc_into "$tu_pass" e_pass || return 1
+      _agsbx_clash_yaml_esc_into "$cert_sni" e_sni || return 1
 
       printf -- '- name: "%s"\n' "$e_name"
       printf '  type: tuic\n'
@@ -372,10 +380,10 @@ _agsbx_clash_render_proto_block() {
       _agsbx_kv_get_into CLASH_VM_TP 'path.vm' tpath || tpath=''
       agsbx_secrets_valid_transport_path "$tpath" || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
 
-      e_name=$(_agsbx_clash_yaml_esc "$label") || return 1
-      e_srv=$(_agsbx_clash_yaml_esc "$host_addr") || return 1
-      e_uuid=$(_agsbx_clash_yaml_esc "$uuid") || return 1
-      e_path=$(_agsbx_clash_yaml_esc "$tpath") || return 1
+      _agsbx_clash_yaml_esc_into "$label" e_name || return 1
+      _agsbx_clash_yaml_esc_into "$host_addr" e_srv || return 1
+      _agsbx_clash_yaml_esc_into "$uuid" e_uuid || return 1
+      _agsbx_clash_yaml_esc_into "$tpath" e_path || return 1
 
       local vm_names=''
       printf -- '- name: "%s"\n' "$e_name"
@@ -397,8 +405,8 @@ _agsbx_clash_render_proto_block() {
 
       if [ -n "$cdnym" ] && agsbx_valid_domain "$cdnym"; then
         local e_cdn_name=''
-        e_cdn_name=$(_agsbx_clash_yaml_esc "${label}-cdn") || return 1
-        e_host=$(_agsbx_clash_yaml_esc "$cdnym") || return 1
+        _agsbx_clash_yaml_esc_into "${label}-cdn" e_cdn_name || return 1
+        _agsbx_clash_yaml_esc_into "$cdnym" e_host || return 1
         printf -- '- name: "%s"\n' "$e_cdn_name"
         printf '  type: vmess\n'
         printf '  server: icook.hk\n'
@@ -420,9 +428,9 @@ _agsbx_clash_render_proto_block() {
 
       if [ "$argo_target" = 'vmpt' ] && [ -n "$argo_dom" ] && agsbx_valid_domain "$argo_dom"; then
         local e_a443='' e_a80=''
-        e_a443=$(_agsbx_clash_yaml_esc "${label}-argo-443") || return 1
-        e_a80=$(_agsbx_clash_yaml_esc "${label}-argo-80") || return 1
-        e_host=$(_agsbx_clash_yaml_esc "$argo_dom") || return 1
+        _agsbx_clash_yaml_esc_into "${label}-argo-443" e_a443 || return 1
+        _agsbx_clash_yaml_esc_into "${label}-argo-80" e_a80 || return 1
+        _agsbx_clash_yaml_esc_into "$argo_dom" e_host || return 1
         printf -- '- name: "%s"\n' "$e_a443"
         printf '  type: vmess\n'
         printf '  server: icook.hk\n'
@@ -468,7 +476,7 @@ _agsbx_clash_render_proto_block() {
         agsbx_log_err "clash export failed: agsbx_core_mita_render_mihomo_yaml not loaded"
         return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
       fi
-      e_name=$(_agsbx_clash_yaml_esc "$label") || return 1
+      _agsbx_clash_yaml_esc_into "$label" e_name || return 1
       mita_yaml=$(agsbx_core_mita_render_mihomo_yaml "$host_addr" "$label" "$secrets_dir" "$mita_state_kv") || return $?
       [ -n "$mita_yaml" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       printf '%s\n' "$mita_yaml"
