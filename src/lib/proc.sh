@@ -54,19 +54,32 @@ agsbx_proc_valid_pid() {
   [[ "$pid" =~ $re ]]
 }
 
+# Resolve per-PID proc directory: honor mocked ${AGSBX_SYS_PROC_ROOT}/${pid} when present,
+# otherwise fall back to live /proc/${pid} (preserves partial fake proc roots in unit tests).
+_agsbx_proc_pid_dir() {
+  local pid="${1:-}"
+  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
+  if [ "$proc_root" != '/proc' ] && [ -d "${proc_root}/${pid}" ]; then
+    printf '%s/%s\n' "$proc_root" "$pid"
+  else
+    printf '/proc/%s\n' "$pid"
+  fi
+}
+
 # Returns 0 if PID exists and is not a zombie/dead process
 agsbx_proc_is_alive() {
   local pid="${1:-}"
   local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
-  local stat_line after_comm state_char
+  local pdir='' stat_line after_comm state_char
   agsbx_proc_valid_pid "$pid" || return 1
-  if [ "$proc_root" = '/proc' ]; then
+  if [ "$proc_root" != '/proc' ] && [ -d "${proc_root}/${pid}" ]; then
+    pdir="${proc_root}/${pid}"
+  else
     kill -0 "$pid" 2>/dev/null || return 1
-  elif [ ! -d "${proc_root}/${pid}" ]; then
-    return 1
+    pdir="/proc/${pid}"
   fi
-  if [ -r "${proc_root}/${pid}/stat" ]; then
-    IFS= read -r stat_line < "${proc_root}/${pid}/stat" || return 1
+  if [ -r "${pdir}/stat" ]; then
+    IFS= read -r stat_line < "${pdir}/stat" || return 1
     after_comm="${stat_line##*) }"
     state_char="${after_comm%% *}"
     case "$state_char" in
@@ -79,14 +92,14 @@ agsbx_proc_is_alive() {
 # Reads Linux /proc/<pid>/stat field 22 (starttime) immune to spaces/parens in comm
 agsbx_proc_read_starttime() {
   local pid="${1:-}"
-  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
-  local stat_line after_comm
+  local pdir='' stat_line after_comm
   local f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 rest
   local re_num='^[0-9]+$'
 
   agsbx_proc_valid_pid "$pid" || return 1
-  [ -r "${proc_root}/${pid}/stat" ] || return 1
-  IFS= read -r stat_line < "${proc_root}/${pid}/stat" || return 1
+  pdir=$(_agsbx_proc_pid_dir "$pid")
+  [ -r "${pdir}/stat" ] || return 1
+  IFS= read -r stat_line < "${pdir}/stat" || return 1
   case "$stat_line" in
     *') '*) after_comm="${stat_line##*) }" ;;
     *) return 1 ;;
@@ -101,14 +114,14 @@ EOF_PROC_STAT
 # Single-read /proc/<pid>/stat sample printing "<utime+stime> <starttime>" (zero forks; #50)
 agsbx_proc_stat_sample() {
   local pid="${1:-}"
-  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
-  local stat_line after_comm
+  local pdir='' stat_line after_comm
   local f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 rest
   local re_num='^[0-9]+$'
 
   agsbx_proc_valid_pid "$pid" || return 1
-  [ -r "${proc_root}/${pid}/stat" ] || return 1
-  IFS= read -r stat_line < "${proc_root}/${pid}/stat" || return 1
+  pdir=$(_agsbx_proc_pid_dir "$pid")
+  [ -r "${pdir}/stat" ] || return 1
+  IFS= read -r stat_line < "${pdir}/stat" || return 1
   case "$stat_line" in
     *') '*) after_comm="${stat_line##*) }" ;;
     *) return 1 ;;
@@ -123,32 +136,33 @@ EOF_PROC_SAMPLE
 # Read process resident memory (VmRSS in KiB) from /proc/<pid>/status
 agsbx_proc_read_rss_kb() {
   local pid="${1:-}"
-  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
-  local rss=''
+  local pdir='' rss=''
   local re_num='^[0-9]+$'
   agsbx_proc_valid_pid "$pid" || return 1
-  [ -r "${proc_root}/${pid}/status" ] || return 1
-  rss=$(LC_ALL=C awk '/^VmRSS:/ { print $2; exit }' "${proc_root}/${pid}/status" 2>/dev/null) || return 1
+  pdir=$(_agsbx_proc_pid_dir "$pid")
+  [ -r "${pdir}/status" ] || return 1
+  rss=$(LC_ALL=C awk '/^VmRSS:/ { print $2; exit }' "${pdir}/status" 2>/dev/null) || return 1
   [[ "$rss" =~ $re_num ]] || return 1
   printf '%s\n' "$rss"
 }
 
 agsbx_proc_read_exe() {
   local pid="${1:-}"
-  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
-  local target
+  local pdir='' target
   agsbx_proc_valid_pid "$pid" || return 1
-  [ -L "${proc_root}/${pid}/exe" ] || return 1
-  target=$(readlink "${proc_root}/${pid}/exe" 2>/dev/null) || return 1
+  pdir=$(_agsbx_proc_pid_dir "$pid")
+  [ -L "${pdir}/exe" ] || return 1
+  target=$(readlink "${pdir}/exe" 2>/dev/null) || return 1
   printf '%s\n' "$target"
 }
 
 agsbx_proc_read_cmdline() {
   local pid="${1:-}"
-  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
+  local pdir=''
   agsbx_proc_valid_pid "$pid" || return 1
-  [ -r "${proc_root}/${pid}/cmdline" ] || return 1
-  LC_ALL=C tr '\000' ' ' < "${proc_root}/${pid}/cmdline"
+  pdir=$(_agsbx_proc_pid_dir "$pid")
+  [ -r "${pdir}/cmdline" ] || return 1
+  LC_ALL=C tr '\000' ' ' < "${pdir}/cmdline"
   printf '\n'
 }
 

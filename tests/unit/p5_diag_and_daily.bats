@@ -187,7 +187,7 @@ EOF
     && agsbx_kv_set T_MS 'protocol' 'UDP' && agsbx_kv_set T_MS 'port' '21000' \
     && agsbx_kv_set T_MS 'traffic_pattern' 'CAEQABoGCAEQABgB' \
     && agsbx_kv_write "${AGSBX_FILE_STATE_MITA}" T_MS 'mita_state' 1 0600
-  agsbx_install_json_write 'tx-diag-01' 'v2.0.0'
+  agsbx_install_json_write '20261225T010000Z-install-11223344' ''
 
   # Mock systemctl, mita, and ss (recording ss invocation count)
   printf '[Unit]\n' > "${AGSBX_SYSTEMD_UNIT_DIR}/agsbx-xray.service"
@@ -429,12 +429,22 @@ EOF
   export PATH="${MOCK_BIN}:${PATH}"
 
   # 1. Unfinished pre-commit tx under run/tx/ -> Doctor places TX_PENDING at Priority #1 & exits 3 in non-TTY (never blocks)
-  local tx_dir="${AGSBX_DIR_TX}/tx-doc-20261225-001"
+  local tx_id='20261225T000000Z-install-12345678'
+  local tx_dir="${AGSBX_DIR_TX}/${tx_id}"
   mkdir -p "${tx_dir}/staging" "${tx_dir}/snapshot/files"
-  agsbx_kv_clear T_MF && agsbx_kv_set T_MF 'tx_id' 'tx-doc-20261225-001' \
-    && agsbx_kv_set T_MF 'op' 'install' && agsbx_kv_set T_MF 'stage' 'STAGE_2_PREPARE' \
-    && agsbx_kv_set T_MF 'started_at' '2026-12-25T00:00:00Z' \
+  agsbx_kv_clear T_MF \
+    && agsbx_kv_set T_MF 'created_at' '2026-12-25T00:00:00Z' \
+    && agsbx_kv_set T_MF 'cutover_started' 'no' \
+    && agsbx_kv_set T_MF 'implementation' 'dev2-shell' \
+    && agsbx_kv_set T_MF 'operation' 'install' \
+    && agsbx_kv_set T_MF 'pending_finalize_reason' '' \
     && agsbx_kv_set T_MF 'prev_committed_tx_id' '' \
+    && agsbx_kv_set T_MF 'prev_install_json_existed' 'no' \
+    && agsbx_kv_set T_MF 'release_id' 'source_tree' \
+    && agsbx_kv_set T_MF 'rollback_incomplete_count' '0' \
+    && agsbx_kv_set T_MF 'stage' 'STAGE_2_PREPARE' \
+    && agsbx_kv_set T_MF 'tx_id' "$tx_id" \
+    && agsbx_kv_set T_MF 'updated_at' '2026-12-25T00:00:00Z' \
     && agsbx_kv_write "${tx_dir}/manifest.kv" T_MF 'tx_manifest' 1 0600
   : > "${tx_dir}/journal.log"
 

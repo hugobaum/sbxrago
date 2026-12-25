@@ -355,7 +355,11 @@ EOF
 #!/usr/bin/env bash
 f="${MOCK_STATE}/crontab.txt"
 if [ "\${1:-}" = '-l' ]; then
-  [ -f "\$f" ] && { cat "\$f"; exit 0; }
+  if [ -s "\$f" ]; then
+    cat "\$f"
+    exit 0
+  fi
+  printf 'no crontab for %s\n' "\$(id -un)" >&2
   exit 1
 fi
 if [ "\${1:-}" = '-' ]; then
@@ -427,9 +431,10 @@ call_live_cgi() {
     && agsbx_kv_set T_MST 'handshake' 'HANDSHAKE_STANDARD' && agsbx_kv_set T_MST 'traffic_pattern' 'CAEQABoGCAEQABgB' \
     && agsbx_kv_write "${AGSBX_FILE_STATE_MITA}" T_MST 'mita_state' 1 0600
 
-  local p
+  local p pfx
   for p in vlpt xhpt xhypt vmpt; do
-    agsbx_kv_clear T_PR && agsbx_kv_set T_PR 'proto' "$p" && agsbx_kv_set T_PR 'prefix' "${p%pt}" \
+    [ "$p" = 'xhypt' ] && pfx='hy' || pfx="${p%pt}"
+    agsbx_kv_clear T_PR && agsbx_kv_set T_PR 'proto' "$p" && agsbx_kv_set T_PR 'prefix' "$pfx" \
       && agsbx_kv_set T_PR 'client_mode' 'auto' \
       && agsbx_kv_set T_PR 'has_extra' 'no' && agsbx_kv_set T_PR 'has_fm' 'no' && agsbx_kv_set T_PR 'fm_masks' 'none' \
       && agsbx_kv_write "${AGSBX_DIR_SECRETS}/xray-profiles/${p}.kv" T_PR 'xray_profile' 1 0600
@@ -477,7 +482,7 @@ EOF
 
   printf '{"storage_secret":"TOP_SECRET_DRIVE_TOKEN"}\n' > "${AGSBX_DIR_EXPORT}/xdrive-client.json"
   chmod 0600 -- "${AGSBX_DIR_EXPORT}/xdrive-client.json"
-  agsbx_install_json_write 'tx-s52-init' 'v2.0.0'
+  agsbx_install_json_write '20261225T010000Z-install-22334455' ''
 
   # 1. Unified render produces both jh.txt and clmi.yaml from the same persisted state
   run agsbx_export_refresh_committed 'publish'
@@ -875,7 +880,7 @@ EOF
     && agsbx_kv_set T_D 'server_addr' '203.0.113.77' && agsbx_kv_set T_D 'node_name' 'RedactedNode' \
     && agsbx_kv_set T_D 'sub_enabled' 'no' \
     && agsbx_kv_write "${AGSBX_FILE_STATE_DEPLOY}" T_D 'deployment' 1 0600
-  agsbx_install_json_write 'tx-s52-sum' 'v2.0.0'
+  agsbx_install_json_write '20261225T010000Z-install-33445566' ''
   run agsbx_export_refresh_committed 'publish'
   [ "$status" -eq 0 ]
 
@@ -888,7 +893,7 @@ EOF
   [[ "$output" != *'vless://'* ]]
 
   # 2. showlinks=n and non-TTY showlinks=auto hide URIs/secrets; showlinks=y prints list basic
-  run agsbx_summary_print_deploy_result 'install' 'n'
+  run agsbx_summary_print_deploy_result 'n' 'install'
   [ "$status" -eq 0 ]
   [[ "$output" != *"$uuid"* ]]
   [[ "$output" != *'vless://'* ]]
@@ -901,13 +906,13 @@ EOF
     AGSBX_CONTRACTS_DIR="${1}/contracts"
     AGSBX_LOCK_FILE="$3"
     agsbx_paths_init "$2" || exit 99
-    agsbx_summary_print_deploy_result install auto
+    agsbx_summary_print_deploy_result auto install
   ' _ "$REPO_ROOT" "$AGSBX_ROOT" "$AGSBX_LOCK_FILE" </dev/null
   [ "$status" -eq 0 ]
   [[ "$output" != *"$uuid"* ]]
   [[ "$output" != *'vless://'* ]]
 
-  run agsbx_summary_print_deploy_result 'install' 'y'
+  run agsbx_summary_print_deploy_result 'y' 'install'
   [ "$status" -eq 0 ]
   [[ "$output" == *"vless://${uuid}@203.0.113.77:14443"* ]]
 

@@ -184,7 +184,7 @@ _agsbx_tui_print_header() {
 
   _agsbx_tui_clear_screen
   printf '%s%s%s\n' "$c_g" '   ___   _                      __          ' "$c_0"
-  printf '%s%s%s  %s\n' "$c_g" '  / _ | (_)____ ___  ___  ___  / /  __ __   ' "$c_0" "${AGSBX_VERSION:-v2.0.0 (261225.3)}"
+  printf '%s%s%s  %s\n' "$c_g" '  / _ | (_)____ ___  ___  ___  / /  __ __   ' "$c_0" "${AGSBX_VERSION:-v2.0.0 (261225.4)}"
   printf '%s%s%s  [%s]\n' "$c_g" ' / __ |/ / __/ _ `/ / _ \(_-< / _ \ \ \ /   ' "$c_0" "$badge"
   printf '%s%s%s\n' "$c_g" '/_/ |_/_/_/  \_, /  \___/___//_.__//_\_\    ' "$c_0"
   printf '%s%s%s\n' "$c_g" '            /___/                           ' "$c_0"
@@ -243,7 +243,8 @@ _agsbx_tui_capture_tokens() {
   fi
 
   if declare -F agsbx_tx_classify_takeover_state >/dev/null 2>&1; then
-    to_val=$(agsbx_tx_classify_takeover_state 2>/dev/null) || to_val='corrupted_unknown'
+    to_val=$(agsbx_tx_classify_takeover_state 2>/dev/null) || true
+    [ -n "$to_val" ] || to_val='corrupted_unknown'
   fi
   psig=$(_agsbx_tui_ports_signature)
 
@@ -2312,7 +2313,8 @@ _agsbx_tui_menu_doctor() {
   if ! agsbx_lock_is_held any && agsbx_lock_acquire shared 2>/dev/null; then
     own_lock=1
   fi
-  takeover_st=$(agsbx_tx_classify_takeover_state 2>/dev/null) || takeover_st='corrupted_unknown'
+  takeover_st=$(agsbx_tx_classify_takeover_state 2>/dev/null) || true
+  [ -n "$takeover_st" ] || takeover_st='corrupted_unknown'
   [ "$own_lock" -eq 1 ] && agsbx_lock_release
 
   # Priority 1: Unfinished tx or pending sub blocks conflicting changes and leads immediately with recovery

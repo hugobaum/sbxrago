@@ -438,7 +438,8 @@ agsbx_diag_doctor_collect_findings() {
   agsbx_kv_set "$out_ns" 'stopped_cores' '' || return 1
 
   # Priority 1: Unfinished transaction or pending subscription state (ALWAYS FIRST)
-  takeover_st=$(agsbx_tx_classify_takeover_state 2>/dev/null) || takeover_st='corrupted_unknown'
+  takeover_st=$(agsbx_tx_classify_takeover_state 2>/dev/null) || true
+  [ -n "$takeover_st" ] || takeover_st='corrupted_unknown'
   case "$takeover_st" in
     pending_tx)
       agsbx_kv_set "$out_ns" 'blocking' 'yes' || return 1
