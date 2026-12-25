@@ -148,6 +148,9 @@ jobs:
           print(f"REDLINE_OK ({len(files)} files scanned)")
           PYEOF
 
+      - name: Run S6.1 GUI Case Family 23, Boundary 14 & live 3-way equivalence harness (Node.js)
+        run: node tests/gui/test_gui_case23.mjs
+
   reproducible-package:
     name: Reproducible Linux Bundle & Out-of-Repo Verification
     needs: static-and-contracts
@@ -291,6 +294,7 @@ jobs:
               p5_export_unified.bats)          engines="gawk" ;; # Unified Mihomo YAML/export/refresh (full runs 3-AWK)
               p5_diag_and_daily.bats)          engines="gawk busybox" ;; # Diagnostics/stats/PQC/Doctor GNU & BusyBox parity
               p5_tui.bats)                     engines="mawk" ;; # Lightweight pure-Bash TUI
+              p6_gui_parity.bats)              engines="mawk busybox" ;; # GUI contract parity, Boundary 14 & 3-way equivalence (GNU & BusyBox)
               *) engines="mawk gawk busybox" ;;
             esac
             if [[ "$BATS_SCOPE" == full || " $engines " == *" $AWK_ENGINE "* ]]; then
