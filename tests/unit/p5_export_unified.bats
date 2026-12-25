@@ -26,8 +26,8 @@ load_all_modules() {
   AGSBX_SERVER_HOST='203.0.113.77'
   AGSBX_HEALTH_RETRY_MAX=1
   AGSBX_HEALTH_RETRY_INTERVAL=1
-  AGSBX_ARGO_WAIT_MAX=2
-  AGSBX_ARGO_WAIT_SLEEP=0.1
+  AGSBX_ARGO_TEMP_WAIT_TRIES=2
+  AGSBX_ARGO_TEMP_POLL_SLEEP=0.1
   AGSBX_TRUST_CAFILE="${CA_DIR}/ca.crt"
   mkdir -p "$AGSBX_SYSTEMD_UNIT_DIR"
   agsbx_paths_init "${TEST_TMPDIR}/root"
@@ -242,7 +242,7 @@ case "\$cmd" in
       start_sh="\${root_dir}/sub/http-start.sh"
       [ -x "\$start_sh" ] && "\$start_sh" --check >/dev/null 2>&1 || exit 1
     fi
-    if [ "\$unit" = 'agsbx-cloudflared.service' ] && [ -f "\${state_dir}/argo_next_domain" ]; then
+    if [ "\$unit" = 'agsbx-argo.service' ] && [ -f "\${state_dir}/argo_next_domain" ]; then
       dom=\$(cat "\${state_dir}/argo_next_domain")
       mkdir -p "\${root_dir}/logs"
       printf 'INF |  https://%s\n' "\$dom" >> "\${root_dir}/logs/cloudflared.log"
@@ -411,7 +411,7 @@ call_live_cgi() {
   agsbx_kv_clear T_VE \
     && agsbx_kv_set T_VE 'decryption' 'mlkem768x25519plus.native.0rtt.dec-s52' \
     && agsbx_kv_set T_VE 'encryption' 'mlkem768x25519plus.native.0rtt.enc-s52' \
-    && agsbx_kv_write "${AGSBX_DIR_SECRETS}/vlessenc-xray.kv" T_VE 'vlessenc' 1 0600
+    && agsbx_kv_write "${AGSBX_DIR_SECRETS}/vlessenc-xray.kv" T_VE 'vlessenc_keypair' 1 0600
   agsbx_secrets_prepare_ss2022_kv "${AGSBX_DIR_SECRETS}/ss2022.kv" '' '' T_SS
   agsbx_secrets_prepare_socks_kv "${AGSBX_DIR_SECRETS}/socks.kv" '' T_SO
   agsbx_kv_clear T_MI && agsbx_kv_set T_MI 'username' 'mieruuser' && agsbx_kv_set T_MI 'password' 'mierupass-init-2026' \
@@ -424,6 +424,9 @@ call_live_cgi() {
 
   agsbx_secrets_prepare_selfsigned_cert "${AGSBX_FILE_CERT_ACTIVE}" "${AGSBX_DIR_CERTS}" T_CERT
   cert_sha=$(agsbx_kv_get T_CERT 'sha256')
+  local cert_path='' cert_key=''
+  cert_path=$(agsbx_kv_get T_CERT 'cert_path')
+  cert_key=$(agsbx_kv_get T_CERT 'key_path')
 
   agsbx_kv_clear T_MST && agsbx_kv_set T_MST 'managed' 'yes' && agsbx_kv_set T_MST 'protocol' 'UDP' \
     && agsbx_kv_set T_MST 'port' '21000' && agsbx_kv_set T_MST 'port_range' '' \
@@ -473,7 +476,12 @@ call_live_cgi() {
       "type": "tuic",
       "tag": "tuic5-sb",
       "listen_port": 14447,
-      "users": [{"uuid": "${uuid}", "password": "${uuid}"}]
+      "users": [{"uuid": "${uuid}", "password": "${uuid}"}],
+      "tls": {
+        "enabled": true,
+        "certificate_path": "${cert_path}",
+        "key_path": "${cert_key}"
+      }
     }
   ]
 }
@@ -780,7 +788,8 @@ EOF
   "portBindings": [{"port": 21000, "protocol": "UDP"}],
   "users": [{"name": "muser1", "password": "old-mita-pass-1111"}],
   "mtu": 1400,
-  "loggingLevel": "INFO"
+  "loggingLevel": "INFO",
+  "trafficPattern": {"seed": 777, "unlockAll": false}
 }
 EOF
   cp -- "${AGSBX_DIR_CONFIG}/mita.json" "${MOCK_STATE}/mita.live.json"
@@ -873,7 +882,7 @@ EOF
     && agsbx_kv_set T_R 'short_id' 'abcdef0123456789' && agsbx_kv_set T_R 'sni' 'www.apple.com' \
     && agsbx_kv_write "${AGSBX_DIR_SECRETS}/reality-xray.kv" T_R 'reality_keypair' 1 0600
   agsbx_kv_clear T_V && agsbx_kv_set T_V 'decryption' 'none' && agsbx_kv_set T_V 'encryption' 'none' \
-    && agsbx_kv_write "${AGSBX_DIR_SECRETS}/vlessenc-xray.kv" T_V 'vlessenc' 1 0600
+    && agsbx_kv_write "${AGSBX_DIR_SECRETS}/vlessenc-xray.kv" T_V 'vlessenc_keypair' 1 0600
   agsbx_kv_clear T_P && agsbx_kv_set T_P 'port.vlpt' '14443' \
     && agsbx_kv_write "${AGSBX_FILE_STATE_PORTS}" T_P 'ports' 1 0600
   agsbx_kv_clear T_D && agsbx_kv_set T_D 'protocols' 'vlpt' && agsbx_kv_set T_D 'cores' 'xray' \
