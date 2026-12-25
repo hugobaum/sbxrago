@@ -447,7 +447,26 @@ class MiniElement extends MiniNode {
 
   setAttribute(name, val) {
     const k = String(name).toLowerCase();
-    this._attrs.set(k, String(val));
+    const s = String(val);
+    if (k === 'id' && this.ownerDocument?._byId) {
+      const prev = this._attrs.get('id');
+      if (prev !== undefined && prev !== s) {
+        const oldSet = this.ownerDocument._byId.get(prev);
+        if (oldSet) {
+          oldSet.delete(this);
+          if (!oldSet.size) this.ownerDocument._byId.delete(prev);
+        }
+      }
+      if (s) {
+        let curSet = this.ownerDocument._byId.get(s);
+        if (!curSet) {
+          curSet = new Set();
+          this.ownerDocument._byId.set(s, curSet);
+        }
+        curSet.add(this);
+      }
+    }
+    this._attrs.set(k, s);
   }
   getAttribute(name) {
     const k = String(name).toLowerCase();
@@ -457,7 +476,18 @@ class MiniElement extends MiniNode {
     return this._attrs.has(String(name).toLowerCase());
   }
   removeAttribute(name) {
-    this._attrs.delete(String(name).toLowerCase());
+    const k = String(name).toLowerCase();
+    if (k === 'id' && this.ownerDocument?._byId) {
+      const prev = this._attrs.get('id');
+      if (prev !== undefined) {
+        const oldSet = this.ownerDocument._byId.get(prev);
+        if (oldSet) {
+          oldSet.delete(this);
+          if (!oldSet.size) this.ownerDocument._byId.delete(prev);
+        }
+      }
+    }
+    this._attrs.delete(k);
   }
 
   remove() {
@@ -490,7 +520,17 @@ class MiniElement extends MiniNode {
     return out;
   }
   querySelector(selector) {
-    return this.querySelectorAll(selector)[0] || null;
+    const walk = node => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === 1) {
+          if (matchesSelectorList(child, selector)) return child;
+          const found = walk(child);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    return walk(this);
   }
   focus() {}
   select() {}
@@ -515,6 +555,7 @@ class MiniDocument extends MiniNode {
     this.ownerDocument = this;
     this.documentElement = null;
     this.body = null;
+    this._byId = new Map();
   }
   createElement(tag) {
     return String(tag).toLowerCase() === 'form'
@@ -524,6 +565,12 @@ class MiniDocument extends MiniNode {
   createTextNode(text) { return new MiniText(text, this); }
   getElementById(id) {
     const target = String(id);
+    const set = this._byId.get(target);
+    if (!set || !set.size) return null;
+    if (set.size === 1) {
+      const only = set.values().next().value;
+      return only && only.isConnected ? only : null;
+    }
     const walk = node => {
       for (const child of node.childNodes) {
         if (child.nodeType === 1) {
@@ -540,7 +587,7 @@ class MiniDocument extends MiniNode {
     return this.documentElement ? this.documentElement.querySelectorAll(sel) : [];
   }
   querySelector(sel) {
-    return this.querySelectorAll(sel)[0] || null;
+    return this.documentElement ? this.documentElement.querySelector(sel) : null;
   }
   createTreeWalker(root, whatToShow) {
     const list = [];
@@ -1236,7 +1283,7 @@ async function main() {
   for (const sc of scenarios) {
     sc.setupGui();
     const errs = api.validateCurrent().filter(i => i.severity === 'error');
-    assert.deepEqual(errs, [], `${sc.name}: GUI validation had unexpected errors: ${JSON.stringify(errs)}`);
+    assert.equal(errs.length, 0, `${sc.name}: GUI validation had unexpected errors: ${JSON.stringify(errs)}`);
 
     const guiCmd = api.getState().lastCommand;
     assert.ok(guiCmd.includes(api.BUILD.dev2Source), `${sc.name}: GUI must emit dev2/install.sh`);
