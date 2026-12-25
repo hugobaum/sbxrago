@@ -56,14 +56,20 @@ _agsbx_cli_lazy_load_tui() {
   local tui_file="${AGSBX_SRC_DIR:-}/cli/tui.sh"
   if [ ! -f "$tui_file" ] || [ -L "$tui_file" ] || [ ! -r "$tui_file" ]; then
     agsbx_log_err "interactive TUI module missing or unsafe: ${tui_file}"
+    agsbx_log_err "minimal CLI recovery: run 'agsbx doctor', 'agsbx tx status', 'agsbx tx recover', 'agsbx status', or 'agsbx update'"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
   # shellcheck disable=SC1090
   source "$tui_file" || {
     agsbx_log_err "failed loading interactive TUI module"
+    agsbx_log_err "minimal CLI recovery: run 'agsbx doctor', 'agsbx tx status', 'agsbx tx recover', 'agsbx status', or 'agsbx update'"
     return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
   }
-  declare -F agsbx_tui_main >/dev/null 2>&1 || return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+  if ! declare -F agsbx_tui_main >/dev/null 2>&1; then
+    agsbx_log_err "interactive TUI entrypoint agsbx_tui_main missing after load"
+    agsbx_log_err "minimal CLI recovery: run 'agsbx doctor', 'agsbx tx status', 'agsbx tx recover', or 'agsbx update'"
+    return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
+  fi
   return 0
 }
 

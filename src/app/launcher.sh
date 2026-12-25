@@ -421,8 +421,9 @@ _l_main() {
     if [ -n "$prev_id" ] && _l_valid_release_id "$prev_id" && [ -d "${_L_RELEASES_DIR}/${prev_id}" ]; then
       _l_err "recovery hint: previous release ${prev_id} is present under ${_L_RELEASES_DIR}; run dev2/install.sh or restore app/current.kv"
     else
-      _l_err "recovery hint: reinstall clean release bundle via dev2/install.sh"
+      _l_err "recovery hint: reinstall clean release bundle via dev2/install.sh (proxy state and configs are preserved)"
     fi
+    _l_err "minimal CLI recovery after restoring app/: run 'agsbx doctor', 'agsbx tx status', or 'agsbx status'"
     return 3
   fi
 

@@ -289,6 +289,7 @@ jobs:
               p5_subscription.bats)            engines="mawk busybox" ;; # OpenSSL/stat/od/CGI GNU & BusyBox parity
               p5_export_unified.bats)          engines="gawk busybox" ;; # Unified Mihomo YAML/export/refresh GNU & BusyBox parity
               p5_diag_and_daily.bats)          engines="gawk busybox" ;; # Diagnostics/stats/PQC/Doctor GNU & BusyBox parity
+              p5_tui.bats)                     engines="mawk busybox" ;; # Lightweight pure-Bash TUI GNU & BusyBox parity
               *) engines="mawk gawk busybox" ;;
             esac
             if [[ "$BATS_SCOPE" == full || " $engines " == *" $AWK_ENGINE "* ]]; then

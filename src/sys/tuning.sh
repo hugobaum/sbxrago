@@ -747,6 +747,139 @@ agsbx_sys_tuning_status() {
   return 0
 }
 
+# Read-only per-key preview (orig/live, computed target, and skip reason; zero host mutation)
+agsbx_sys_tuning_preview() {
+  local IFS=$' \t\n'
+  local scope="${1:-all}"
+  local st_rc=0 prof tier mem_mb tcp_max udp_max def_buf
+  local avail_cc='' bbr_avail='no' k cur_v target_v reason=''
+  local be='' jrn_f ext_pair ext_use ext_ret live_use live_ret
+
+  case "$scope" in
+    net|journald|all) ;;
+    *) return "${AGSBX_EXIT_INPUT_ERR:-2}" ;;
+  esac
+
+  _agsbx_tune_state_load TUNE_APP_ST || st_rc=$?
+  if [ "$st_rc" -eq 2 ]; then
+    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  fi
+
+  prof=$(_agsbx_tune_mem_profile)
+  tier=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $1 }')
+  mem_mb=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $2 }')
+  tcp_max=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $3 }')
+  udp_max=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $4 }')
+  def_buf=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $5 }')
+
+  if command -v sysctl >/dev/null 2>&1; then
+    avail_cc=$(_agsbx_tune_sysctl_read 'net.ipv4.tcp_available_congestion_control' 2>/dev/null) || avail_cc=''
+    case " ${avail_cc} " in
+      *' bbr '*) bbr_avail='yes' ;;
+    esac
+  fi
+
+  printf 'System Tuning Preview (scope=%s, read-only)\n' "$scope"
+  printf 'RAM Profile: tier=%s mem_mb=%s  |  bbr_loaded=%s\n' "$tier" "$mem_mb" "$bbr_avail"
+
+  if [ "$scope" = 'net' ] || [ "$scope" = 'all' ]; then
+    printf '\n[Net sysctl — 19 keys preview]\n'
+    if ! command -v sysctl >/dev/null 2>&1; then
+      printf '  [SKIP] sysctl unavailable on this host (install procps manually; D-3)\n'
+    else
+      for k in $AGSBX_TUNING_SYSCTL_KEYS; do
+        cur_v=$(_agsbx_tune_sysctl_read "$k" 2>/dev/null) || cur_v=''
+        target_v=''
+        reason=''
+        if [ -z "$cur_v" ]; then
+          cur_v='unavailable'
+          target_v='-'
+          reason='skip:sysctl_unavailable'
+        else
+          case "$k" in
+            net.core.rmem_max|net.core.wmem_max)
+              if _agsbx_tune_should_raise_int "$k" "$cur_v" "$udp_max"; then
+                target_v="$udp_max"; reason='apply'
+              else
+                target_v="$udp_max"; reason='skip:already_higher'
+              fi
+              ;;
+            net.core.rmem_default|net.core.wmem_default)
+              if _agsbx_tune_should_raise_int "$k" "$cur_v" "$def_buf"; then
+                target_v="$def_buf"; reason='apply'
+              else
+                target_v="$def_buf"; reason='skip:already_higher'
+              fi
+              ;;
+            net.ipv4.udp_rmem_min|net.ipv4.udp_wmem_min)
+              if _agsbx_tune_should_raise_int "$k" "$cur_v" 16384; then
+                target_v='16384'; reason='apply'
+              else
+                target_v='16384'; reason='skip:already_higher'
+              fi
+              ;;
+            net.core.somaxconn)                 target_v='8192'; reason='apply' ;;
+            net.core.netdev_max_backlog)        target_v='16384'; reason='apply' ;;
+            net.ipv4.tcp_slow_start_after_idle) target_v='0'; reason='apply' ;;
+            net.ipv4.tcp_rmem)                  target_v="4096 87380 ${tcp_max}"; reason='apply' ;;
+            net.ipv4.tcp_wmem)                  target_v="4096 131072 ${tcp_max}"; reason='apply' ;;
+            net.ipv4.tcp_notsent_lowat)         target_v='131072'; reason='apply' ;;
+            net.ipv4.tcp_fin_timeout)           target_v='30'; reason='apply' ;;
+            net.ipv4.tcp_keepalive_time)        target_v='1200'; reason='apply' ;;
+            net.ipv4.tcp_max_syn_backlog)       target_v='8192'; reason='apply' ;;
+            net.ipv4.tcp_mtu_probing)           target_v='1'; reason='apply' ;;
+            net.ipv4.tcp_fastopen)              target_v='0'; reason='apply' ;;
+            net.core.default_qdisc)
+              if [ "$bbr_avail" = 'yes' ]; then
+                target_v='fq'; reason='apply'
+              else
+                target_v='fq'; reason='skip:bbr_unavailable'
+              fi
+              ;;
+            net.ipv4.tcp_congestion_control)
+              if [ "$bbr_avail" = 'yes' ]; then
+                target_v='bbr'; reason='apply'
+              else
+                target_v='bbr'; reason='skip:bbr_unavailable'
+              fi
+              ;;
+          esac
+          if [ "$reason" = 'apply' ] && [ "$cur_v" = "$target_v" ]; then
+            reason='unchanged'
+          fi
+        fi
+        printf '  %-34s cur=%-20s target=%-20s [%s]\n' "$k" "$cur_v" "$target_v" "$reason"
+      done
+    fi
+  fi
+
+  if [ "$scope" = 'journald' ] || [ "$scope" = 'all' ]; then
+    printf '\n[Journald — 2 keys preview]\n'
+    be=$(agsbx_svc_backend 2>/dev/null) || be='noinit'
+    if [ "$be" != 'systemd' ]; then
+      printf '  [SKIP] init backend is %s (journald tuning applies to systemd only)\n' "$be"
+    else
+      jrn_f=$(_agsbx_tune_journald_file)
+      ext_pair=$(_agsbx_tune_journald_external_check)
+      ext_use="${ext_pair%% *}"
+      ext_ret="${ext_pair##* }"
+      live_use=$(_agsbx_tune_journald_read_key "$jrn_f" 'SystemMaxUse' 2>/dev/null) || live_use='unset'
+      live_ret=$(_agsbx_tune_journald_read_key "$jrn_f" 'MaxRetentionSec' 2>/dev/null) || live_ret='unset'
+      if [ "$ext_use" = 'yes' ]; then
+        printf '  SystemMaxUse     cur=%-8s target=%-8s [skip:external_override]\n' "$live_use" "$_AGSBX_TUNE_JRN_TARGET_USE"
+      else
+        printf '  SystemMaxUse     cur=%-8s target=%-8s [apply]\n' "$live_use" "$_AGSBX_TUNE_JRN_TARGET_USE"
+      fi
+      if [ "$ext_ret" = 'yes' ]; then
+        printf '  MaxRetentionSec  cur=%-8s target=%-8s [skip:external_override]\n' "$live_ret" "$_AGSBX_TUNE_JRN_TARGET_RET"
+      else
+        printf '  MaxRetentionSec  cur=%-8s target=%-8s [apply]\n' "$live_ret" "$_AGSBX_TUNE_JRN_TARGET_RET"
+      fi
+    fi
+  fi
+  return 0
+}
+
 # Main CLI entrypoint invoked by router.sh (`agsbx tune <status|apply|restore> [net|journald|all]`) and TUI item 5
 agsbx_sys_tuning_cli() {
   local action="${1:-status}"
