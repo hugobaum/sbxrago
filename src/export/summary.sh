@@ -216,10 +216,20 @@ agsbx_summary_print_redacted() {
           sb_ver=$(agsbx_core_singbox_binary_version "${AGSBX_DIR_BIN}/sing-box" 2>/dev/null) || sb_ver='unknown'
           printf 'Service [%s]: state=%s pid=%s version=%s\n' "$core" "$active_st" "$main_pid" "$sb_ver"
         elif [ "$core" = 'mita' ] && declare -F agsbx_core_mita_rpc_status >/dev/null 2>&1; then
-          local mita_rpc='UNKNOWN' mita_ver=''
-          mita_rpc=$(agsbx_core_mita_rpc_status 2>/dev/null) || mita_rpc='UNKNOWN'
+          local mita_rpc='UNKNOWN' mita_rpc_rc=0 mita_ver=''
+          mita_rpc=$(agsbx_core_mita_rpc_status 2>/dev/null) || mita_rpc_rc=$?
+          if [ "$mita_rpc_rc" -eq 0 ] && [ "$mita_rpc" = 'RUNNING' ]; then
+            mita_rpc='RUNNING'
+          elif [ "$mita_rpc_rc" -eq 1 ] || [ "$mita_rpc" = 'IDLE' ]; then
+            mita_rpc='IDLE'
+          else
+            mita_rpc='UNKNOWN'
+          fi
           mita_ver=$(agsbx_core_mita_installed_version 2>/dev/null) || mita_ver='unknown'
-          printf 'Service [%s]: state=%s pid=%s rpc=%s version=%s\n' "$core" "$active_st" "$main_pid" "$mita_rpc" "$mita_ver"
+          printf 'Service [%s]: daemon=%s pid=%s proxy_rpc=%s version=%s\n' "$core" "$active_st" "$main_pid" "$mita_rpc" "$mita_ver"
+          if [ "$active_st" = 'active' ] && [ "$mita_rpc" = 'UNKNOWN' ]; then
+            agsbx_log_warn "Mita daemon is active but proxy RPC status is UNKNOWN (R3-23); do not assume running or IDLE"
+          fi
         elif [ "$core" = 'cloudflared' ] && [ -x "${AGSBX_DIR_BIN:-}/cloudflared" ] && [ ! -L "${AGSBX_DIR_BIN:-}/cloudflared" ]; then
           local cf_ver=''
           cf_ver=$(agsbx_argo_binary_version "${AGSBX_DIR_BIN}/cloudflared" 2>/dev/null) || cf_ver='unknown'
@@ -275,6 +285,14 @@ agsbx_diag_status_run() {
   fi
 
   agsbx_summary_print_redacted 'status' || true
+  if declare -F agsbx_diag_stats_print >/dev/null 2>&1; then
+    printf '\n'
+    agsbx_diag_stats_print || true
+  fi
+  if declare -F agsbx_diag_pqc_report_cores >/dev/null 2>&1; then
+    printf '\n'
+    agsbx_diag_pqc_report_cores || true
+  fi
 
   [ "$own_lock" -eq 1 ] && agsbx_lock_release
   return 0

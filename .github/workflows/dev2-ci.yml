@@ -100,7 +100,7 @@ jobs:
           lib_files=()
           while IFS= read -r f; do
             lib_files+=( "$f" )
-          done < <(find src/core src/lib src/sys src/spec src/domain src/cores src/export src/engine src/cli -type f -name '*.sh' | LC_ALL=C sort)
+          done < <(find src/core src/lib src/sys src/spec src/domain src/cores src/export src/engine src/diag src/cli -type f -name '*.sh' | LC_ALL=C sort)
 
           shellcheck --shell=bash -S warning -e SC2034,SC2154,SC1090,SC1091 "${lib_files[@]}" || sc=1
           exit "$sc"
@@ -288,6 +288,7 @@ jobs:
               p4_caddy_and_mita.bats)          engines="gawk" ;;
               p5_subscription.bats)            engines="mawk busybox" ;; # OpenSSL/stat/od/CGI GNU & BusyBox parity
               p5_export_unified.bats)          engines="gawk busybox" ;; # Unified Mihomo YAML/export/refresh GNU & BusyBox parity
+              p5_diag_and_daily.bats)          engines="gawk busybox" ;; # Diagnostics/stats/PQC/Doctor GNU & BusyBox parity
               *) engines="mawk gawk busybox" ;;
             esac
             if [[ "$BATS_SCOPE" == full || " $engines " == *" $AWK_ENGINE "* ]]; then

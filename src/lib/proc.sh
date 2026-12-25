@@ -57,11 +57,16 @@ agsbx_proc_valid_pid() {
 # Returns 0 if PID exists and is not a zombie/dead process
 agsbx_proc_is_alive() {
   local pid="${1:-}"
+  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
   local stat_line after_comm state_char
   agsbx_proc_valid_pid "$pid" || return 1
-  kill -0 "$pid" 2>/dev/null || return 1
-  if [ -r "/proc/${pid}/stat" ]; then
-    IFS= read -r stat_line < "/proc/${pid}/stat" || return 1
+  if [ "$proc_root" = '/proc' ]; then
+    kill -0 "$pid" 2>/dev/null || return 1
+  elif [ ! -d "${proc_root}/${pid}" ]; then
+    return 1
+  fi
+  if [ -r "${proc_root}/${pid}/stat" ]; then
+    IFS= read -r stat_line < "${proc_root}/${pid}/stat" || return 1
     after_comm="${stat_line##*) }"
     state_char="${after_comm%% *}"
     case "$state_char" in
@@ -74,13 +79,14 @@ agsbx_proc_is_alive() {
 # Reads Linux /proc/<pid>/stat field 22 (starttime) immune to spaces/parens in comm
 agsbx_proc_read_starttime() {
   local pid="${1:-}"
+  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
   local stat_line after_comm
   local f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 rest
   local re_num='^[0-9]+$'
 
   agsbx_proc_valid_pid "$pid" || return 1
-  [ -r "/proc/${pid}/stat" ] || return 1
-  IFS= read -r stat_line < "/proc/${pid}/stat" || return 1
+  [ -r "${proc_root}/${pid}/stat" ] || return 1
+  IFS= read -r stat_line < "${proc_root}/${pid}/stat" || return 1
   case "$stat_line" in
     *') '*) after_comm="${stat_line##*) }" ;;
     *) return 1 ;;
@@ -92,21 +98,68 @@ EOF_PROC_STAT
   printf '%s\n' "$f22"
 }
 
+# Single-read /proc/<pid>/stat sample printing "<utime+stime> <starttime>" (zero forks; #50)
+agsbx_proc_stat_sample() {
+  local pid="${1:-}"
+  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
+  local stat_line after_comm
+  local f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 rest
+  local re_num='^[0-9]+$'
+
+  agsbx_proc_valid_pid "$pid" || return 1
+  [ -r "${proc_root}/${pid}/stat" ] || return 1
+  IFS= read -r stat_line < "${proc_root}/${pid}/stat" || return 1
+  case "$stat_line" in
+    *') '*) after_comm="${stat_line##*) }" ;;
+    *) return 1 ;;
+  esac
+  IFS=' ' read -r f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 rest <<EOF_PROC_SAMPLE
+$after_comm
+EOF_PROC_SAMPLE
+  [[ "$f14" =~ $re_num ]] && [[ "$f15" =~ $re_num ]] && [[ "$f22" =~ $re_num ]] || return 1
+  printf '%s %s\n' "$(( f14 + f15 ))" "$f22"
+}
+
+# Read process resident memory (VmRSS in KiB) from /proc/<pid>/status
+agsbx_proc_read_rss_kb() {
+  local pid="${1:-}"
+  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
+  local rss=''
+  local re_num='^[0-9]+$'
+  agsbx_proc_valid_pid "$pid" || return 1
+  [ -r "${proc_root}/${pid}/status" ] || return 1
+  rss=$(LC_ALL=C awk '/^VmRSS:/ { print $2; exit }' "${proc_root}/${pid}/status" 2>/dev/null) || return 1
+  [[ "$rss" =~ $re_num ]] || return 1
+  printf '%s\n' "$rss"
+}
+
 agsbx_proc_read_exe() {
   local pid="${1:-}"
+  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
   local target
   agsbx_proc_valid_pid "$pid" || return 1
-  [ -L "/proc/${pid}/exe" ] || return 1
-  target=$(readlink "/proc/${pid}/exe" 2>/dev/null) || return 1
+  [ -L "${proc_root}/${pid}/exe" ] || return 1
+  target=$(readlink "${proc_root}/${pid}/exe" 2>/dev/null) || return 1
   printf '%s\n' "$target"
 }
 
 agsbx_proc_read_cmdline() {
   local pid="${1:-}"
+  local proc_root="${AGSBX_SYS_PROC_ROOT:-/proc}"
   agsbx_proc_valid_pid "$pid" || return 1
-  [ -r "/proc/${pid}/cmdline" ] || return 1
-  LC_ALL=C tr '\000' ' ' < "/proc/${pid}/cmdline"
+  [ -r "${proc_root}/${pid}/cmdline" ] || return 1
+  LC_ALL=C tr '\000' ' ' < "${proc_root}/${pid}/cmdline"
   printf '\n'
+}
+
+# Explicit PID-list wait (redline #09: NEVER use bare `wait` or `wait -n`)
+agsbx_proc_wait_pids() {
+  local pid=''
+  for pid in "$@"; do
+    agsbx_proc_valid_pid "$pid" || continue
+    wait "$pid" 2>/dev/null || true
+  done
+  return 0
 }
 
 # Explicit single-PID exit wait with bounded seconds (never bare `wait`)

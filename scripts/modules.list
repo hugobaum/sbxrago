@@ -49,6 +49,9 @@ src/export/summary.sh
 src/engine/deploy.sh
 src/engine/uninstall.sh
 src/engine/upgrade.sh
+src/diag/pqc.sh
+src/diag/stats.sh
+src/diag/vps_check.sh
 src/cli/help.sh
 src/cli/schema.sh
 src/cli/router.sh

@@ -5,7 +5,7 @@ _AGSBX_MOD_CLI_HELP_LOADED=1
 
 agsbx_cli_version() {
   printf 'Airgosbx %s (contract=%s, impl=%s)\n' \
-    "${AGSBX_VERSION:-v2.0.0 (261219)}" \
+    "${AGSBX_VERSION:-v2.0.0 (261225.1)}" \
     "${AGSBX_CONTRACT_VERSION:-2.0.0}" \
     "${AGSBX_IMPLEMENTATION:-dev2-shell}"
 }
@@ -21,7 +21,7 @@ Usage:
   <vars...> agsbx rep           Rebuild proxy configuration with explicit variables
 
 Core Commands:
-  status                        Redacted host, core, listener, cert, subscription & tuning summary
+  status                        Redacted summary, single-pass /proc+ss stats, PQC & Mita RPC status
   list [basic|full|net] [--redact] [--format=text|json]
                                 Show committed nodes and links (read-only)
   export [--format=uri|clash|json|all] [--out=<dir>] [--include-storage-secrets]
@@ -30,12 +30,12 @@ Core Commands:
   cert [status|reload|rotate|rollback]
                                 Manage existing certificates (v2.0.0: same-source, same-SNI)
   restore-ip                    Restore managed IP stack policy (equivalent to `ipv= agsbx`)
-  start|stop|restart|reload [all|xray|sb|caddy|mita]
+  start|stop|restart|reload [all|xray|sb|caddy|mita|cloudflared|sub_httpd]
   res                           Restart proxy services and Argo tunnel
   upx|ups|upm|downx|downs [ver] Upgrade or downgrade Xray, Sing-box, or Mita core
   update | upacme               Update Airgosbx app bundle or local acme.sh client
-  check [basic|local|full]      Read-only environment & health check (default: local)
-  doctor [local|full]           Diagnostics, unfinished transaction recovery & confirmed fixes
+  check [basic|local|full]      Read-only environment & PQC check (default: local, zero external net)
+  doctor [local|full]           Prioritized diagnostics, tx recovery lead-in & confirmed fixes
   tune <status|apply|restore> [net|journald|all]
                                 Standalone host network/journald tuning
   clear-deploy                  Remove managed proxies (incl. Caddy), keep app/ & sys-tuning
@@ -70,8 +70,8 @@ downx        Downgrade Xray-core (target version required)
 downs        Downgrade Sing-box (target version required)
 update       Update Airgosbx dev2 app bundle (keeps proxy deployment untouched)
 upacme       Update managed local acme.sh client
-check        Read-only environment/dependency/health check (default: local)
-doctor       Interactive diagnostics & confirmed recovery
+check        Read-only environment/PQC/health check (default: local, zero external net)
+doctor       Prioritized diagnostics, unfinished tx recovery & confirmed fixes
 tune         Standalone host sysctl/journald tuning (status|apply|restore)
 clear-deploy Clear proxy deployment (incl. Caddy); keep app/, launcher & sys-tuning
 del          Full uninstall (restore untouched tuning, remove proxies, app/ & launcher)

@@ -110,14 +110,21 @@ _agsbx_cli_handle_core_ctl() {
   local action="${1:-}"
   local target="${2:-all}"
   if [ "$#" -gt 2 ]; then
-    agsbx_log_err "usage: agsbx ${action} [all|xray|sb|caddy|mita]"
+    agsbx_log_err "usage: agsbx ${action} [all|xray|sb|caddy|mita|cloudflared|sub_httpd]"
     return "${AGSBX_EXIT_INPUT_ERR:-2}"
   fi
   if [ "$target" != 'all' ]; then
-    target=$(agsbx_core_canonical_id "$target") || {
-      agsbx_log_err "unknown core target: ${2:-}"
-      return "${AGSBX_EXIT_INPUT_ERR:-2}"
-    }
+    case "$target" in
+      sub_httpd|sub)
+        target='sub_httpd'
+        ;;
+      *)
+        target=$(agsbx_core_canonical_id "$target") || {
+          agsbx_log_err "unknown core target: ${2:-}"
+          return "${AGSBX_EXIT_INPUT_ERR:-2}"
+        }
+        ;;
+    esac
   fi
   _agsbx_cli_invoke_handler "${action} ${target}" "agsbx_engine_service_ctl" "$action" "$target"
 }
@@ -213,7 +220,7 @@ EOF_IPV_ONLY_CHECK
         return $?
       fi
       agsbx_cli_version
-      agsbx_log_info "deployment marker present (${AGSBX_FILE_INSTALL_JSON}); status collector pending P2+"
+      agsbx_log_warn "deployment marker present (${AGSBX_FILE_INSTALL_JSON}); status handler not loaded"
       return 0
     fi
     agsbx_cli_help >&2
