@@ -9,7 +9,7 @@
 # Return convention for agsbx_export_render_clash_yaml:
 #   0  = valid non-empty Mihomo YAML rendered
 #   10 = zero Mihomo-eligible nodes (NOT an error; never fabricate empty placeholder YAML)
-#   !=0 (1/2/3/6) = validation, credential, or I/O error (blocks commit / fails closed)
+#   non-zero (1/2/3/6) = validation, credential, or I/O error (blocks commit / fails closed)
 
 [ -n "${_AGSBX_MOD_EXPORT_CLASH_LOADED:-}" ] && return 0
 _AGSBX_MOD_EXPORT_CLASH_LOADED=1
