@@ -320,7 +320,7 @@ _agsbx_tui_print_header() {
   _agsbx_tui_clear_screen
   if [ "$mode" = 'banner' ]; then
     agsbx_ui_print_brand_banner \
-      "${AGSBX_VERSION:-v2.0.0 (261225.13)}" \
+      "${AGSBX_VERSION:-v2.0.0 (261225.14)}" \
       "$badge" "$bcolor" \
       "$_AGSBX_TUI_CAT_POS" "$_AGSBX_TUI_CAT_DIR" "$_AGSBX_TUI_CAT_FRAME"
     if [ -n "$subtitle" ] && [ "$subtitle" != '主選單' ]; then
@@ -334,12 +334,12 @@ _agsbx_tui_print_header() {
   else
     if agsbx_tty_supports_color 1; then
       printf '  \033[1;32mAirGoSBX\033[1;36mみ\033[0m  \033[2m%s\033[0m  \033[%sm[%s]\033[0m\n' \
-        "${AGSBX_VERSION:-v2.0.0 (261225.13)}" "$bcolor" "$badge"
+        "${AGSBX_VERSION:-v2.0.0 (261225.14)}" "$bcolor" "$badge"
       if [ -n "$subtitle" ]; then
         printf '  \033[1;36m%s\033[0m\n' "$subtitle"
       fi
     else
-      printf '  AirGoSBXみ  %s  [%s]\n' "${AGSBX_VERSION:-v2.0.0 (261225.13)}" "$badge"
+      printf '  AirGoSBXみ  %s  [%s]\n' "${AGSBX_VERSION:-v2.0.0 (261225.14)}" "$badge"
       if [ -n "$subtitle" ]; then
         printf '  %s\n' "$subtitle"
       fi

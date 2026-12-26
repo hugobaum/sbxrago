@@ -235,7 +235,7 @@ agsbx_ui_print_cat_rows() {
 # Render the upright pure-ASCII AirGoSBXみ brand banner (top bar of み extends leftward over Air).
 # Args: $1=version_str(opt), $2=badge_text(opt), $3=badge_color(opt), $4=cat_pos(opt), $5=cat_dir(opt), $6=cat_frame(opt)
 agsbx_ui_print_brand_banner() {
-  local ver="${1:-${AGSBX_VERSION:-v2.0.0 (261225.13)}}"
+  local ver="${1:-${AGSBX_VERSION:-v2.0.0 (261225.14)}}"
   local badge="${2:-}"
   local bcolor="${3:-36}"
   local cpos="${4:-16}" cdir="${5:-1}" cframe="${6:-0}"

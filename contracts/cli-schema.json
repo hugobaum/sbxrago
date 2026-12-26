@@ -16,7 +16,7 @@
     "dev2": {
       "branch": "hugobaum/dev2",
       "bootstrap_path": "dev2/install.sh",
-      "raw_url": "https://raw.githubusercontent.com/hugobaum/sbxrago/refs/heads/hugobaum/dev2/dev2/install.sh",
+      "raw_url": "https://raw.githubusercontent.com/hugobaum/sbxrago/hugobaum/dev2/dev2/install.sh",
       "release_archive_pattern": "airgosbx-<release_id>.tar.gz",
       "release_checksum_pattern": "airgosbx-<release_id>.tar.gz.sha256",
       "gui_schema_asset": "cli-schema.json",

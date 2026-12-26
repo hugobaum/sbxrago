@@ -209,7 +209,7 @@ agsbx_install_json_write() {
   _agsbx_json_escape_into "${AGSBX_INSTALL_FORMAT:-AIRGOSBX_INSTALL_V2}" e_fmt || return 1
   _agsbx_json_escape_into "${AGSBX_CONTRACT_VERSION:-2.0.0}" e_cver || return 1
   _agsbx_json_escape_into "${AGSBX_IMPLEMENTATION:-dev2-shell}" e_impl || return 1
-  _agsbx_json_escape_into "${AGSBX_VERSION:-v2.0.0 (261225.13)}" e_aver || return 1
+  _agsbx_json_escape_into "${AGSBX_VERSION:-v2.0.0 (261225.14)}" e_aver || return 1
   _agsbx_json_escape_into "${AGSBX_ROOT:?}" e_root || return 1
   _agsbx_json_escape_into "$created_at" e_cat || return 1
   _agsbx_json_escape_into "$now_utc" e_uat || return 1
