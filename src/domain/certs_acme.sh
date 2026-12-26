@@ -265,7 +265,8 @@ EOF_ACME_REL
 
   acme_url="https://raw.githubusercontent.com/${repo}/${tag}/acme.sh"
   new_acme="${stage_dir}/acme.sh"
-  agsbx_http_fetch_file "$acme_url" "$new_acme" "$allow_hosts" 60 || {
+  agsbx_ui_step_note "正在下載 acme.sh 憑證客戶端 (${tag})..."
+  agsbx_http_fetch_file "$acme_url" "$new_acme" "$allow_hosts" 60 '' 'yes' || {
     rc=$?
     rm -rf -- "$stage_dir"
     return "$rc"
@@ -572,6 +573,7 @@ agsbx_acme_issue() {
     rec_rc=0
     agsbx_acme_recover_local "$acme_home" "$primary_id" "$source" "$identifiers_space" "$certs_dir" "$out_ns" "$prev_gen" || rec_rc=$?
     if [ "$rec_rc" -eq 0 ]; then
+      agsbx_ui_step_ok "已複用本機有效 ACME 憑證：${primary_id}（免重複下單）"
       agsbx_log_info "reused verified ACME certificate for ${primary_id} from ${acme_home} (no duplicate CA order)"
       return 0
     elif [ "$rec_rc" -eq 3 ]; then
@@ -668,6 +670,7 @@ agsbx_acme_issue() {
     fi
 
     # 1. Register account with timeout and closed lock FDs
+    agsbx_ui_step_note "正在向 ${ca} 註冊帳戶並透過 ${mode} 申請憑證：${identifiers_space}..."
     reg_args=( 'bash' "$acme_script" '--home' "$acme_home" '--register-account' '--server' "$ca" )
     [ -z "$acmem" ] || reg_args+=( '-m' "$acmem" )
     [ "$ca" != 'sslcom' ] || reg_args+=( '--ecc' )
@@ -730,6 +733,7 @@ agsbx_acme_issue() {
         agsbx_log_err "ACME issuance returned rc=${ca_rc} for ${primary_id}, but issued certificate failed 5-layer validation"
         return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       }
+      agsbx_ui_step_ok "ACME 憑證申請成功：${primary_id} (CA: ${ca} | 模式: ${mode})"
       return 0
     fi
 

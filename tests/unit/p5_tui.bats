@@ -68,9 +68,23 @@ teardown() {
   [ "$(printf '\033' | _agsbx_tui_read_nav_key)" = 'NOOP' ]
   [ "$(printf '\033[5~q' | { _agsbx_tui_read_nav_key; _agsbx_tui_read_nav_key; } | tr '\n' ',')" = 'NOOP,QUIT,' ]
 
-  # 1C. Cursor helpers never fail in non-TTY; text prompt treats q/b/0 and spaces strictly as literal text; secret prompt masks stdout
+  # 1C. Cursor helpers & alt-screen restore never fail in non-TTY; cat tick uses DEC save/restore (\0337/\0338);
+  #     interactive CLI prompt guard fails closed in non-TTY; text prompt treats q/b/0 strictly as literal text
   _agsbx_tui_hide_cursor >/dev/null
   _agsbx_tui_show_cursor >/dev/null
+  _AGSBX_TUI_ACTIVE=1
+  _AGSBX_TUI_ALT_SCREEN=1
+  local rt_out='' cat_out=''
+  rt_out=$(_agsbx_tui_restore_term)
+  [[ "$rt_out" == *$'\033[?1049l'* ]]
+  _AGSBX_TUI_ACTIVE=0
+  _AGSBX_TUI_ALT_SCREEN=0
+  cat_out=$(_agsbx_tui_tick_cat_inplace)
+  [[ "$cat_out" == $'\0337'* ]]
+  [[ "$cat_out" == *$'\0338' ]]
+  [[ "$cat_out" != *$'\033[s'* ]]
+  [[ "$cat_out" != *$'\033[u'* ]]
+  ! _agsbx_cli_can_prompt
   local captured='' sec_out='' sec_val=''
   _agsbx_tui_prompt_line 'Name' captured <<< 'q b 0 My Node Name' >/dev/null
   [ "$captured" = 'q b 0 My Node Name' ]

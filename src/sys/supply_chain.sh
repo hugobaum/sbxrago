@@ -741,6 +741,7 @@ agsbx_sc_stage_candidate() {
 
   api_url=$(agsbx_sc_build_release_api_url "$comp" "$repo" "$req_ver") || return $?
   api_json="${stage_dir}/release-api.json"
+  agsbx_ui_step_note "正在查詢 ${comp} 發行版本 (${req_ver})..."
   agsbx_http_fetch_json "$api_url" "$api_json" "$allow_hosts" 30 || return $?
 
   agsbx_sc_parse_github_release "$api_json" "$comp" "$arch" "$pkg_fmt" SC_REL || return $?
@@ -778,7 +779,8 @@ agsbx_sc_stage_candidate() {
       ;;
   esac
   asset_file="${stage_dir}/${asset_name}"
-  agsbx_http_fetch_file "$asset_url" "$asset_file" "$allow_hosts" 180 || return $?
+  agsbx_ui_step_note "正在下載 ${comp} ${tag} (${asset_name})..."
+  agsbx_http_fetch_file "$asset_url" "$asset_file" "$allow_hosts" 180 '' 'yes' || return $?
 
   # Download required sidecar checksum when policy uses one
   case "$cs_src" in
@@ -794,6 +796,7 @@ agsbx_sc_stage_candidate() {
   esac
 
   verified_sha=$(agsbx_sc_verify_checksum "$asset_file" "$cs_src" "$cs_cnt" "$api_digest" "$sidecar_sha") || return $?
+  agsbx_ui_step_ok "${comp} ${tag} 下載並通過校驗 (SHA-256: ${verified_sha:0:12})"
 
   cand_dir="${stage_dir}/candidate"
   agsbx_fs_ensure_dir "$cand_dir" 0700 "$stage_dir" || return 1

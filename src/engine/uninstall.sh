@@ -368,6 +368,7 @@ agsbx_engine_uninstall_run() {
   fi
 
   # Step 1.5: Clean managed firewall hop/UFW rules (R3-21) & restore deployment IP policy (R3-14)
+  agsbx_ui_step "正在回收防火牆規則、還原 IP 策略並清理受管檔案..."
   local fw_rc=0 ip_rc=0
   if declare -F agsbx_fw_hop_cleanup >/dev/null 2>&1; then
     agsbx_fw_hop_cleanup 'clean' || fw_rc=$?
@@ -462,6 +463,7 @@ EOF_CLR_UNK
 
   # Step 3: Restore untouched independent host tuning BEFORE removing state/sys-tuning/ (§6.2 / Boundary #10)
   if [ -e "${AGSBX_FILE_SYS_TUNING_STATE}" ] || [ -L "${AGSBX_FILE_SYS_TUNING_STATE}" ]; then
+    agsbx_ui_step "正在還原未修改的獨立系統調優並移除管理程式..."
     if declare -F agsbx_sys_tuning_restore_untouched >/dev/null 2>&1; then
       agsbx_sys_tuning_restore_untouched || tune_rc=$?
       if [ "$tune_rc" -ne 0 ]; then

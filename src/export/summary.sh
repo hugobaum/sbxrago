@@ -89,13 +89,13 @@ agsbx_summary_print_redacted() {
   fi
 
   if [ "$human" -eq 1 ]; then
-    agsbx_ui_section "AirGoSBX $(_agsbx_summary_human_op_label "$op_label")" "${AGSBX_VERSION:-v2.0.0 (261225.14)}"
+    agsbx_ui_section "AirGoSBX $(_agsbx_summary_human_op_label "$op_label")" "${AGSBX_VERSION:-v2.0.0 (261225.15)}"
     agsbx_ui_subsection '主機與部署概覽'
     agsbx_ui_kv_row '部署狀態：' "$(_agsbx_summary_human_takeover_badge "$takeover_st")" 14
-    agsbx_ui_kv_row '系統環境：' "${os_name} · ${arch} · ${init_be}" 14
-    agsbx_ui_kv_row '管理程式：' "$([ "$app_st" = 'installed' ] && printf '%s已安裝%s' "$c_g" "$c_0" || printf '%s開發樹%s' "$c_d" "$c_0") (${AGSBX_ACTIVE_RELEASE_ID:-source_tree})  ·  獨立調優：$([ "$tuning_st" = 'present' ] && printf '%s已套用%s' "$c_c" "$c_0" || printf '%s未啟用%s' "$c_d" "$c_0")" 14
+    agsbx_ui_kv_row '系統環境：' "${os_name} / ${arch} / ${init_be}" 14
+    agsbx_ui_kv_row '管理程式：' "$([ "$app_st" = 'installed' ] && printf '%s已安裝%s' "$c_g" "$c_0" || printf '%s開發樹%s' "$c_d" "$c_0") (${AGSBX_ACTIVE_RELEASE_ID:-source_tree})  |  獨立調優：$([ "$tuning_st" = 'present' ] && printf '%s已套用%s' "$c_c" "$c_0" || printf '%s未啟用%s' "$c_d" "$c_0")" 14
   else
-    printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261225.14)}" "$takeover_st" "$op_label"
+    printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261225.15)}" "$takeover_st" "$op_label"
     printf 'Host: os=%s arch=%s init=%s  |  App: %s (%s)  |  Sys-Tuning: %s\n' \
       "$os_name" "$arch" "$init_be" "$app_st" "${AGSBX_ACTIVE_RELEASE_ID:-source_tree}" "$tuning_st"
   fi
@@ -117,7 +117,7 @@ agsbx_summary_print_redacted() {
       _agsbx_kv_get_into SUM_DEP 'server_addr' server_addr || server_addr='unset'
       _agsbx_kv_get_into SUM_DEP 'node_name' node_name || node_name='unset'
       if [ "$human" -eq 1 ]; then
-        agsbx_ui_kv_row '伺服器位址：' "${server_addr}  ${c_d}·  節點名稱：${node_name}${c_0}" 14
+        agsbx_ui_kv_row '伺服器位址：' "${server_addr}  |  節點名稱：${node_name}" 14
         agsbx_ui_kv_row '已啟用協議：' "${protos}" 14 '1;36'
         agsbx_ui_kv_row '啟用核心：'   "${cores:-無}" 14 '32'
       else
@@ -134,7 +134,7 @@ agsbx_summary_print_redacted() {
         fi
         if [ -n "$pval" ]; then
           port_line="${port_line}${port_line:+ }${p}=${pval}"
-          port_human="${port_human}${port_human:+ · }${p}:${pval}"
+          port_human="${port_human}${port_human:+ | }${p}:${pval}"
         fi
       done
       if [ -n "$port_line" ]; then
@@ -164,7 +164,7 @@ agsbx_summary_print_redacted() {
           _agsbx_kv_get_into SUM_SEC 'groups' sec_grps || sec_grps=''
           _agsbx_kv_get_into SUM_SEC 'needs_singbox' sec_br || sec_br='no'
           if [ "$human" -eq 1 ]; then
-            agsbx_ui_kv_row '二級代理：' "分組 [${sec_grps}]  ·  Sing-box 橋接：$([ "$sec_br" = 'yes' ] && printf '啟用' || printf '免橋接')" 14
+            agsbx_ui_kv_row '二級代理：' "分組 [${sec_grps}]  |  Sing-box 橋接：$([ "$sec_br" = 'yes' ] && printf '啟用' || printf '免橋接')" 14
           else
             printf 'Secondary: groups=[%s] singbox_bridge=%s\n' "$sec_grps" "$sec_br"
           fi
@@ -194,13 +194,30 @@ agsbx_summary_print_redacted() {
 
     if [ -f "${AGSBX_FILE_CERT_ACTIVE:-}" ] && [ ! -L "${AGSBX_FILE_CERT_ACTIVE:-}" ]; then
       if agsbx_kv_load "${AGSBX_FILE_CERT_ACTIVE}" SUM_CERT 'cert_active' 1 2>/dev/null; then
-        local c_gen='' c_src='' c_sni='' c_sha=''
+        local c_gen='' c_src='' c_sni='' c_sha='' c_path='' c_iss='' c_na='' c_rem='' c_days=''
+        local _re_cd='^[0-9]+$'
         _agsbx_kv_get_into SUM_CERT 'generation' c_gen || c_gen='unknown'
         _agsbx_kv_get_into SUM_CERT 'source' c_src || c_src='unknown'
         _agsbx_kv_get_into SUM_CERT 'sni' c_sni || c_sni='unknown'
         _agsbx_kv_get_into SUM_CERT 'sha256' c_sha || c_sha=''
+        _agsbx_kv_get_into SUM_CERT 'cert_path' c_path || c_path=''
         if [ "$human" -eq 1 ]; then
-          agsbx_ui_kv_row 'TLS 憑證：' "${c_sni}  ${c_d}(${c_src} · ${c_gen} · sha256:${c_sha:0:12})${c_0}" 14
+          agsbx_ui_kv_row 'TLS 憑證：' "${c_sni}  (${c_src} | ${c_gen} | sha256:${c_sha:0:12})" 14
+          if [ -n "$c_path" ] && [ -f "$c_path" ] && [ ! -L "$c_path" ] && command -v openssl >/dev/null 2>&1; then
+            c_iss=$(agsbx_http_run_clean_env openssl x509 -in "$c_path" -noout -issuer 2>/dev/null) || c_iss=''
+            c_iss="${c_iss#issuer=}"
+            c_iss="${c_iss# }"
+            if declare -F agsbx_cert_read_dates >/dev/null 2>&1 && agsbx_cert_read_dates "$c_path" SUM_CERT_DT 2>/dev/null; then
+              _agsbx_kv_get_into SUM_CERT_DT 'not_after_iso' c_na || c_na=''
+              _agsbx_kv_get_into SUM_CERT_DT 'remaining_secs' c_rem || c_rem=''
+              if [[ "$c_rem" =~ $_re_cd ]]; then
+                c_days=$(( c_rem / 86400 ))
+              fi
+            fi
+            if [ -n "$c_na" ] || [ -n "$c_iss" ]; then
+              agsbx_ui_kv_row '憑證詳情：' "${c_na:+有效至 ${c_na} UTC}${c_days:+（剩餘 ${c_days} 天）}${c_na:+${c_iss:+  |  }}${c_iss:+簽發：${c_iss}}" 14
+            fi
+          fi
         else
           printf 'Cert: gen=%s source=%s sni=%s sha256=%s\n' "$c_gen" "$c_src" "$c_sni" "${c_sha:0:12}"
         fi
@@ -234,7 +251,7 @@ agsbx_summary_print_redacted() {
         fi
 
         if [ "$human" -eq 1 ]; then
-          agsbx_ui_kv_row 'HTTPS 訂閱：' "埠 ${s_port} · 格式 ${s_fmt} · 密碼保護 $([ "$s_auth" = 'yes' ] && printf '開' || printf '關') · Clash $([ "$s_clmi" = 'yes' ] && printf '含' || printf '無') · 狀態 $([ "$s_state" = 'open' ] && printf '%s開放%s' "$c_g" "$c_0" || printf '%s%s%s' "$c_y" "$s_state" "$c_0")" 14
+          agsbx_ui_kv_row 'HTTPS 訂閱：' "埠 ${s_port} | 格式 ${s_fmt} | 密碼保護 $([ "$s_auth" = 'yes' ] && printf '開' || printf '關') | Clash $([ "$s_clmi" = 'yes' ] && printf '含' || printf '無') | 狀態 $([ "$s_state" = 'open' ] && printf '%s開放%s' "$c_g" "$c_0" || printf '%s%s%s' "$c_y" "$s_state" "$c_0")" 14
         else
           printf 'Subscription: enabled=yes auth_mode=%s format=%s port=%s state=%s pending=%s clmi=%s\n' \
             "$s_auth" "$s_fmt" "$s_port" "$s_state" "$s_pend" "$s_clmi"
@@ -266,7 +283,7 @@ agsbx_summary_print_redacted() {
     [ -f "${AGSBX_DIR_EXPORT:-}/jh.txt" ] && [ ! -L "${AGSBX_DIR_EXPORT:-}/jh.txt" ] && exp_jh_st='present'
     [ -f "${AGSBX_DIR_EXPORT:-}/clmi.yaml" ] && [ ! -L "${AGSBX_DIR_EXPORT:-}/clmi.yaml" ] && exp_clmi_st='present'
     if [ "$human" -eq 1 ]; then
-      agsbx_ui_kv_row '匯出檔案：' "jh.txt $([ "$exp_jh_st" = 'present' ] && printf '%s就緒%s' "$c_g" "$c_0" || printf '%s無%s' "$c_d" "$c_0")  ·  clmi.yaml $([ "$exp_clmi_st" = 'present' ] && printf '%s就緒%s' "$c_g" "$c_0" || printf '%s無%s' "$c_d" "$c_0")" 14
+      agsbx_ui_kv_row '匯出檔案：' "jh.txt $([ "$exp_jh_st" = 'present' ] && printf '%s就緒%s' "$c_g" "$c_0" || printf '%s無%s' "$c_d" "$c_0")  |  clmi.yaml $([ "$exp_clmi_st" = 'present' ] && printf '%s就緒%s' "$c_g" "$c_0" || printf '%s無%s' "$c_d" "$c_0")" 14
     else
       printf 'Exports: jh.txt=%s clmi.yaml=%s\n' "$exp_jh_st" "$exp_clmi_st"
     fi
@@ -280,7 +297,7 @@ agsbx_summary_print_redacted() {
         _agsbx_kv_get_into SUM_FW 'ufw.slots' fw_us || fw_us=''
         if [ "$human" -eq 1 ]; then
           if [ "$fw_hm" = 'yes' ] || [ -n "$fw_us" ]; then
-            agsbx_ui_kv_row '防火牆跳埠：' "跳埠=$([ "$fw_hm" = 'yes' ] && printf '受管' || printf '無')${fw_sr:+ · shypt=${fw_sr}}${fw_xr:+ · xhypt=${fw_xr}}${fw_us:+ · ufw=[${fw_us}]}" 14
+            agsbx_ui_kv_row '防火牆跳埠：' "跳埠=$([ "$fw_hm" = 'yes' ] && printf '受管' || printf '無')${fw_sr:+ | shypt=${fw_sr}}${fw_xr:+ | xhypt=${fw_xr}}${fw_us:+ | ufw=[${fw_us}]}" 14
           fi
         else
           printf 'Firewall: hop_managed=%s%s%s%s\n' \

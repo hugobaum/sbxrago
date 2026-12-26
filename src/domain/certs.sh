@@ -621,6 +621,55 @@ agsbx_cert_prepare_for_deploy() {
   return 0
 }
 
+# Print human-readable TLS certificate details to stderr on interactive TTY (always returns 0)
+agsbx_cert_print_info() {
+  local ns="${1:-DEPLOY_CERT}"
+  local label="${2:-TLS 憑證已就緒}"
+  local cert_p='' src='' sni='' idents='' sha='' gen=''
+  local issuer='' nb_iso='' na_iso='' rem_s='' rem_days=''
+  local re_int='^[0-9]+$'
+
+  if ! declare -F agsbx_ui_progress_enabled >/dev/null 2>&1 || ! agsbx_ui_progress_enabled; then
+    return 0
+  fi
+
+  _agsbx_kv_get_into "$ns" 'cert_path' cert_p || cert_p=''
+  _agsbx_kv_get_into "$ns" 'source' src || src='unknown'
+  _agsbx_kv_get_into "$ns" 'sni' sni || sni=''
+  _agsbx_kv_get_into "$ns" 'identifiers' idents || idents="$sni"
+  _agsbx_kv_get_into "$ns" 'sha256' sha || sha=''
+  _agsbx_kv_get_into "$ns" 'generation' gen || gen=''
+
+  if [ -n "$cert_p" ] && [ -f "$cert_p" ] && [ ! -L "$cert_p" ] && command -v openssl >/dev/null 2>&1; then
+    issuer=$(agsbx_http_run_clean_env openssl x509 -in "$cert_p" -noout -issuer 2>/dev/null) || issuer=''
+    issuer="${issuer#issuer=}"
+    issuer="${issuer# }"
+    if declare -F agsbx_cert_read_dates >/dev/null 2>&1 && agsbx_cert_read_dates "$cert_p" CERT_INFO_DT 2>/dev/null; then
+      _agsbx_kv_get_into CERT_INFO_DT 'not_before_iso' nb_iso || nb_iso=''
+      _agsbx_kv_get_into CERT_INFO_DT 'not_after_iso' na_iso || na_iso=''
+      _agsbx_kv_get_into CERT_INFO_DT 'remaining_secs' rem_s || rem_s=''
+      if [[ "$rem_s" =~ $re_int ]]; then
+        rem_days=$(( rem_s / 86400 ))
+      fi
+    fi
+  fi
+
+  agsbx_ui_step_ok "${label} (${src}${gen:+ | ${gen}})"
+  if [ -n "$sni" ]; then
+    agsbx_ui_step_note "憑證主體 / SAN：${sni}${idents:+ [${idents}]}"
+  fi
+  if [ -n "$issuer" ]; then
+    agsbx_ui_step_note "簽發機構：${issuer}"
+  fi
+  if [ -n "$nb_iso" ] && [ -n "$na_iso" ]; then
+    agsbx_ui_step_note "有效期間：${nb_iso} UTC ~ ${na_iso} UTC${rem_days:+（剩餘約 ${rem_days} 天）}"
+  fi
+  if [ -n "$sha" ]; then
+    agsbx_ui_step_note "SHA-256 指紋：${sha}"
+  fi
+  return 0
+}
+
 # --- 3. Presented TLS Fingerprint & Config Parity Verification (§6.3) ---
 
 # Check that live core config files reference the exact expected cert_path & key_path
@@ -1088,6 +1137,7 @@ _agsbx_cert_apply_generation_tx() {
   }
   agsbx_cert_prune_old_generations "${AGSBX_DIR_CERTS}" "$new_gen" "$prev_gen" || true
   agsbx_tx_finalize || return $?
+  agsbx_cert_print_info "$cand_ns" 'TLS 憑證已切換並驗證生效' || true
 
   # S5.2: Keep live subscription consistent after committed certificate rotation/rollback
   if [ "$sub_en" = 'yes' ] && declare -F agsbx_sub_republish_committed >/dev/null 2>&1; then

@@ -600,7 +600,7 @@ EOF_JSON_NODES
 
     if [ "$human" -eq 1 ]; then
       local title_sub="$host_addr"
-      [ "$redact" = 'yes' ] && title_sub="${host_addr} · 脫敏模式"
+      [ "$redact" = 'yes' ] && title_sub="${host_addr} | 脫敏模式"
       agsbx_ui_section 'AirGoSBX 節點配置' "$title_sub"
       if [ "$mode" = 'full' ]; then
         agsbx_ui_kv_row '版本／提交：' "${ver_str}  (${last_tx})" 14
@@ -627,9 +627,9 @@ EOF_JSON_NODES
         fi
         printf '\n'
         if [ "$mode" = 'net' ]; then
-          agsbx_ui_node_title "$label" "[${core} · ${p} · ${host_addr}:${port}]"
+          agsbx_ui_node_title "$label" "[${core} | ${p} | ${host_addr}:${port}]"
         else
-          agsbx_ui_node_title "$label" "[${core} · ${p} · :${port}]"
+          agsbx_ui_node_title "$label" "[${core} | ${p} | :${port}]"
         fi
         printf '%s\n' "$out_uri"
         node_printed=1
@@ -680,15 +680,20 @@ EOF_TEXT_NODES_HUMAN
           _agsbx_kv_get_into EXP_LIST_SUB 'sni' s_sni || s_sni=''
           _agsbx_kv_get_into EXP_LIST_SUB 'has_clmi' s_has_clmi || s_has_clmi='no'
           s_host="${s_sni:-$host_addr}"
+          s_host="${s_host#[}"
+          s_host="${s_host%]}"
           s_tok_disp="$s_tok"
           [ "$redact" != 'yes' ] || s_tok_disp='<redacted>'
-          s_base="https://${s_host}:${s_port}"
+          case "$s_host" in
+            *:*) s_base="https://[${s_host}]:${s_port}" ;;
+            *)   s_base="https://${s_host}:${s_port}" ;;
+          esac
           if [ "$s_auth" = 'yes' ]; then
-            agsbx_ui_kv_row '聚合訂閱：' "${s_base}/cgi-bin/sub/${s_tok_disp}/jhsub.txt  (${s_fmt})" 14 '36'
             if [ "$s_has_clmi" = 'yes' ]; then
-              agsbx_ui_kv_row 'Clash 訂閱：' "${s_base}/cgi-bin/sub/${s_tok_disp}/clmi.yaml  (${s_fmt})" 14 '36'
+              printf '  Clash 訂閱地址（%s）：\n%s/cgi-bin/sub/%s/clmi.yaml\n' "$s_fmt" "$s_base" "$s_tok_disp"
             fi
-            agsbx_ui_kv_row '網頁檢視：' "${s_base}/index.html#${s_tok_disp}/jhsub.txt" 14
+            printf '  聚合訂閱地址（%s）：\n%s/cgi-bin/sub/%s/jhsub.txt\n' "$s_fmt" "$s_base" "$s_tok_disp"
+            printf '  網頁檢視：\n%s/index.html#%s/jhsub.txt\n' "$s_base" "$s_tok_disp"
             if [ "$redact" = 'yes' ]; then
               agsbx_ui_kv_row '訂閱密碼：' '<redacted>' 14 '33'
             elif declare -F _agsbx_sub_read_secret_pass_file >/dev/null 2>&1 \
@@ -696,12 +701,14 @@ EOF_TEXT_NODES_HUMAN
               agsbx_ui_kv_row '訂閱密碼：' "$s_pass" 14 '33'
               unset s_pass
             fi
+            agsbx_ui_note '訂閱與網頁共用此密碼；客戶端需支援訂閱內容解密。'
           else
-            agsbx_ui_kv_row '聚合訂閱：' "${s_base}/${s_tok_disp}/jhsub.txt  (${s_fmt})" 14 '36'
             if [ "$s_has_clmi" = 'yes' ]; then
-              agsbx_ui_kv_row 'Clash 訂閱：' "${s_base}/${s_tok_disp}/clmi.yaml  (${s_fmt})" 14 '36'
+              printf '  Clash 訂閱地址（%s）：\n%s/%s/clmi.yaml\n' "$s_fmt" "$s_base" "$s_tok_disp"
             fi
-            agsbx_ui_kv_row '網頁檢視：' "${s_base}/index.html#${s_tok_disp}/jhsub.txt" 14
+            printf '  聚合訂閱地址（%s）：\n%s/%s/jhsub.txt\n' "$s_fmt" "$s_base" "$s_tok_disp"
+            printf '  網頁檢視：\n%s/index.html#%s/jhsub.txt\n' "$s_base" "$s_tok_disp"
+            agsbx_ui_kv_row '密碼保護：' '關閉（可直接使用以上 HTTPS 連結訂閱）' 14
           fi
         fi
       fi
@@ -788,9 +795,14 @@ EOF_TEXT_NODES
           _agsbx_kv_get_into EXP_LIST_SUB 'sni' s_sni || s_sni=''
           _agsbx_kv_get_into EXP_LIST_SUB 'has_clmi' s_has_clmi || s_has_clmi='no'
           s_host="${s_sni:-$host_addr}"
+          s_host="${s_host#[}"
+          s_host="${s_host%]}"
           s_tok_disp="$s_tok"
           [ "$redact" != 'yes' ] || s_tok_disp='<redacted>'
-          s_base="https://${s_host}:${s_port}"
+          case "$s_host" in
+            *:*) s_base="https://[${s_host}]:${s_port}" ;;
+            *)   s_base="https://${s_host}:${s_port}" ;;
+          esac
           if [ "$s_auth" = 'yes' ]; then
             printf '[sub-jhsub] %s/cgi-bin/sub/%s/jhsub.txt (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
             if [ "$s_has_clmi" = 'yes' ]; then

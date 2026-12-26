@@ -423,7 +423,7 @@ EOF_CF_STAT
     cf_out_h=$(_agsbx_diag_stats_human_bytes "${cf_out:-0}") || cf_out_h='0 B'
     if [ "$human" -eq 1 ]; then
       printf '\n'
-      agsbx_ui_kv_row 'CF TCP 快照：' "${cf_conn:-0} 條活躍連線  ·  RX ${cf_in_h}  ·  TX ${cf_out_h}  ${c_d}(僅 ESTABLISHED TCP，不含 UDP/QUIC)${c_0}" 14
+      agsbx_ui_kv_row 'CF TCP 快照：' "${cf_conn:-0} 條活躍連線  |  RX ${cf_in_h}  |  TX ${cf_out_h}  ${c_d}(僅 ESTABLISHED TCP，不含 UDP/QUIC)${c_0}" 14
     else
       printf 'Cloudflare TCP Snapshot: active_conns=%s rx=%s tx=%s (active ESTABLISHED TCP only; excludes UDP/QUIC)\n' \
         "${cf_conn:-0}" "$cf_in_h" "$cf_out_h"

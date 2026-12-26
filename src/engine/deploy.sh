@@ -651,6 +651,7 @@ agsbx_engine_deploy_run() {
   }
 
   # === STAGE 0: Begin Transaction ===
+  agsbx_ui_step "[1/6] 主機環境檢查與埠號規劃 (協議: ${protos} | 核心: ${cores})"
   agsbx_tx_begin "$op" || {
     rc=$?
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
@@ -1079,6 +1080,8 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   # === STAGE 2: Offline Preparation (Zero Live Service Interruption) ===
+  agsbx_ui_step_ok "環境與埠號規劃通過 (位址: ${server_addr} | 節點: ${node_name})"
+  agsbx_ui_step "[2/6] 準備核心程式、憑據、TLS 憑證與離線設定校驗"
   agsbx_tx_advance_stage 'STAGE_2_PREPARE' || {
     rc=$?
     _agsbx_deploy_fail_abort 'stage2_advance_failed' "$rc" "$we_acquired_lock" '' || rc=$?
@@ -1134,6 +1137,7 @@ EOF_DEPLOY_CONFLICTS
         if [ "$ver_rc" -eq 0 ]; then
           need_install_xr='no'
           cand_xray_bin="${AGSBX_DIR_BIN}/xray"
+          agsbx_ui_step_note "複用本機已安裝的 Xray v${xray_ver}"
         fi
       fi
     fi
@@ -1162,6 +1166,7 @@ EOF_DEPLOY_CONFLICTS
         if [ "$ver_rc" -eq 0 ]; then
           need_install_sb='no'
           cand_sb_bin="${AGSBX_DIR_BIN}/sing-box"
+          agsbx_ui_step_note "複用本機已安裝的 Sing-box v${sb_ver}"
         fi
       fi
     fi
@@ -1189,6 +1194,7 @@ EOF_DEPLOY_CONFLICTS
       caddy_mode='reuse'
       need_install_caddy='no'
       cand_caddy_bin="${AGSBX_DIR_BIN}/caddy"
+      agsbx_ui_step_note "複用本機已安裝的 Caddy (NaiveProxy)"
     else
       caddy_mode="$naive_build_req"
       need_install_caddy='yes'
@@ -1209,6 +1215,7 @@ EOF_DEPLOY_CONFLICTS
       && agsbx_core_mita_is_managed 2>/dev/null && agsbx_core_mita_pkg_installed "$mita_pkg_fmt" 2>/dev/null; then
       need_install_mita='no'
       mita_ver=$(agsbx_core_mita_installed_version "$mita_pkg_fmt" 2>/dev/null) || mita_ver=''
+      agsbx_ui_step_note "複用本機已安裝的 Mita v${mita_ver:-unknown}"
     else
       need_install_mita='yes'
       local sc_mt_dir="${AGSBX_TX_STAGING_DIR}/sc-mita"
@@ -1233,6 +1240,7 @@ EOF_DEPLOY_CONFLICTS
       if [ -n "$cf_ver" ] && agsbx_semver_ge "$cf_ver" "${AGSBX_CLOUDFLARED_MIN_VERSION:-2025.4.0}" 2>/dev/null; then
         need_install_cf='no'
         cand_cf_bin="${AGSBX_DIR_BIN}/cloudflared"
+        agsbx_ui_step_note "複用本機已安裝的 Cloudflared v${cf_ver}"
       fi
     fi
     if [ "$need_install_cf" = 'yes' ]; then
@@ -1280,6 +1288,7 @@ EOF_DEPLOY_CONFLICTS
   [ "$need_ss" != 'yes' ] || agsbx_secrets_prepare_ss2022_kv "${stage_sec}/ss2022.kv" "${AGSBX_DIR_SECRETS}/ss2022.kv" "$cand_sb_bin" DEPLOY_SS || { rc=$?; _agsbx_deploy_fail_abort 'prepare_ss2022_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
   [ "$need_socks" != 'yes' ] || agsbx_secrets_prepare_socks_kv "${stage_sec}/socks.kv" "${AGSBX_DIR_SECRETS}/socks.kv" DEPLOY_SOCKS || { rc=$?; _agsbx_deploy_fail_abort 'prepare_socks_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
   if [ -n "$warp_rule" ]; then
+    agsbx_ui_step_note "正在準備 Cloudflare WARP 帳戶與出站金鑰 (規則: ${warp_rule})..."
     agsbx_warp_prepare_kv "${stage_sec}/warp.kv" "${AGSBX_FILE_SECRET_WARP}" || { rc=$?; _agsbx_deploy_fail_abort 'prepare_warp_failed' "$rc" "$we_acquired_lock" '' || rc=$?; return "$rc"; }
   fi
   if [ "$need_caddy" = 'yes' ]; then
@@ -1296,6 +1305,7 @@ EOF_DEPLOY_CONFLICTS
   if [ "$need_tls" = 'yes' ]; then
     stage_cert_active="${AGSBX_TX_STAGING_DIR}/certs-active.kv"
     if [ "$cert_class_b" = 'yes' ]; then
+      agsbx_ui_step_note "ACME 驗證需要臨時釋放 80/443 埠，已排入切換階段申請正式憑證..."
       classb_dummy_dir="${AGSBX_TX_STAGING_DIR}/.classb_dummy"
       agsbx_cert_generate_selfsigned "$classb_dummy_dir" DEPLOY_CERT_DUMMY "${cert_sni:-classb.invalid}" '' \
         && agsbx_cert_write_active_kv "$stage_cert_active" DEPLOY_CERT_DUMMY || {
@@ -1304,6 +1314,7 @@ EOF_DEPLOY_CONFLICTS
           return "$rc"
         }
     else
+      agsbx_ui_step_note "正在準備 TLS 憑證 (來源: ${cert_source:-auto})..."
       agsbx_cert_prepare_for_deploy DEPLOY_CERT_PLAN "$stage_cert_active" "${AGSBX_DIR_CERTS}" DEPLOY_CERT || {
         rc=$?
         _agsbx_deploy_fail_abort 'prepare_tls_cert_failed' "$rc" "$we_acquired_lock" '' || rc=$?
@@ -1311,6 +1322,7 @@ EOF_DEPLOY_CONFLICTS
       }
       if [ "$(agsbx_kv_get DEPLOY_CERT 'deferred_until_caddy' 2>/dev/null)" = 'yes' ]; then
         cert_deferred_caddy='yes'
+        agsbx_ui_step_note "共用 Caddy ACME 憑證將於 Caddy 啟動後自動簽發並匯入..."
         classb_dummy_dir="${AGSBX_TX_STAGING_DIR}/.caddy_dummy"
         agsbx_cert_generate_selfsigned "$classb_dummy_dir" DEPLOY_CERT_DUMMY "${cert_sni:-caddy.invalid}" '' \
           && agsbx_cert_write_active_kv "$stage_cert_active" DEPLOY_CERT_DUMMY || {
@@ -1329,6 +1341,7 @@ EOF_DEPLOY_CONFLICTS
         _agsbx_kv_get_into DEPLOY_CERT 'sha256' cert_sha || cert_sha=''
         _agsbx_kv_get_into DEPLOY_CERT 'cert_path' cert_path || cert_path=''
         _agsbx_kv_get_into DEPLOY_CERT 'key_path' key_path || key_path=''
+        agsbx_cert_print_info DEPLOY_CERT 'TLS 憑證已就緒' || true
         if [ "$cert_source" = 'external' ] && [ -n "$cert_ext_c" ] && [ -n "$cert_ext_k" ]; then
           stage_ext_src="${AGSBX_TX_STAGING_DIR}/external-source.kv"
           agsbx_cert_external_write_source_kv "$stage_ext_src" "$cert_ext_c" "$cert_ext_k" "$cert_sni" || {
@@ -1562,6 +1575,8 @@ EOF_DEPLOY_CONFLICTS
   _agsbx_deploy_abort_if_signaled "$we_acquired_lock" "$created_cert_gen_dir" || return $?
 
   # === STAGE 3: Complete Pre-Cutover Snapshot ===
+  agsbx_ui_step_ok "核心設定離線校驗通過"
+  agsbx_ui_step "[3/6] 建立交易切換快照（失敗時可完整回滾）"
   agsbx_tx_advance_stage 'STAGE_3_SNAPSHOT' || {
     rc=$?
     _agsbx_deploy_fail_abort 'stage3_advance_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
@@ -1777,6 +1792,7 @@ EOF_DEPLOY_CONFLICTS
   _agsbx_deploy_abort_if_signaled "$we_acquired_lock" "$created_cert_gen_dir" || return $?
 
   # === STAGE 4: Dependency-Ordered Cutover (INTENT -> ACT -> DONE) ===
+  agsbx_ui_step "[4/6] 切換設定、安裝系統套件並啟動服務"
   agsbx_tx_advance_stage 'STAGE_4_CUTOVER' || {
     rc=$?
     _agsbx_deploy_fail_abort 'stage4_advance_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
@@ -1920,6 +1936,7 @@ EOF_DEPLOY_CONFLICTS
 
   # Deferred Caddy shared cert import: wait for Caddy to issue cert, import immutable generation, re-render dependent cores
   if [ "$cut_ok" -eq 1 ] && [ "$cert_deferred_caddy" = 'yes' ]; then
+    agsbx_ui_step_note "正在等待 Caddy 自動簽發並匯入 ${naive_domain} TLS 憑證..."
     agsbx_core_caddy_wait_and_import_cert "$naive_domain" "${AGSBX_DIR_CERTS}" DEPLOY_CERT "$cert_prev_gen" "${AGSBX_DIR_CERT_CADDY}" \
       && agsbx_cert_write_active_kv "$stage_cert_active" DEPLOY_CERT || cut_ok=0
     if [ "$cut_ok" -eq 1 ]; then
@@ -1933,6 +1950,7 @@ EOF_DEPLOY_CONFLICTS
       _agsbx_kv_get_into DEPLOY_CERT 'sha256' cert_sha || cert_sha=''
       _agsbx_kv_get_into DEPLOY_CERT 'cert_path' cert_path || cert_path=''
       _agsbx_kv_get_into DEPLOY_CERT 'key_path' key_path || key_path=''
+      agsbx_cert_print_info DEPLOY_CERT 'Caddy ACME 共用憑證匯入成功' || true
       if [ "$need_xray" = 'yes' ]; then
         "$xr_render" "${AGSBX_TX_STAGING_DIR}/xray.json" "$stage_sec" '' '' "$cand_xray_bin" \
           "$stage_tpaths" "${AGSBX_DIR_CERTS}" "$stage_cert_active" "$stage_xdrive_json" "$stage_sec_state" "${stage_sec}/warp.kv" \
@@ -1948,6 +1966,7 @@ EOF_DEPLOY_CONFLICTS
 
   # Step 4C: Class B ACME issuance (stop conflicting managed services, issue real cert, re-render)
   if [ "$cut_ok" -eq 1 ] && [ "$cert_class_b" = 'yes' ]; then
+    agsbx_ui_step_note "正在暫停佔用驗證埠的核心以申請 ACME 憑證..."
     if [ "$prev_xr_active" = 'active' ] || [ "$retire_xray" = 'yes' ]; then
       agsbx_tx_apply_service_action 'svc_xray' 'xray' 'stop' || cut_ok=0
     fi
@@ -1968,6 +1987,7 @@ EOF_DEPLOY_CONFLICTS
       _agsbx_kv_get_into DEPLOY_CERT 'sha256' cert_sha || cert_sha=''
       _agsbx_kv_get_into DEPLOY_CERT 'cert_path' cert_path || cert_path=''
       _agsbx_kv_get_into DEPLOY_CERT 'key_path' key_path || key_path=''
+      agsbx_cert_print_info DEPLOY_CERT 'ACME 正式憑證申請成功' || true
     fi
     if [ "$cut_ok" -eq 1 ] && [ "$need_xray" = 'yes' ]; then
       "$xr_render" "${AGSBX_TX_STAGING_DIR}/xray.json" "$stage_sec" '' '' "$cand_xray_bin" \
@@ -1992,6 +2012,7 @@ EOF_DEPLOY_CONFLICTS
 
   # Step 4D: Apply configs, units, and start remaining cores (Sing-box -> Xray -> Mita)
   if [ "$cut_ok" -eq 1 ] && [ "$need_singbox" = 'yes' ] && [ "$sb_started_early" != 'yes' ]; then
+    agsbx_ui_step_note "正在套用 Sing-box 設定並啟動服務..."
     agsbx_tx_apply_file 'cfg_singbox' "${AGSBX_TX_STAGING_DIR}/sing-box.json" "${AGSBX_DIR_CONFIG}/sing-box.json" 0600 \
       && agsbx_tx_apply_service_unit 'unit_singbox' 'singbox' 'Airgosbx Sing-box Core Service' \
         "${AGSBX_DIR_BIN}/sing-box run -c ${AGSBX_DIR_CONFIG}/sing-box.json" '' '' \
@@ -2004,6 +2025,7 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   if [ "$cut_ok" -eq 1 ] && [ "$need_xray" = 'yes' ]; then
+    agsbx_ui_step_note "正在套用 Xray 設定並啟動服務..."
     local xr_extra_u=''
     if [ "$sec_xr_bridge" = 'yes' ]; then
       xr_extra_u=$(printf 'Wants=agsbx-singbox.service\nAfter=agsbx-singbox.service')
@@ -2017,6 +2039,7 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   if [ "$cut_ok" -eq 1 ] && [ "$need_mita" = 'yes' ]; then
+    agsbx_ui_step_note "正在安裝／套用 Mita (Mieru) 設定與防火牆規則..."
     local mita_dep_mode='off' mita_pkg_op='config_only' mita_pat='' mita_cu='no' mita_cg='no'
     local had_u_snap='no' had_g_snap='no' cached_pkg_base=''
     [ "$sec_mita_bridge" = 'yes' ] && mita_dep_mode='bridge'
@@ -2093,8 +2116,10 @@ EOF_DEPLOY_CONFLICTS
         && agsbx_tx_apply_service_action 'svc_argo' 'cloudflared' "$argo_svc_act" || cut_ok=0
     fi
     if [ "$cut_ok" -eq 1 ] && [ "$argo_mode" = 'temporary' ]; then
+      agsbx_ui_step_note "正在等待 Cloudflare Argo 臨時隧道分配域名..."
       argo_domain=$(agsbx_argo_wait_temp_domain "${AGSBX_DIR_LOGS}/cloudflared.log") || cut_ok=0
       if [ "$cut_ok" -eq 1 ]; then
+        agsbx_ui_step_ok "Argo 臨時域名已就緒：${argo_domain}"
         agsbx_argo_write_state "${AGSBX_TX_STAGING_DIR}/argo.kv" 'temporary' "$argo_target" "$argo_origin_core" "$argo_origin_port" "$argo_domain" \
           && agsbx_kv_set DEPLOY_STG_DEP 'argo_domain' "$argo_domain" \
           && agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/deployment.kv" DEPLOY_STG_DEP 'deployment' 1 0600 || cut_ok=0
@@ -2150,6 +2175,7 @@ EOF_DEPLOY_CONFLICTS
 
   # Step 4G (Subscription Step 1 if deferred + Step 2): Write 7-field pending.kv, close public entry, atomic swap
   if [ "$cut_ok" -eq 1 ] && [ "$sub_en" = 'yes' ]; then
+    agsbx_ui_step_note "正在切換 HTTPS 訂閱檔案與本地 CGI 閘道（埠 ${sub_port}）..."
     sub_cand_dir="${AGSBX_TX_STAGING_DIR}/sub_cand"
     if [ "$sub_staged" != 'yes' ]; then
       agsbx_sub_stage_and_verify_candidate "$sub_cand_dir" DEPLOY_SUB_PLAN "${AGSBX_TX_STAGING_DIR}/jh.txt" "$stage_clmi" \
@@ -2219,6 +2245,7 @@ EOF_DEPLOY_CONFLICTS
   _agsbx_deploy_abort_if_signaled "$we_acquired_lock" "$created_cert_gen_dir" || return $?
 
   # === STAGE 5: Full Multi-Core Health Verification Matrix ===
+  agsbx_ui_step "[5/6] 執行多核心健康檢查、TLS 指紋驗證與訂閱迴路測試"
   agsbx_tx_advance_stage 'STAGE_5_VERIFY' || {
     rc=$?
     _agsbx_deploy_fail_abort 'stage5_advance_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
@@ -2296,6 +2323,8 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   # === STAGE 6: Sole Commit Point & Post-Commit Finalization ===
+  agsbx_ui_step_ok "多核心健康檢查與監聽埠驗證通過"
+  agsbx_ui_step "[6/6] 提交部署交易並完成收尾"
   _agsbx_deploy_abort_if_signaled "$we_acquired_lock" "$created_cert_gen_dir" || return $?
   agsbx_tx_commit || {
     _agsbx_deploy_fail_abort 'stage6_commit_failed' 4 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
@@ -2308,7 +2337,9 @@ EOF_DEPLOY_CONFLICTS
   rc=0
   if [ "$sub_en" = 'yes' ] || [ "$retire_sub" = 'yes' ]; then
     # Step 3B: Post-commit finalization (ONLY after sole commit point: open public entry, clear pending.kv, prune stale plain)
+    [ "$sub_en" != 'yes' ] || agsbx_ui_step_note "正在開放 HTTPS 訂閱入口並啟動本地 HTTP 後端..."
     agsbx_tx_finalize 'agsbx_sub_tx_finalize_hook' || rc=$?
+    [ "$rc" -ne 0 ] || [ "$sub_en" != 'yes' ] || agsbx_ui_step_ok "HTTPS 訂閱服務已開放並通過健康檢查 (埠 ${sub_port})"
   else
     agsbx_tx_finalize || rc=$?
   fi
@@ -2317,6 +2348,7 @@ EOF_DEPLOY_CONFLICTS
     return "$rc"
   fi
 
+  agsbx_ui_step_ok "部署交易已正式提交，正在輸出摘要與節點資訊"
   agsbx_summary_print_deploy_result "$showlinks_policy" "$op" || true
 
   [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release

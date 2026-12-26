@@ -192,12 +192,18 @@ _agsbx_http_fetch_via_curl() {
   local allow_csv="${3:-}"
   local max_time="${4:-120}"
   local accept_hdr="${5:-}"
+  local show_progress="${6:-no}"
   local connect_t="${AGSBX_HTTP_CONNECT_TIMEOUT:-15}"
   local max_hops="${AGSBX_HTTP_MAX_REDIRECTS:-5}"
   local ua="airgosbx-dev2/${AGSBX_SEMVER:-2.0.0}"
   local cur_url="$url" hop=0 hdr_file http_code curl_rc loc next_url chk_rc
+  local use_bar='no'
   local re_code='^[0-9]{3}$'
   local curl_args
+
+  if [ "$show_progress" = 'yes' ] && declare -F agsbx_ui_progress_enabled >/dev/null 2>&1 && agsbx_ui_progress_enabled; then
+    use_bar='yes'
+  fi
 
   hdr_file=$(mktemp "${tmp_out}.hdr.XXXXXX") || return 1
   chmod 0600 -- "$hdr_file" || { rm -f -- "$hdr_file"; return 1; }
@@ -213,24 +219,42 @@ _agsbx_http_fetch_via_curl() {
 
     : > "$hdr_file"
     : > "$tmp_out"
-    curl_args=(
-      curl -sS
-      --proto '=https'
-      --max-redirs 0
-      --connect-timeout "$connect_t"
-      --max-time "$max_time"
-      -A "$ua"
-      -D "$hdr_file"
-      -o "$tmp_out"
-      -w '%{http_code}'
-    )
+    if [ "$use_bar" = 'yes' ]; then
+      curl_args=(
+        curl '-#' -S
+        --proto '=https'
+        --max-redirs 0
+        --connect-timeout "$connect_t"
+        --max-time "$max_time"
+        -A "$ua"
+        -D "$hdr_file"
+        -o "$tmp_out"
+        -w '%{http_code}'
+      )
+    else
+      curl_args=(
+        curl -sS
+        --proto '=https'
+        --max-redirs 0
+        --connect-timeout "$connect_t"
+        --max-time "$max_time"
+        -A "$ua"
+        -D "$hdr_file"
+        -o "$tmp_out"
+        -w '%{http_code}'
+      )
+    fi
     if [ -n "$accept_hdr" ]; then
       curl_args+=( -H "Accept: ${accept_hdr}" )
     fi
     curl_args+=( -- "$cur_url" )
 
     curl_rc=0
-    http_code=$(agsbx_http_run_clean_env "${curl_args[@]}" 2>/dev/null) || curl_rc=$?
+    if [ "$use_bar" = 'yes' ]; then
+      http_code=$(agsbx_http_run_clean_env "${curl_args[@]}") || curl_rc=$?
+    else
+      http_code=$(agsbx_http_run_clean_env "${curl_args[@]}" 2>/dev/null) || curl_rc=$?
+    fi
     AGSBX_HTTP_LAST_URL="$cur_url"
     AGSBX_HTTP_LAST_STATUS="$http_code"
 
@@ -298,10 +322,16 @@ _agsbx_http_fetch_via_wget() {
   local allow_csv="${3:-}"
   local max_time="${4:-120}"
   local accept_hdr="${5:-}"
+  local show_progress="${6:-no}"
   local max_hops="${AGSBX_HTTP_MAX_REDIRECTS:-5}"
   local ua="airgosbx-dev2/${AGSBX_SEMVER:-2.0.0}"
   local wget_help is_gnu='no' cur_url="$url" hop=0 hdr_file wget_rc http_code loc next_url chk_rc
+  local use_bar='no'
   local wget_args
+
+  if [ "$show_progress" = 'yes' ] && declare -F agsbx_ui_progress_enabled >/dev/null 2>&1 && agsbx_ui_progress_enabled; then
+    use_bar='yes'
+  fi
 
   wget_help=$(agsbx_http_run_clean_env wget --help 2>&1) || true
   case "$wget_help" in
@@ -319,7 +349,11 @@ _agsbx_http_fetch_via_wget() {
     if [ "$chk_rc" -ne 0 ]; then
       return "$chk_rc"
     fi
-    wget_args=( wget -q -T "$max_time" -U "$ua" -O "$tmp_out" )
+    if [ "$use_bar" = 'yes' ]; then
+      wget_args=( wget -T "$max_time" -U "$ua" -O "$tmp_out" )
+    else
+      wget_args=( wget -q -T "$max_time" -U "$ua" -O "$tmp_out" )
+    fi
     if [ -n "$accept_hdr" ]; then
       wget_args+=( --header="Accept: ${accept_hdr}" )
     fi
@@ -333,7 +367,12 @@ _agsbx_http_fetch_via_wget() {
     fi
     AGSBX_HTTP_LAST_URL="$cur_url"
     AGSBX_HTTP_LAST_STATUS=''
-    if agsbx_http_run_clean_env "${wget_args[@]}" 2>/dev/null; then
+    if [ "$use_bar" = 'yes' ]; then
+      if agsbx_http_run_clean_env "${wget_args[@]}"; then
+        AGSBX_HTTP_LAST_STATUS='200'
+        return 0
+      fi
+    elif agsbx_http_run_clean_env "${wget_args[@]}" 2>/dev/null; then
       AGSBX_HTTP_LAST_STATUS='200'
       return 0
     fi
@@ -418,7 +457,7 @@ _agsbx_http_fetch_via_wget() {
 }
 
 # Hardened HTTPS file fetcher with allowlist enforcement and atomic destination placement.
-# Args: $1=url, $2=dest_abs_path, $3=allowed_hosts_csv, $4=max_time(opt), $5=accept_hdr(opt)
+# Args: $1=url, $2=dest_abs_path, $3=allowed_hosts_csv, $4=max_time(opt), $5=accept_hdr(opt), $6=show_progress(yes|no)
 # Returns: 0=ok, 1=4xx/write err, 2=bad input/non-https, 3=host blocked, 6=no client, 7=transient err
 agsbx_http_fetch_file() {
   local url="${1:-}"
@@ -426,6 +465,7 @@ agsbx_http_fetch_file() {
   local allow_csv="${3:-}"
   local max_time="${4:-${AGSBX_HTTP_MAX_TIME:-120}}"
   local accept_hdr="${5:-}"
+  local show_progress="${6:-no}"
   local re_pos='^[1-9][0-9]*$'
   local chk_rc=0 client parent tmp_out fetch_rc=0
 
@@ -468,9 +508,9 @@ agsbx_http_fetch_file() {
   fi
 
   if [ "$client" = 'curl' ]; then
-    _agsbx_http_fetch_via_curl "$url" "$tmp_out" "$allow_csv" "$max_time" "$accept_hdr" || fetch_rc=$?
+    _agsbx_http_fetch_via_curl "$url" "$tmp_out" "$allow_csv" "$max_time" "$accept_hdr" "$show_progress" || fetch_rc=$?
   else
-    _agsbx_http_fetch_via_wget "$url" "$tmp_out" "$allow_csv" "$max_time" "$accept_hdr" || fetch_rc=$?
+    _agsbx_http_fetch_via_wget "$url" "$tmp_out" "$allow_csv" "$max_time" "$accept_hdr" "$show_progress" || fetch_rc=$?
   fi
 
   if [ "$fetch_rc" -ne 0 ]; then

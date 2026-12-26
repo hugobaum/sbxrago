@@ -17,6 +17,7 @@ _AGSBX_MOD_CLI_TUI_LOADED=1
 
 _AGSBX_TUI_SAVED_STTY=''
 _AGSBX_TUI_ACTIVE=0
+_AGSBX_TUI_ALT_SCREEN=0
 _AGSBX_TUI_BASE_REL=''
 _AGSBX_TUI_BASE_TX=''
 _AGSBX_TUI_BASE_TAKEOVER=''
@@ -70,17 +71,26 @@ _agsbx_tui_clear_screen() {
 
 _agsbx_tui_restore_term() {
   if [ "$_AGSBX_TUI_ACTIVE" -eq 1 ]; then
+    if [ "$_AGSBX_TUI_ALT_SCREEN" -eq 1 ]; then
+      printf '\033[999;1H\n\033[?1049l'
+      _AGSBX_TUI_ALT_SCREEN=0
+    fi
     if [ -n "$_AGSBX_TUI_SAVED_STTY" ] && command -v stty >/dev/null 2>&1; then
       stty "$_AGSBX_TUI_SAVED_STTY" 2>/dev/null || stty sane 2>/dev/null || true
     fi
     _agsbx_tui_show_cursor
     _AGSBX_TUI_ACTIVE=0
   fi
+  return 0
 }
 
 _agsbx_tui_enter_term() {
   if [ -t 0 ] && command -v stty >/dev/null 2>&1; then
     _AGSBX_TUI_SAVED_STTY=$(stty -g 2>/dev/null) || _AGSBX_TUI_SAVED_STTY=''
+  fi
+  if _agsbx_tui_is_interactive; then
+    printf '\033[?1049h\033[H\033[2J'
+    _AGSBX_TUI_ALT_SCREEN=1
   fi
   _AGSBX_TUI_ACTIVE=1
   trap '_agsbx_tui_restore_term' EXIT
@@ -119,7 +129,7 @@ _agsbx_tui_tick_cat_inplace() {
     fi
   fi
 
-  printf '\033[s\033[1;1H%*s\033[33m%s\033[0m\033[K\033[2;1H%*s\033[33m%s\033[0m\033[K\033[u' \
+  printf '\0337\033[1;1H%*s\033[33m%s\033[0m\033[K\033[2;1H%*s\033[33m%s\033[0m\033[K\0338' \
     "$_AGSBX_TUI_CAT_POS" '' "$r1" "$_AGSBX_TUI_CAT_POS" '' "$r2"
 }
 
@@ -320,7 +330,7 @@ _agsbx_tui_print_header() {
   _agsbx_tui_clear_screen
   if [ "$mode" = 'banner' ]; then
     agsbx_ui_print_brand_banner \
-      "${AGSBX_VERSION:-v2.0.0 (261225.14)}" \
+      "${AGSBX_VERSION:-v2.0.0 (261225.15)}" \
       "$badge" "$bcolor" \
       "$_AGSBX_TUI_CAT_POS" "$_AGSBX_TUI_CAT_DIR" "$_AGSBX_TUI_CAT_FRAME"
     if [ -n "$subtitle" ] && [ "$subtitle" != '主選單' ]; then
@@ -334,12 +344,12 @@ _agsbx_tui_print_header() {
   else
     if agsbx_tty_supports_color 1; then
       printf '  \033[1;32mAirGoSBX\033[1;36mみ\033[0m  \033[2m%s\033[0m  \033[%sm[%s]\033[0m\n' \
-        "${AGSBX_VERSION:-v2.0.0 (261225.14)}" "$bcolor" "$badge"
+        "${AGSBX_VERSION:-v2.0.0 (261225.15)}" "$bcolor" "$badge"
       if [ -n "$subtitle" ]; then
         printf '  \033[1;36m%s\033[0m\n' "$subtitle"
       fi
     else
-      printf '  AirGoSBXみ  %s  [%s]\n' "${AGSBX_VERSION:-v2.0.0 (261225.14)}" "$badge"
+      printf '  AirGoSBXみ  %s  [%s]\n' "${AGSBX_VERSION:-v2.0.0 (261225.15)}" "$badge"
       if [ -n "$subtitle" ]; then
         printf '  %s\n' "$subtitle"
       fi
@@ -802,6 +812,7 @@ agsbx_tui_exec_confirmed() {
     env_args=(
       "AGSBX_ROOT=${AGSBX_ROOT}"
       "AGSBX_LOCK_FILE=${AGSBX_LOCK_FILE}"
+      "AGSBX_INVOKED_VIA=tui"
       "AGSBX_EXPECTED_RELEASE_ID=${prev_rel}"
       "AGSBX_EXPECTED_LAST_TX_ID=${prev_tx}"
     )
@@ -1448,7 +1459,7 @@ _agsbx_tui_wb_inbound_extra_fm() {
     _agsbx_tui_menu_row "$cursor" 2 '2. XHTTP 傳輸模式' \
       "xh=$(agsbx_opt_get 'xhmode' 2>/dev/null || printf 'auto') vx=$(agsbx_opt_get 'vxmode' 2>/dev/null || printf 'auto') cdn=$(agsbx_opt_get 'xvcdnmode' 2>/dev/null || printf 'auto')" 26
     _agsbx_tui_menu_row "$cursor" 3 '3. FinalMask 模組' 'vlfm / xhfm / vxfm / vwfm / vmfm / xhyfm / xvcdnfm / xvargofm' 26
-    _agsbx_tui_menu_row "$cursor" 4 '4. FM 密鑰與常用參數' 'fmpass / fmheader（不回顯）· fmascii / fmpadding / fmfraglen / fmnoise' 26
+    _agsbx_tui_menu_row "$cursor" 4 '4. FM 密鑰與常用參數' 'fmpass / fmheader（不回顯）| fmascii / fmpadding / fmfraglen / fmnoise' 26
     _agsbx_tui_menu_row "$cursor" 5 '5. 套用快捷預設方案' 'REALITY+fragment / XHTTP+packet-up / Hy2+noise / 全部清除' 26
     _agsbx_tui_menu_row "$cursor" 6 '0. 返回上級' '回到入站與協議' 26
     _agsbx_tui_footer '↑↓ 移動  |  Enter 確認  |  1-5 直達  |  B/0 返回  |  Q 離開'
@@ -1665,7 +1676,7 @@ _agsbx_tui_wb_inbound() {
     _agsbx_tui_print_header 'Deploy & Config  >  1. 入站與協議' 'compact'
     _agsbx_tui_print_deploy_overview "$op"
     printf '\n'
-    _agsbx_tui_menu_row "$cursor" 1 '1. 選擇與編輯協議' '全部 19 協議五分組（Space 開關 · Enter 直接改埠）' 24
+    _agsbx_tui_menu_row "$cursor" 1 '1. 選擇與編輯協議' '全部 19 協議五分組（Space 開關 | Enter 直接改埠）' 24
     _agsbx_tui_menu_row "$cursor" 2 '2. 接入方式 (CDN/Argo)' '直連 / CDN 域名 / Argo 臨時或固定隧道 / XDRIVE' 24
     _agsbx_tui_menu_row "$cursor" 3 '3. 已選協議與 Extra/FM' '快速檢視已選協議欄位、跳埠與 FinalMask 預設' 24
     _agsbx_tui_menu_row "$cursor" 4 'k. 貼入 key=value 覆寫' '支援單條或多條變數貼入（與 CLI 共用白名單校驗）' 24
@@ -1792,7 +1803,7 @@ _agsbx_tui_wb_outbound() {
             if [ -n "$warp_cur" ] && _agsbx_spec_warp_covers_core "$warp_cur" "$p_core"; then
               p_note="${p_note}${p_note:+ / }與 WARP(${warp_cur}) 互斥"
             fi
-            printf '  · %-9s (core=%s)%s\n' "$p" "$p_core" "${p_note:+ [${p_note}]}"
+            printf '  - %-9s (core=%s)%s\n' "$p" "$p_core" "${p_note:+ [${p_note}]}"
           done
         fi
         if _agsbx_tui_prompt_line '輸入組編號 (1..16，留空取消)' g_idx && [ -n "$g_idx" ]; then
@@ -2573,10 +2584,10 @@ _agsbx_tui_print_committed_params_redacted() {
     && agsbx_kv_load "${AGSBX_FILE_STATE_PORTS}" TUI_EFF_PORTS 'ports' 1 2>/dev/null; then
     for p in $AGSBX_PROTO_ALL sub_proxy; do
       p_val=$(agsbx_kv_get TUI_EFF_PORTS "port.${p}" 2>/dev/null) || p_val=''
-      [ -n "$p_val" ] && ports_str="${ports_str}${ports_str:+ · }${p}:${p_val}"
+      [ -n "$p_val" ] && ports_str="${ports_str}${ports_str:+ | }${p}:${p_val}"
     done
     _agsbx_kv_get_into TUI_EFF_PORTS 'range.mieru' p_val || p_val=''
-    [ -n "$p_val" ] && ports_str="${ports_str}${ports_str:+ · }mierurange:${p_val}"
+    [ -n "$p_val" ] && ports_str="${ports_str}${ports_str:+ | }mierurange:${p_val}"
     [ -n "$ports_str" ] && agsbx_ui_kv_row '埠號配置：' "$ports_str" 16 '33'
   fi
   agsbx_ui_note '所有私鑰、密碼、Token 與二級上游憑據均已遮蔽。'

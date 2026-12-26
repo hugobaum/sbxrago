@@ -719,7 +719,7 @@ agsbx_sys_tuning_status() {
   if [ "$human" -eq 1 ]; then
     agsbx_ui_section 'AirGoSBX 系統調優狀態' "scope=${scope}"
     agsbx_ui_kv_row '記憶體檔位：' "${tier} (${mem_mb} MiB)" 14 '36'
-    agsbx_ui_kv_row '調優狀態：' "網路 sysctl：$([ "$net_m" = 'yes' ] && printf '%s受管%s' "$c_g" "$c_0" || printf '%s未套用%s' "$c_d" "$c_0")  ·  journald：$([ "$jrn_m" = 'yes' ] && printf '%s受管%s' "$c_g" "$c_0" || printf '%s未套用%s' "$c_d" "$c_0")" 14
+    agsbx_ui_kv_row '調優狀態：' "網路 sysctl：$([ "$net_m" = 'yes' ] && printf '%s受管%s' "$c_g" "$c_0" || printf '%s未套用%s' "$c_d" "$c_0")  |  journald：$([ "$jrn_m" = 'yes' ] && printf '%s受管%s' "$c_g" "$c_0" || printf '%s未套用%s' "$c_d" "$c_0")" 14
   else
     printf 'System Tuning Status (scope=%s, state_file=%s)\n' \
       "$scope" "$([ "$st_rc" -eq 0 ] && printf 'present' || printf 'absent')"
@@ -773,8 +773,8 @@ agsbx_sys_tuning_status() {
     _agsbx_kv_get_or_into TUNE_STAT_ST 'applied.journald.max_retention_sec' '-' app_ret
     if [ "$human" -eq 1 ]; then
       agsbx_ui_subsection 'systemd-journald 日誌上限（2 鍵）'
-      agsbx_ui_kv_row 'SystemMaxUse：'    "目前 ${live_use}  ·  套用 ${app_use}  ·  外部配置 $([ "$ext_use" = 'yes' ] && printf '%s有（保留）%s' "$c_y" "$c_0" || printf '%s無%s' "$c_d" "$c_0")" 18
-      agsbx_ui_kv_row 'MaxRetentionSec：' "目前 ${live_ret}  ·  套用 ${app_ret}  ·  外部配置 $([ "$ext_ret" = 'yes' ] && printf '%s有（保留）%s' "$c_y" "$c_0" || printf '%s無%s' "$c_d" "$c_0")" 18
+      agsbx_ui_kv_row 'SystemMaxUse：'    "目前 ${live_use}  |  套用 ${app_use}  |  外部配置 $([ "$ext_use" = 'yes' ] && printf '%s有（保留）%s' "$c_y" "$c_0" || printf '%s無%s' "$c_d" "$c_0")" 18
+      agsbx_ui_kv_row 'MaxRetentionSec：' "目前 ${live_ret}  |  套用 ${app_ret}  |  外部配置 $([ "$ext_ret" = 'yes' ] && printf '%s有（保留）%s' "$c_y" "$c_0" || printf '%s無%s' "$c_d" "$c_0")" 18
     else
       printf '\n[Journald — 2 keys]\n'
       printf '  SystemMaxUse     managed_live=%-8s applied=%-8s external_override=%s\n' \
@@ -821,8 +821,8 @@ agsbx_sys_tuning_preview() {
   fi
 
   if [ "$human" -eq 1 ]; then
-    agsbx_ui_subsection "系統調優逐項預覽（唯讀 · scope=${scope}）"
-    agsbx_ui_kv_row '記憶體檔位：' "${tier} (${mem_mb} MiB)  ·  BBR 核心模組：$([ "$bbr_avail" = 'yes' ] && printf '%s可用%s' "$c_g" "$c_0" || printf '%s不可用%s' "$c_y" "$c_0")" 14
+    agsbx_ui_subsection "系統調優逐項預覽（唯讀 | scope=${scope}）"
+    agsbx_ui_kv_row '記憶體檔位：' "${tier} (${mem_mb} MiB)  |  BBR 核心模組：$([ "$bbr_avail" = 'yes' ] && printf '%s可用%s' "$c_g" "$c_0" || printf '%s不可用%s' "$c_y" "$c_0")" 14
   else
     printf 'System Tuning Preview (scope=%s, read-only)\n' "$scope"
     printf 'RAM Profile: tier=%s mem_mb=%s  |  bbr_loaded=%s\n' "$tier" "$mem_mb" "$bbr_avail"

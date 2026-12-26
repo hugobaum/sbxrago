@@ -26,9 +26,9 @@ agsbx_ui_is_human() {
 
 agsbx_log_info() {
   if agsbx_tty_supports_color 1; then
-    printf '  \033[36m·\033[0m %s\n' "$*"
+    printf '  \033[36m*\033[0m %s\n' "$*"
   else
-    printf '· %s\n' "$*"
+    printf '* %s\n' "$*"
   fi
 }
 
@@ -59,6 +59,48 @@ agsbx_log_err() {
 agsbx_log_debug() {
   [ "${AGSBX_DEBUG:-0}" = '1' ] || return 0
   printf '[DEBUG] %s\n' "$*" >&2
+}
+
+# Interactive live progress on stderr (FD 2): strictly disabled in pipes/CI/Bats
+# and never pollutes stdout captures (`var=$(func ...)`). Always returns 0.
+agsbx_ui_progress_enabled() {
+  case "${AGSBX_UI_HUMAN:-}" in
+    0|n|no|false) return 1 ;;
+  esac
+  [ -t 2 ] && [ "${TERM:-dumb}" != 'dumb' ]
+}
+
+agsbx_ui_step() {
+  if agsbx_ui_progress_enabled; then
+    if agsbx_tty_supports_color 2; then
+      printf '\n  \033[1;36m#\033[0m \033[1m%s\033[0m\n' "$*" >&2
+    else
+      printf '\n  # %s\n' "$*" >&2
+    fi
+  fi
+  return 0
+}
+
+agsbx_ui_step_ok() {
+  if agsbx_ui_progress_enabled; then
+    if agsbx_tty_supports_color 2; then
+      printf '  \033[32m✓\033[0m %s\n' "$*" >&2
+    else
+      printf '  ✓ %s\n' "$*" >&2
+    fi
+  fi
+  return 0
+}
+
+agsbx_ui_step_note() {
+  if agsbx_ui_progress_enabled; then
+    if agsbx_tty_supports_color 2; then
+      printf '  \033[36m-\033[0m %s\n' "$*" >&2
+    else
+      printf '  - %s\n' "$*" >&2
+    fi
+  fi
+  return 0
 }
 
 # --- Shared Human-First Terminal Layout Primitives (64-col safe, CJK display-width aligned) ---
@@ -130,9 +172,9 @@ agsbx_ui_vrow() {
 
 agsbx_ui_note() {
   if agsbx_tty_supports_color 1; then
-    printf '  \033[2m· %s\033[0m\n' "$*"
+    printf '  \033[36m-\033[0m %s\n' "$*"
   else
-    printf '  · %s\n' "$*"
+    printf '  - %s\n' "$*"
   fi
 }
 
@@ -235,7 +277,7 @@ agsbx_ui_print_cat_rows() {
 # Render the upright pure-ASCII AirGoSBXみ brand banner (top bar of み extends leftward over Air).
 # Args: $1=version_str(opt), $2=badge_text(opt), $3=badge_color(opt), $4=cat_pos(opt), $5=cat_dir(opt), $6=cat_frame(opt)
 agsbx_ui_print_brand_banner() {
-  local ver="${1:-${AGSBX_VERSION:-v2.0.0 (261225.14)}}"
+  local ver="${1:-${AGSBX_VERSION:-v2.0.0 (261225.15)}}"
   local badge="${2:-}"
   local bcolor="${3:-36}"
   local cpos="${4:-16}" cdir="${5:-1}" cframe="${6:-0}"
@@ -259,7 +301,7 @@ agsbx_ui_print_brand_banner() {
 
   if [ -n "$badge" ]; then
     if agsbx_tty_supports_color 1; then
-      printf '\n  %sAirGoSBX%s  %s%s%s  %s·%s  \033[%sm%s\033[0m\n' \
+      printf '\n  %sAirGoSBX%s  %s%s%s  %s|%s  \033[%sm%s\033[0m\n' \
         "$c_b" "$c_0" "$c_d" "$ver" "$c_0" "$c_d" "$c_0" "$bcolor" "$badge"
     else
       printf '\n  AirGoSBX  %s  [%s]\n' "$ver" "$badge"

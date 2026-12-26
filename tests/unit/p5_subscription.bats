@@ -452,15 +452,24 @@ EOF
   st_web=$(agsbx_fs_stat_uid_mode "${AGSBX_WEBSBX_DIR}")
   [ "${st_web##* }" = '700' ]
 
-  # Verify Sing-box sub-https-proxy inbound & reject route
+  # Load sub_config and verify Sing-box sub-https-proxy inbound, pre-sniff loopback direct route, and reject guard
+  agsbx_kv_load "${AGSBX_FILE_SUB_CONFIG}" T_CFG 'sub_config' 1
+  local tok='' be_port=''
+  tok=$(agsbx_kv_get T_CFG 'token')
+  be_port=$(agsbx_kv_get T_CFG 'backend_port')
   grep -q '"tag": "sub-https-proxy"' "${AGSBX_DIR_CONFIG}/sing-box.json"
   grep -q '"listen_port": 2087' "${AGSBX_DIR_CONFIG}/sing-box.json"
+  grep -q "\"inbound\": \[\"sub-https-proxy\"\], \"ip_cidr\": \[\"127.0.0.1/32\"\], \"port\": \[${be_port}\], \"action\": \"route\", \"outbound\": \"direct\"" "${AGSBX_DIR_CONFIG}/sing-box.json"
   grep -q '"inbound": \["sub-https-proxy"\], "action": "reject"' "${AGSBX_DIR_CONFIG}/sing-box.json"
+  local ln_sub_dir ln_sub_rej ln_sniff
+  ln_sub_dir=$(grep -n '"inbound": \["sub-https-proxy"\], "ip_cidr": \["127.0.0.1/32"\]' "${AGSBX_DIR_CONFIG}/sing-box.json" | head -n 1 | cut -d: -f1)
+  ln_sub_rej=$(grep -n '"inbound": \["sub-https-proxy"\], "action": "reject"' "${AGSBX_DIR_CONFIG}/sing-box.json" | head -n 1 | cut -d: -f1)
+  ln_sniff=$(grep -n '"action": "sniff"' "${AGSBX_DIR_CONFIG}/sing-box.json" | head -n 1 | cut -d: -f1)
+  [ -n "$ln_sub_dir" ] && [ -n "$ln_sub_rej" ] && [ -n "$ln_sniff" ]
+  [ "$ln_sub_dir" -lt "$ln_sub_rej" ]
+  [ "$ln_sub_rej" -lt "$ln_sniff" ]
 
-  # Load token and verify browser page + CGI GET/HEAD/POST + real OpenSSL AES-128-CBC decryption
-  agsbx_kv_load "${AGSBX_FILE_SUB_CONFIG}" T_CFG 'sub_config' 1
-  local tok=''
-  tok=$(agsbx_kv_get T_CFG 'token')
+  # Verify browser page + CGI GET/HEAD/POST + real OpenSSL AES-128-CBC decryption
   grep -q 'data-protected="yes" data-cipher="aes-v1"' "${AGSBX_WEBSBX_DIR}/index.html"
   grep -q 'Content-Security-Policy' "${AGSBX_WEBSBX_DIR}/index.html"
 

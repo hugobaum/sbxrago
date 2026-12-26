@@ -623,6 +623,7 @@ agsbx_engine_update_app() {
       return "$rc"
     }
     api_json="${stage_dir}/releases-api.json"
+    agsbx_ui_step "正在查詢 AirGoSBX dev2 最新發行版本..."
     agsbx_http_fetch_json "$api_url" "$api_json" "$allow_hosts" 30 || {
       rc=$?
       rm -rf -- "$stage_dir"
@@ -653,7 +654,8 @@ agsbx_engine_update_app() {
   # Step 2: Download archive + paired external .sha256 under HTTPS allowlist & stripped env (#12)
   archive="${stage_dir}/airgosbx-${new_rel_id}.tar.gz"
   sha_file="${stage_dir}/airgosbx-${new_rel_id}.tar.gz.sha256"
-  agsbx_http_fetch_file "$bundle_url" "$archive" "$allow_hosts" 180 || {
+  agsbx_ui_step_note "正在下載管理程式發行套件：${new_rel_id}..."
+  agsbx_http_fetch_file "$bundle_url" "$archive" "$allow_hosts" 180 '' 'yes' || {
     rc=$?
     rm -rf -- "$stage_dir"
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
@@ -665,6 +667,8 @@ agsbx_engine_update_app() {
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
     return "$rc"
   }
+
+  agsbx_ui_step_note "正在校驗 SHA-256、檔案清單與候選套件自檢..."
 
   sidecar_sha=$(agsbx_sc_parse_sidecar_sha256 "$sha_file" 'sha256_file' "airgosbx-${new_rel_id}.tar.gz") || {
     rc=$?
@@ -976,6 +980,7 @@ agsbx_engine_upgrade_core() {
   fi
 
   # Stage verified upstream candidate in isolated 0700 directory (R3-12 latest direction checked BEFORE download!)
+  agsbx_ui_step "正在準備 ${core} ${op_dir} (目前 v${installed_ver} -> 目標 ${req_ver})..."
   sc_dir=$(mktemp -d "${TMPDIR:-/tmp}/.agsbx-upcore.XXXXXX") || {
     [ "$we_lock" = 'yes' ] && agsbx_lock_release
     return 1
@@ -1281,6 +1286,7 @@ agsbx_engine_upgrade_mita() {
   fi
 
   # Stage candidate Mita package via L2 supply_chain (enforces R3-12 + 2-digest cross-check)
+  agsbx_ui_step "正在準備 Mita 升級 (目前 v${installed_ver} -> 目標 ${req_ver})..."
   agsbx_sys_require_tools '@download' || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return "${AGSBX_EXIT_PLATFORM_ERR:-6}"; }
   sc_dir=$(mktemp -d "${TMPDIR:-/tmp}/.agsbx-upm-cand.XXXXXX") || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 1; }
   chmod 0700 -- "$sc_dir" || { rm -rf -- "$sc_dir"; [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 1; }

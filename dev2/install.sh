@@ -31,10 +31,47 @@ _b_tty_color() {
 
 _b_info() {
   if _b_tty_color 1; then
-    printf '  \033[36m·\033[0m %s\n' "$*"
+    printf '  \033[36m*\033[0m %s\n' "$*"
   else
-    printf '· %s\n' "$*"
+    printf '* %s\n' "$*"
   fi
+}
+
+_b_progress_enabled() {
+  [ -t 2 ] && [ "${TERM:-dumb}" != 'dumb' ]
+}
+
+_b_step() {
+  if _b_progress_enabled; then
+    if _b_tty_color 2; then
+      printf '\n  \033[1;36m#\033[0m \033[1m%s\033[0m\n' "$*" >&2
+    else
+      printf '\n  # %s\n' "$*" >&2
+    fi
+  fi
+  return 0
+}
+
+_b_step_ok() {
+  if _b_progress_enabled; then
+    if _b_tty_color 2; then
+      printf '  \033[32m✓\033[0m %s\n' "$*" >&2
+    else
+      printf '  ✓ %s\n' "$*" >&2
+    fi
+  fi
+  return 0
+}
+
+_b_step_note() {
+  if _b_progress_enabled; then
+    if _b_tty_color 2; then
+      printf '  \033[36m-\033[0m %s\n' "$*" >&2
+    else
+      printf '  - %s\n' "$*" >&2
+    fi
+  fi
+  return 0
 }
 
 _b_ok() {
@@ -156,20 +193,35 @@ _b_is_safe_https_url() {
 _b_fetch_https() {
   local url="${1:-}"
   local out="${2:-}"
+  local show_progress="${3:-no}"
   _b_is_safe_https_url "$url" || {
     _b_err "rejected non-HTTPS or v1 URL: ${url}"
     return 2
   }
   if command -v curl >/dev/null 2>&1; then
-    _b_run_clean_env curl -fsSL \
-      --proto '=https' \
-      --proto-redir '=https' \
-      --connect-timeout 15 \
-      --max-time 120 \
-      -o "$out" \
-      -- "$url"
+    if [ "$show_progress" = 'yes' ] && _b_progress_enabled; then
+      _b_run_clean_env curl -fL '-#' \
+        --proto '=https' \
+        --proto-redir '=https' \
+        --connect-timeout 15 \
+        --max-time 120 \
+        -o "$out" \
+        -- "$url"
+    else
+      _b_run_clean_env curl -fsSL \
+        --proto '=https' \
+        --proto-redir '=https' \
+        --connect-timeout 15 \
+        --max-time 120 \
+        -o "$out" \
+        -- "$url"
+    fi
   else
-    _b_run_clean_env wget -q --https-only --timeout=30 -O "$out" -- "$url"
+    if [ "$show_progress" = 'yes' ] && _b_progress_enabled; then
+      _b_run_clean_env wget --https-only --timeout=30 -O "$out" -- "$url"
+    else
+      _b_run_clean_env wget -q --https-only --timeout=30 -O "$out" -- "$url"
+    fi
   fi
 }
 
@@ -426,17 +478,23 @@ _b_main() {
   }
   chmod 0700 -- "$_B_STAGE" || return 1
 
+  _b_step "正在查詢 AirGoSBX dev2 最新發行版本..."
   _b_resolve_release_source || return $?
-  _b_info "downloading Airgosbx dev2 release: ${_B_RESOLVED_REL_ID}"
+  if _b_progress_enabled; then
+    _b_step_note "正在下載發行套件：${_B_RESOLVED_REL_ID}"
+  else
+    _b_info "downloading Airgosbx dev2 release: ${_B_RESOLVED_REL_ID}"
+  fi
 
   archive="${_B_STAGE}/bundle.tar.gz"
   sha_file="${_B_STAGE}/bundle.tar.gz.sha256"
-  if ! _b_fetch_https "$_B_RESOLVED_BUNDLE_URL" "$archive" \
-    || ! _b_fetch_https "$_B_RESOLVED_SHA_URL" "$sha_file"; then
+  if ! _b_fetch_https "$_B_RESOLVED_BUNDLE_URL" "$archive" 'yes' \
+    || ! _b_fetch_https "$_B_RESOLVED_SHA_URL" "$sha_file" 'no'; then
     _b_err "failed downloading release bundle or external SHA-256 checksum"
     return 7
   fi
 
+  _b_step_note "正在校驗 SHA-256、封包清單與套件自檢..."
   expected_sha=$(_b_run_clean_env awk 'NF >= 1 { print tolower($1); exit }' "$sha_file")
   actual_sha=$(_b_run_clean_env sha256sum -- "$archive" | _b_run_clean_env awk '{ print tolower($1) }')
   if ! [[ "$expected_sha" =~ $re_sha ]] || [ "$expected_sha" != "$actual_sha" ]; then
@@ -459,6 +517,7 @@ _b_main() {
     _b_err "candidate release selfcheck failed"
     return 3
   }
+  _b_step_ok "套件校驗與自檢通過 (SHA-256: ${actual_sha:0:12})"
   ver_line=$(printf '%s\n' "$selfcheck_out" | _b_run_clean_env awk '
     /^SELFCHECK_OK / {
       sub(/^.*version=/, "")
@@ -467,7 +526,7 @@ _b_main() {
       exit
     }
   ')
-  [ -n "$ver_line" ] || ver_line='v2.0.0 (261225.14)'
+  [ -n "$ver_line" ] || ver_line='v2.0.0 (261225.15)'
 
   # Acquire exclusive operation lock outside removable root before writing host files
   if [ -L "$_B_LOCK_FILE" ] || [ -d "$_B_LOCK_FILE" ]; then
@@ -580,6 +639,7 @@ _b_main() {
   fi
 
   # Handoff directly to installed same-release main.sh under already-held exclusive lock
+  _b_step_ok "管理程式已安裝就緒 (${ver_line})，正在移交部署流程..."
   export AGSBX_LOCK_HELD='exclusive'
   export AGSBX_ACTIVE_RELEASE_ID="$_B_RESOLVED_REL_ID"
   export AGSBX_INVOKED_VIA='bootstrap'

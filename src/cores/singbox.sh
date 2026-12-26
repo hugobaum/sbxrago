@@ -776,10 +776,11 @@ ${ib}"
       printf '    "default_domain_resolver": "local-dns",\n'
     fi
     printf '    "rules": [\n'
-    printf '      {"action": "sniff"},\n'
     if [ "$need_sub_proxy" = 'yes' ]; then
+      printf '      {"inbound": ["sub-https-proxy"], "ip_cidr": ["127.0.0.1/32"], "port": [%s], "action": "route", "outbound": "direct"},\n' "$sub_be_port"
       printf '      {"inbound": ["sub-https-proxy"], "action": "reject"},\n'
     fi
+    printf '      {"action": "sniff"},\n'
     if [ -n "$sec_rules_json" ]; then
       printf '%s,\n' "$sec_rules_json"
     fi

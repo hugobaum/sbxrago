@@ -359,16 +359,16 @@ EOF_DF
 
   if [ "$human" -eq 1 ]; then
     case "$mode" in
-      local) agsbx_ui_section 'AirGoSBX 本機環境檢查' 'mode=local · 唯讀 · 零外網請求' ;;
-      basic) agsbx_ui_section 'AirGoSBX 公網 IP 探測' 'mode=basic · 唯讀' ;;
-      full)  agsbx_ui_section 'AirGoSBX 完整環境與網路診斷' 'mode=full · 唯讀' ;;
+      local) agsbx_ui_section 'AirGoSBX 本機環境檢查' 'mode=local | 唯讀 | 零外網請求' ;;
+      basic) agsbx_ui_section 'AirGoSBX 公網 IP 探測' 'mode=basic | 唯讀' ;;
+      full)  agsbx_ui_section 'AirGoSBX 完整環境與網路診斷' 'mode=full | 唯讀' ;;
     esac
     agsbx_ui_subsection '系統硬體與核心環境'
-    agsbx_ui_kv_row '作業系統：' "${os_name} (${os_rel}) · kernel ${kernel} · ${arch}" 14
-    agsbx_ui_kv_row '服務管理：' "${init_be}  ·  套件管理器：${pm}" 14
-    agsbx_ui_kv_row 'CPU / 記憶體：' "${cpu_model} (${cpu_cores} 核)  ·  RAM ${mem_tot}（可用 ${mem_avail}）" 14
-    agsbx_ui_kv_row '根分區磁碟：' "已用 ${disk_used} / 總計 ${disk_tot} (${disk_pct})  ·  可用 ${disk_avail}" 14
-    agsbx_ui_kv_row 'TCP / 時鐘：' "擁塞控制 ${cc} · BBR $([ "$bbr" = 'available' ] && printf '%s可用%s' "$c_g" "$c_0" || printf '%s不可用%s' "$c_d" "$c_0") · 時鐘 $([ "$ntp_st" = 'synced' ] && printf '%s已同步%s' "$c_g" "$c_0" || printf '%s%s%s' "$c_y" "$ntp_st" "$c_0")" 14
+    agsbx_ui_kv_row '作業系統：' "${os_name} (${os_rel}) | kernel ${kernel} | ${arch}" 14
+    agsbx_ui_kv_row '服務管理：' "${init_be}  |  套件管理器：${pm}" 14
+    agsbx_ui_kv_row 'CPU / 記憶體：' "${cpu_model} (${cpu_cores} 核)  |  RAM ${mem_tot}（可用 ${mem_avail}）" 14
+    agsbx_ui_kv_row '根分區磁碟：' "已用 ${disk_used} / 總計 ${disk_tot} (${disk_pct})  |  可用 ${disk_avail}" 14
+    agsbx_ui_kv_row 'TCP / 時鐘：' "擁塞控制 ${cc} | BBR $([ "$bbr" = 'available' ] && printf '%s可用%s' "$c_g" "$c_0" || printf '%s不可用%s' "$c_d" "$c_0") | 時鐘 $([ "$ntp_st" = 'synced' ] && printf '%s已同步%s' "$c_g" "$c_0" || printf '%s%s%s' "$c_y" "$ntp_st" "$c_0")" 14
 
     agsbx_ui_subsection '網路位址與 DNS'
     case "$mode" in
@@ -405,8 +405,8 @@ EOF_DF
         else
           agsbx_log_warn "external network diagnostic probe failed during check full (non-fatal)"
         fi
-        agsbx_ui_kv_row 'IPv4 位址：' "本機 ${loc4:-無}  ·  公網 ${pub4:-不可用}${geo4:+ [${geo4}]}" 14 '36'
-        agsbx_ui_kv_row 'IPv6 位址：' "本機 ${loc6:-無}  ·  公網 ${pub6:-不可用}${geo6:+ [${geo6}]}" 14 '36'
+        agsbx_ui_kv_row 'IPv4 位址：' "本機 ${loc4:-無}  |  公網 ${pub4:-不可用}${geo4:+ [${geo4}]}" 14 '36'
+        agsbx_ui_kv_row 'IPv6 位址：' "本機 ${loc6:-無}  |  公網 ${pub6:-不可用}${geo6:+ [${geo6}]}" 14 '36'
         agsbx_ui_kv_row '系統 DNS：'  "${dns_s:-未知}" 14
         ;;
     esac

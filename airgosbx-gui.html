@@ -7,14 +7,14 @@
     dev2 契约以 contracts/cli-schema.json 与 contracts/protocols.json 为单一真源；
     v1 经典入口永久保留在 main/airgosbx.sh，dev2 引导入口固定为 dev2/install.sh，双代通道严格隔离。
     修改任一契约或参数规则时，须同步核对 PROTOCOLS、XRAY_PROFILES、FIELDS、collect、savedCommandPlan 和 validate。
-    GUI 版本：v2.0.0 (261225.14)。XHTTP_DEFAULTS_VERSION 与 BUILD.presetVersion 仅在默认参数变化时更新。
+    GUI 版本：v2.0.0 (261225.15)。XHTTP_DEFAULTS_VERSION 与 BUILD.presetVersion 仅在默认参数变化时更新。
     无外部资源、请求、遥测或自动持久化。
     页面只生成文本，不执行命令。选择“对照文件”时只读取用户明确选择的文件。
   -->
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src data:; base-uri 'none'; form-action 'none'">
-  <title>Airgosbx · 本地配置工作台</title>
+  <title>Airgosbx - 本地配置工作台</title>
   <style>@property --gemini-angle{syntax:"<angle>";initial-value:260deg;inherits:false}</style>
   <style id="style-claude">
     /* 设计基调：暖白纸张、陶土色强调、衬线标题、细线分隔；日夜主题仅切换变量。 */
@@ -1301,7 +1301,7 @@
       </g>
     </svg><svg class="brand-mark-claude" viewBox="0 0 32 32" focusable="false"><path d="M16 3.5v9M16 19.5v9M3.5 16h9M19.5 16h9M7.2 7.2l6.1 6.1M18.7 18.7l6.1 6.1M24.8 7.2l-6.1 6.1M13.3 18.7l-6.1 6.1" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg><svg class="brand-mark-gemini" viewBox="0 0 32 32" focusable="false"><defs><clipPath id="gemini-star-clip"><path d="M16 2C16 10 22 16 30 16C22 16 16 22 16 30C16 22 10 16 2 16C10 16 16 10 16 2Z"/></clipPath><radialGradient id="g-spark-red" cx="15" cy="3" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#ea4335"/><stop offset="40%" stop-color="#ea4335"/><stop offset="100%" stop-color="#ea4335" stop-opacity="0"/></radialGradient><radialGradient id="g-spark-yellow" cx="3" cy="17" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#fbbc04"/><stop offset="42%" stop-color="#fbbc04"/><stop offset="100%" stop-color="#fbbc04" stop-opacity="0"/></radialGradient><radialGradient id="g-spark-green" cx="17" cy="29" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#34a853"/><stop offset="42%" stop-color="#34a853"/><stop offset="100%" stop-color="#34a853" stop-opacity="0"/></radialGradient><radialGradient id="g-spark-blue" cx="29" cy="15" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#4285f4"/><stop offset="44%" stop-color="#4285f4"/><stop offset="100%" stop-color="#4285f4" stop-opacity="0"/></radialGradient></defs><g class="gemini-star-fill" clip-path="url(#gemini-star-clip)"><rect width="32" height="32" fill="#4285f4"/><rect width="32" height="32" fill="url(#g-spark-red)"/><rect width="32" height="32" fill="url(#g-spark-yellow)"/><rect width="32" height="32" fill="url(#g-spark-green)"/><rect width="32" height="32" fill="url(#g-spark-blue)"/></g><path class="gemini-star-hc" fill="none" d="M16 2C16 10 22 16 30 16C22 16 16 22 16 30C16 22 10 16 2 16C10 16 16 10 16 2Z"/></svg></div><div><div class="eyebrow">AirGoSBX / Workbench</div><h1>配置工作台</h1><p class="meta">配置连接，生成 VPS 命令。</p></div></div>
     <div class="tools">
-      <span id="build-version" class="meta">v2.0.0 (261225.14) · 离线单文件</span>
+      <span id="build-version" class="meta">v2.0.0 (261225.15) | 离线单文件</span>
       <div class="ui-preferences">
         <label class="ui-preference" for="ui-style"><span>风格</span><select id="ui-style" autocomplete="off"><option value="claude" data-ui-raw>Claude</option><option value="gpt" data-ui-raw>GPT</option><option value="gemini" data-ui-raw>Gemini</option></select></label>
         <label class="ui-preference" for="ui-language"><span>语言</span><select id="ui-language" autocomplete="off"><option value="zh" data-ui-raw>简体中文</option><option value="en" data-ui-raw>English</option></select></label>
@@ -1369,8 +1369,8 @@
         <summary class="reference-heading"><h2><span>维护对照</span><span class="reference-toggle" aria-hidden="true"><span class="reference-open">展开</span><span class="reference-close">收起</span><span class="tree-chevron"></span></span></h2></summary>
         <div class="reference-body">
           <p class="section-description">契约、脚本与 GUI 的维护对照</p><p class="intro">页面以 dev2 契约（cli-schema.json / protocols.json）与当前工作区实现为依据，同时兼容 v1（main/airgosbx.sh）命令对照与还原；HTML 不会自动读取磁盘或远端代码。</p>
-          <div class="table-wrap"><table class="help-table"><thead><tr><th>功能位置</th><th>契约 / 命令入口</th><th>GUI 同步点</th></tr></thead><tbody><tr><td>协议及所属核心</td><td><code>protocols.json / vars</code></td><td>19 协议清单、能力标记、4 核心与 Cloudflared 自动推导</td></tr><tr><td>Xray 扩展</td><td><code>各入口的 extra / mode / fm 变量</code></td><td>41 项 XHTTP Extra、按协议默认方案、FM 组合与独立调参</td></tr><tr><td>XDRIVE 云存储</td><td><code>xdrive / xdriveservice / xdrivefolder / xdriveauthfile / xdriveclientfolder</code></td><td>后端与固定禁用系统目录校验、条件字段、专用 JSON、命令往返</td></tr><tr><td>CDN / Argo</td><td><code>cdnym / argo / agn / agk</code></td><td>接入条件、端口、隧道绑定与 CDN subpt 历史复用说明</td></tr><tr><td>出站</td><td><code>warp / secpN / securlN / secuotN</code></td><td>B1–B16 的目标、独立范围及 WARP 出站互斥；兼容旧版单 B</td></tr><tr><td>订阅与策略</td><td><code>sub / subauth / subpt / subid / subpass / subcipher / showlinks / systune</code></td><td>三态 subauth（rep 支持沿用省略）、v2.0.0 支持套件（plain-v1 / aes-v1）、延后项导入保留提示</td></tr><tr><td>双代入口与契约</td><td><code>dev2/install.sh · main/airgosbx.sh · schema --json</code></td><td>双代网址隔离、不静默回退 v1、cli-schema.json 与 v1 脚本对照</td></tr><tr><td>生命周期与运维</td><td><code>install / rep / cert / list / export / check / doctor / tune / tx / upacme / clear-deploy / del</code></td><td>全量操作与子参数、同来源同 SNI 证书维护、双范围卸载边界</td></tr></tbody></table></div>
-          <p class="note">覆盖范围：dev2（v2.0.0）全部 19 协议、4 核心、独立系统调优、诊断修复、导出与双范围卸载，并保留对 v1 入口（main/airgosbx.sh）的隔离识别。XDNS / XICMP 使用 Xray ≥26.7.28 的专用配置；XDRIVE 要求两端核心包含 2026-09-19 合并的官方实现，v26.9.9 不支持。首版延后项（subcipher=aead-v2、跨来源换证 --switch-source、换 SNI --allow-sni-change）本页不会生成；导入旧命令包含这些项时原样保留文本并提示，不静默降级或丢弃。</p><p class="note">对照功能在本地读取你明确选择的 cli-schema.json（或 VPS 执行 agsbx schema --json 导出的 JSON）或 v1 airgosbx.sh，不执行、不上传。选入 dev2/install.sh 时会提示改选契约 JSON。</p><div class="tools" style="margin-top:14px"><label class="file-label">选择 cli-schema.json 或 airgosbx.sh 对照<input id="source-file" class="visually-hidden" type="file" accept=".json,.sh,application/json,text/plain"></label><button id="clear-compare" type="button" class="text-button">清除对照</button></div><p id="sync-result" class="sync-result" role="status">GUI 版本：v2.0.0 (261225.14)；契约版本：2.0.0；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。</p>
+          <div class="table-wrap"><table class="help-table"><thead><tr><th>功能位置</th><th>契约 / 命令入口</th><th>GUI 同步点</th></tr></thead><tbody><tr><td>协议及所属核心</td><td><code>protocols.json / vars</code></td><td>19 协议清单、能力标记、4 核心与 Cloudflared 自动推导</td></tr><tr><td>Xray 扩展</td><td><code>各入口的 extra / mode / fm 变量</code></td><td>41 项 XHTTP Extra、按协议默认方案、FM 组合与独立调参</td></tr><tr><td>XDRIVE 云存储</td><td><code>xdrive / xdriveservice / xdrivefolder / xdriveauthfile / xdriveclientfolder</code></td><td>后端与固定禁用系统目录校验、条件字段、专用 JSON、命令往返</td></tr><tr><td>CDN / Argo</td><td><code>cdnym / argo / agn / agk</code></td><td>接入条件、端口、隧道绑定与 CDN subpt 历史复用说明</td></tr><tr><td>出站</td><td><code>warp / secpN / securlN / secuotN</code></td><td>B1–B16 的目标、独立范围及 WARP 出站互斥；兼容旧版单 B</td></tr><tr><td>订阅与策略</td><td><code>sub / subauth / subpt / subid / subpass / subcipher / showlinks / systune</code></td><td>三态 subauth（rep 支持沿用省略）、v2.0.0 支持套件（plain-v1 / aes-v1）、延后项导入保留提示</td></tr><tr><td>双代入口与契约</td><td><code>dev2/install.sh | main/airgosbx.sh | schema --json</code></td><td>双代网址隔离、不静默回退 v1、cli-schema.json 与 v1 脚本对照</td></tr><tr><td>生命周期与运维</td><td><code>install / rep / cert / list / export / check / doctor / tune / tx / upacme / clear-deploy / del</code></td><td>全量操作与子参数、同来源同 SNI 证书维护、双范围卸载边界</td></tr></tbody></table></div>
+          <p class="note">覆盖范围：dev2（v2.0.0）全部 19 协议、4 核心、独立系统调优、诊断修复、导出与双范围卸载，并保留对 v1 入口（main/airgosbx.sh）的隔离识别。XDNS / XICMP 使用 Xray ≥26.7.28 的专用配置；XDRIVE 要求两端核心包含 2026-09-19 合并的官方实现，v26.9.9 不支持。首版延后项（subcipher=aead-v2、跨来源换证 --switch-source、换 SNI --allow-sni-change）本页不会生成；导入旧命令包含这些项时原样保留文本并提示，不静默降级或丢弃。</p><p class="note">对照功能在本地读取你明确选择的 cli-schema.json（或 VPS 执行 agsbx schema --json 导出的 JSON）或 v1 airgosbx.sh，不执行、不上传。选入 dev2/install.sh 时会提示改选契约 JSON。</p><div class="tools" style="margin-top:14px"><label class="file-label">选择 cli-schema.json 或 airgosbx.sh 对照<input id="source-file" class="visually-hidden" type="file" accept=".json,.sh,application/json,text/plain"></label><button id="clear-compare" type="button" class="text-button">清除对照</button></div><p id="sync-result" class="sync-result" role="status">GUI 版本：v2.0.0 (261225.15)；契约版本：2.0.0；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。</p>
         </div>
       </details>
     </main>
@@ -1405,13 +1405,13 @@
     </aside>
   </div>
   </form>
-  <footer class="footer">配套配置工作台 · airgosbx-gui.html · 对齐 Airgosbx dev2 契约（cli-schema.json / protocols.json）并隔离兼容 v1（main/airgosbx.sh）。页面仅生成、还原与复制命令文本。</footer>
+  <footer class="footer">配套配置工作台 | airgosbx-gui.html | 对齐 Airgosbx dev2 契约（cli-schema.json / protocols.json）并隔离兼容 v1（main/airgosbx.sh）。页面仅生成、还原与复制命令文本。</footer>
 </div>
 <script>
 /* 配置清单集中在这里，避免表单、架构图与命令生成各自维护一套名称。 */
 'use strict';
 const BUILD = {
-  version:'v2.0.0 (261225.14)',
+  version:'v2.0.0 (261225.15)',
   semver:'2.0.0',
   contractVersion:'2.0.0',
   presetVersion:'V26.09.08.1',
@@ -1697,7 +1697,7 @@ const FIELDS = {
   cdnEnabled:{label:'Cloudflare CDN 回源',type:'checkbox'},
   argoEnabled:{label:'Cloudflare Argo Tunnel',type:'checkbox'},
   cdnym:{label:'CDN 域名',placeholder:'cdn.example.com',help:'与 Cloudflare 上的站点、DNS 和回源设置对应。'},
-  argo:{label:'Argo 绑定的协议',options:[['vmpt','vmess WebSocket · vmpt'],['vwpt','vlessenc WebSocket · vwpt'],['xvargopt','vlessenc xhttp · xvargopt']],value:'xvargopt'},
+  argo:{label:'Argo 绑定的协议',options:[['vmpt','vmess WebSocket - vmpt'],['vwpt','vlessenc WebSocket - vwpt'],['xvargopt','vlessenc xhttp - xvargopt']],value:'xvargopt'},
   argoKind:{label:'隧道类型',options:[['temporary','临时隧道'],['fixed','固定隧道']],value:'temporary'},
   agn:{label:'固定隧道域名',placeholder:'tunnel.example.com'},
   agk:{label:'固定隧道 Token',type:'password',help:'不写入 HTML 文件或浏览器存储；复制命令时包含实际值。'},
@@ -1735,7 +1735,7 @@ const FIELDS = {
   fmfragsplit:{label:'最大分片数',side:'client',value:'3-6',help:'限制每个握手包的切分次数，默认 3-6，避免无限细分。范围 1-64。'},
   xdnsym:{label:'XDNS 委派域名',placeholder:'t.example.com',help:'同时用于服务端 domains 与客户端 resolvers，域名须对应。最长100字符。例：a.example.com 的 A/AAAA 指向 VPS，t.example.com 的 NS 指向 a.example.com；此处填写 t.example.com。DNS 主机名不能放在被委派域名之下。'},
   xdnsres:{label:'XDNS 客户端解析器',side:'client',value:'8.8.8.8:53',placeholder:'8.8.8.8:53',help:'填写客户端可访问的递归 DNS：IP:端口、[IPv6]:端口 或 域名:端口。脚本会保存并用于客户端 JSON；不是 VPS 的监听地址。'},
-  xdriveservice:{label:'XDRIVE 存储后端',options:[['Google Drive','Google Drive（默认）'],['local','local · 已挂载的共享存储']],value:'Google Drive',help:'两端通过同一共享存储交换文件。local 使用已挂载目录，不会代为安装、挂载或同步云盘；template 后端尚未接入。'},
+  xdriveservice:{label:'XDRIVE 存储后端',options:[['Google Drive','Google Drive（默认）'],['local','local - 已挂载的共享存储']],value:'Google Drive',help:'两端通过同一共享存储交换文件。local 使用已挂载目录，不会代为安装、挂载或同步云盘；template 后端尚未接入。'},
   xdrivefolder:{label:'共享文件夹',placeholder:'Google Drive 文件夹 ID',help:'Google Drive 填写文件夹 ID，不是名称或 URL；两端使用相同 ID。仅允许 1 至 256 位字母、数字、下划线或短横线。'},
   xdriveauthfile:{label:'VPS 凭据文件路径',side:'server',maxLength:4096,placeholder:'/root/xdrive-oauth.txt',help:'只填不超过 4096 字符的 VPS 绝对路径，不在页面输入 OAuth 凭据。文件恰有三行 ASCII 文本，以 LF 换行，依次为 ClientID、ClientSecret、RefreshToken；每项非空且不含空白。须属于运行脚本的用户，权限 600 或 400，非符号链接，大小不超过 16 KiB；文件由 VPS 脚本检查。'},
   xdriveclientfolder:{label:'客户端共享目录',side:'client',placeholder:'留空沿用 VPS 目录路径',help:'仅 local：可填写客户端的不同挂载路径，必须与 VPS 目录指向同一共享存储。使用不超过 2048 字符的绝对专用目录，禁止根目录与系统目录（/etc、/usr、/tmp、/root、/root/agsbx、/root/websbx 等），也不能含控制字符、重复斜杠或 . / .. 路径段。'},
@@ -1751,8 +1751,8 @@ const FIELDS = {
   mierupass:{label:'Mieru 密码',type:'password',placeholder:'留空由 VPS 询问或生成',help:'1 至 64 字节（按 UTF-8 计），不能包含控制字符。'},
   mierutrans:{label:'Mieru 传输',options:[['tcp','TCP'],['udp','UDP']],value:'tcp'},
   mierurange:{label:'Mieru 端口段',placeholder:'如 2012-2022（与单端口互斥）',help:'连续端口段（1025-65535，2 至 100 个端口），支持多端口监听与抗限速；填写后自动替代上方单端口。'},
-  mierumux:{label:'客户端多路复用',side:'client',options:[['low','低 · MULTIPLEXING_LOW（默认）'],['off','关闭 · MULTIPLEXING_OFF'],['middle','中 · MULTIPLEXING_MIDDLE'],['high','高 · MULTIPLEXING_HIGH']],value:'low',help:'写入原生链接与 Mihomo YAML 的 multiplexing。'},
-  mieruhs:{label:'客户端握手模式',side:'client',options:[['standard','标准 1-RTT · HANDSHAKE_STANDARD（默认）'],['no-wait','0-RTT 免等待 · HANDSHAKE_NO_WAIT']],value:'standard',help:'no-wait 可减少首包握手延迟；写入原生链接与 Mihomo YAML。'},
+  mierumux:{label:'客户端多路复用',side:'client',options:[['low','低 - MULTIPLEXING_LOW（默认）'],['off','关闭 - MULTIPLEXING_OFF'],['middle','中 - MULTIPLEXING_MIDDLE'],['high','高 - MULTIPLEXING_HIGH']],value:'low',help:'写入原生链接与 Mihomo YAML 的 multiplexing。'},
+  mieruhs:{label:'客户端握手模式',side:'client',options:[['standard','标准 1-RTT - HANDSHAKE_STANDARD（默认）'],['no-wait','0-RTT 免等待 - HANDSHAKE_NO_WAIT']],value:'standard',help:'no-wait 可减少首包握手延迟；写入原生链接与 Mihomo YAML。'},
   mierumtu:{label:'Mieru MTU',placeholder:'1400（默认）',help:'范围 1280 至 1400，主要作用于 UDP 传输，同步写入服务端配置与原生链接。'},
   mieruidle:{label:'TCP 空闲断开超时',side:'server',placeholder:'留空禁用，如 15m / 600s',help:'单单位时长（60s–86400s、1m–1440m 或 1h–24h）；仅作用于 TCP 传输，需 Mita ≥3.39.0。'},
   mieruunlock:{label:'Traffic Pattern 启用 unlockAll',side:'server',type:'checkbox',value:false,help:'解锁服务端隐式流量特征的全部混淆项（默认关闭，采用保守子集）；Traffic Pattern 为单向发包塑形，不要求两端一致。'},
@@ -2220,11 +2220,11 @@ function refreshExtensionTree(container,key,protocols){
   }
   for(const group of container.querySelectorAll('[data-mask-network]')){
     const checks=[...group.querySelectorAll('[data-mask]')],available=checks.filter(input=>!maskReason(key,input.value,protocols)).length,selected=checks.filter(input=>input.checked).length;
-    group.querySelector('[data-tree-state]').textContent=available?available+' 项适用'+(selected?($('enable-'+key).checked?' · 已选 ':' · 已保存 ')+selected:''):'当前不可用';
+    group.querySelector('[data-tree-state]').textContent=available?available+' 项适用'+(selected?($('enable-'+key).checked?' | 已选 ':' | 已保存 ')+selected:''):'当前不可用';
   }
   for(const group of container.querySelectorAll('[data-parameter-group],[data-extra-tree-group]')){
     const fields=[...group.querySelectorAll('[data-field]')],enabled=fields.filter(field=>!field.querySelector('input,select,textarea')?.disabled),changed=enabled.filter(field=>!isDefaultField(field.dataset.field));
-    group.querySelector('[data-tree-state]').textContent=enabled.length?enabled.length+' 项可调'+(changed.length?' · 自定义 '+changed.length:''):'当前不可调整';
+    group.querySelector('[data-tree-state]').textContent=enabled.length?enabled.length+' 项可调'+(changed.length?' | 自定义 '+changed.length:''):'当前不可调整';
   }
 }
 function revealSelectedMasks(key){
@@ -2294,7 +2294,7 @@ function addSecondaryGroup(id,selection=new Set()){
   if(secondaryGroups.length>=SECONDARY_LIMIT||secondaryGroups.some(group=>group.id===id))return;
   const group={id,selection};secondaryGroups.push(group);secondaryGroups.sort((a,b)=>a.id-b.id);
   const section=node('section','secondary-group');section.id='secondary-group-'+id;section.setAttribute('aria-labelledby','secondary-title-'+id);
-  const heading=node('div','secondary-heading'),title=node('h3','','B'+id+' · 二级代理');title.id='secondary-title-'+id;
+  const heading=node('div','secondary-heading'),title=node('h3','','B'+id+' - 二级代理');title.id='secondary-title-'+id;
   const remove=node('button','small-button','移除 B'+id);remove.type='button';remove.dataset.removeSecondary=String(id);heading.append(title,remove);section.append(heading);
   const fields=node('div','form-grid');fields.append(makeField('securl'+id),makeField('secuot'+id));section.append(fields);
   const choices=node('div','routing-choice');choices.append(node('span','meta','A 的哪些入站走 B'+id));
@@ -2321,7 +2321,7 @@ function secondaryUnavailableReason(group,p,protocols){
 
 function readOnlyExtensionCatalog(protocol,kind){
   const area=node('details','extension-catalog');
-  area.append(node('summary','',kind==='extra'?'XHTTP Extra 字段目录 · 当前不可配置':'FinalMask 模块目录 · 当前不可配置'));
+  area.append(node('summary','',kind==='extra'?'XHTTP Extra 字段目录 - 当前不可配置':'FinalMask 模块目录 - 当前不可配置'));
   area.append(node('p','note',kind==='extra'?'当前节点不是 XHTTP 传输。下方保留字段层级，不参与本节点配置。':protocol.id==='sopt'?'当前 SOCKS URL 导入不能完整传递 FM，因此本入口不开放 FM。':'此专用入口的模板与导出接口尚待整理，下方保留模块层级。'));
   if(kind==='extra')appendExtraTree(area);else appendFinalMaskTree(area,null,protocol);
   return area;
@@ -2390,7 +2390,7 @@ function initialize(){
     coreGroupEls.push(group);
   }
   for(const row of document.querySelectorAll('.protocol[data-id]'))protocolRows.set(row.dataset.id,row);
-  text('build-version',BUILD.version+' · 离线单文件');
+  text('build-version',BUILD.version+' | 离线单文件');
   update();
 }
 function selectedProtocols(){return PROTOCOLS.filter(p=>$('select-'+p.id).checked);}
@@ -2452,18 +2452,18 @@ function updateExtensions(protocols){
       let matches=activeKeys.every(scoped=>value(scoped)===(FIELDS[scoped].value??''));
       if(fm)matches=matches&&value(key).split(',').sort().join(',')===preset.masks.slice().sort().join(',');
       else if(profile.mode)matches=matches&&value(profile.mode)===preset.mode;
-      text('preset-label-'+key,(matches?'默认方案':'自定义方案')+' · '+preset.title);
+      text('preset-label-'+key,(matches?'默认方案':'自定义方案')+' - '+preset.title);
       text('preset-description-'+key,(matches?'':'默认参考：')+preset.description);
       const modules=fm?(value(key)==='none'?'尚未选择子模块':value(key).split(',').join(' + ')):'mode='+(profile.mode?value(profile.mode):'packet-up');
       if(fm){
         const values=$('preset-values-'+key),moduleLabel=node('span','',modules);if(value(key)!=='none')moduleLabel.dataset.uiRaw='';values.replaceChildren(moduleLabel);
         for(const scoped of activeKeys){
           const privateValue=PRIVATE_KEYS.has(scoped),content=privateValue?FIELDS[scoped].label+'：'+(value(scoped)?'已填写':'由脚本生成'):FIELDS[scoped].base+'='+value(scoped);
-          const item=node('span','',content);if(!privateValue)item.dataset.uiRaw='';values.append(document.createTextNode(' · '),item);
+          const item=node('span','',content);if(!privateValue)item.dataset.uiRaw='';values.append(document.createTextNode(' | '),item);
         }
       }else{
-        text('preset-values-'+key,modules+' · '+activeKeys.filter(scoped=>!isDefaultField(scoped)).length+' 项参数偏离默认值，其余由脚本提供');
-        if(profile.kind==='tunnel')text('preset-values-'+key,sourceUiText($('preset-values-'+key))+' · noSSEHeader=true（服务端）');
+        text('preset-values-'+key,modules+' | '+activeKeys.filter(scoped=>!isDefaultField(scoped)).length+' 项参数偏离默认值，其余由脚本提供');
+        if(profile.kind==='tunnel')text('preset-values-'+key,sourceUiText($('preset-values-'+key))+' | noSSEHeader=true（服务端）');
       }
     }
   }
@@ -2657,7 +2657,7 @@ function updateVisibility(deploy,protocols){
   if(!filterActive)filterSnapshot=null;previousFilter=filterKey;
   $('no-results').hidden=visibleCount>0;
   const hiddenSelected=protocols.filter(p=>(protocolRows.get(p.id)||document.querySelector('.protocol[data-id="'+p.id+'"]')).hidden).length;
-  text('filter-summary','显示 '+visibleCount+' / '+PROTOCOLS.length+' 个协议'+(hiddenSelected?' · 筛选外另有 '+hiddenSelected+' 个已选':''));
+  text('filter-summary','显示 '+visibleCount+' / '+PROTOCOLS.length+' 个协议'+(hiddenSelected?' | 筛选外另有 '+hiddenSelected+' 个已选':''));
   text('selected-count',protocols.length+' 个已选');
   const ids=new Set(protocols.map(p=>p.id));
   for(const group of secondaryGroups)group.selection=new Set([...group.selection].filter(id=>ids.has(id)));
@@ -2667,7 +2667,7 @@ function updateVisibility(deploy,protocols){
       container.dataset.signature=signature;container.replaceChildren();
       for(const p of protocols){
         const label=node('label'),input=node('input');input.type='checkbox';input.dataset.secondary=p.id;input.dataset.secondaryGroup=String(group.id);input.setAttribute('aria-label',p.id+' 经 B'+group.id);
-        label.append(input,node('span','',p.id+' · '+(p.core==='caddy'?'Caddy':p.core==='mita'?'Mita':coreOf(p,protocols)==='xray'?'Xray':'Sing-box')),node('small'));container.append(label);
+        label.append(input,node('span','',p.id+' - '+(p.core==='caddy'?'Caddy':p.core==='mita'?'Mita':coreOf(p,protocols)==='xray'?'Xray':'Sing-box')),node('small'));container.append(label);
       }
       if(!protocols.length)container.append(node('span','meta','先选择支持二级代理的协议。'));
     }
@@ -3638,7 +3638,7 @@ function updateSecondarySummary(deploy){
     try{
       const end=secondaryEndpoint(value('securl'+group.id).trim()),address=isIPv6(end.host)?'['+end.host+']':end.host;
       const routes=secondaryExpectedRoutes(selectedProtocols(),end,group),endpoint=value('show-secrets')?address+':'+(end.portSet||end.port):'地址已隐藏';
-      summary.textContent='B'+group.id+' 已解析：'+end.scheme.toUpperCase()+' · '+endpoint+' · '+(end.hasAuth?'有认证':'无认证')+' · '+end.encoding+(end.network==='tcp'?' · 仅转发目标 TCP':'')+(end.transport?' · '+end.transport.toUpperCase():'')+(routes.length?'。预期路径：'+routes.join('；')+'。目标 DNS 与目标连接都经 B'+group.id+'；最终由 VPS 校验已部署入口与实际核心能力。':'')+(end.scheme==='wireguard'?' 这是 URL 指定的 WireGuard 上游，独立于 WARP；目标 DNS 经隧道。':'');summary.hidden=false;
+      summary.textContent='B'+group.id+' 已解析：'+end.scheme.toUpperCase()+' | '+endpoint+' | '+(end.hasAuth?'有认证':'无认证')+' | '+end.encoding+(end.network==='tcp'?' | 仅转发目标 TCP':'')+(end.transport?' | '+end.transport.toUpperCase():'')+(routes.length?'。预期路径：'+routes.join('；')+'。目标 DNS 与目标连接都经 B'+group.id+'；最终由 VPS 校验已部署入口与实际核心能力。':'')+(end.scheme==='wireguard'?' 这是 URL 指定的 WireGuard 上游，独立于 WARP；目标 DNS 经隧道。':'');summary.hidden=false;
     }catch{}
   }
 }
@@ -4227,10 +4227,10 @@ $('source-file').addEventListener('change',async event=>{
 $('clear-compare').addEventListener('click',()=>{compareRevision++;sourceNames=null;sourceSchema=null;sourcePreset='';$('source-file').value='';text('sync-result','已清除文件对照，恢复本页的内置配置清单。');update();});
 /* UI_EN_TEXT_BEGIN：英文词条仅用于显示，不能替换命令或字段值。 */
 const UI_EN_TEXT=Object.freeze({
-  "Airgosbx · 本地配置工作台": "Airgosbx · Local Configuration Workbench",
+  "Airgosbx - 本地配置工作台": "Airgosbx - Local Configuration Workbench",
   "配置工作台": "Configuration Workbench",
   "配置连接，生成 VPS 命令。": "Configure connections and generate VPS commands.",
-  "v2.0.0 (261225.14) · 离线单文件": "v2.0.0 (261225.14) · Offline, single file",
+  "v2.0.0 (261225.15) | 离线单文件": "v2.0.0 (261225.15) | Offline, single file",
   "重置表单": "Reset form",
   "此页面需要浏览器 JavaScript 才能生成命令。所有逻辑都在当前 HTML 内，不加载外部资源。": "This page requires browser JavaScript to generate commands. All logic is contained in this HTML file; no external resources are loaded.",
   "连接概览": "Connection overview",
@@ -4319,7 +4319,7 @@ const UI_EN_TEXT=Object.freeze({
   "保存“复制完整命令”的内容，以后可粘贴还原。命令可能包含密码或 Token；页面只处理文本，不联网、不执行命令、不自动保存。": "Save the output of “Copy full command” to paste and restore later. Commands may contain passwords or tokens. This page only processes text; it does not connect to the network, run commands, or save automatically.",
   "本次传入的变量": "Variables passed in this command",
   "只输出启用功能对应的参数。": "Only parameters for enabled features are included.",
-  "配套配置工作台 · airgosbx-gui.html · 与 airgosbx.sh 同版本提交和发布。修改脚本变量或组合规则时，请同步维护此页。页面仅生成、还原与复制命令文本。": "Companion configuration workbench · airgosbx-gui.html · Committed and released with the same version as airgosbx.sh. Keep this page in sync when changing script variables or combination rules. This page only generates, restores, and copies command text.",
+  "配套配置工作台 | airgosbx-gui.html | 与 airgosbx.sh 同版本提交和发布。修改脚本变量或组合规则时，请同步维护此页。页面仅生成、还原与复制命令文本。": "Companion configuration workbench | airgosbx-gui.html | Committed and released with the same version as airgosbx.sh. Keep this page in sync when changing script variables or combination rules. This page only generates, restores, and copies command text.",
   "通用字段基线：Xray v26.3.27；XDNS/XICMP：v26.7.28；XDRIVE：须包含 2026-09-19 合并的官方实现，v26.9.9 不支持": "Common field baseline: Xray v26.3.27; XDNS/XICMP: v26.7.28; XDRIVE: must include the official implementation merged on 2026-09-19; v26.9.9 is not supported",
   "维护已有证书（cert）": "Maintain existing certificates (cert)",
   "安装 / 创建节点": "Install / create nodes",
@@ -4598,7 +4598,7 @@ const UI_EN_TEXT=Object.freeze({
   "填写客户端可访问的递归 DNS：IP:端口或[IPv6]:端口。脚本会保存并用于客户端 JSON；不是 VPS 的监听地址。": "Enter a recursive DNS server accessible to the client: IP:port or [IPv6]:port. The script saves this address for the client JSON; it is not the VPS listening address.",
   "XDRIVE 存储后端": "XDRIVE storage backend",
   "Google Drive（默认）": "Google Drive (default)",
-  "local · 已挂载的共享存储": "local · Mounted shared storage",
+  "local - 已挂载的共享存储": "local - Mounted shared storage",
   "两端通过同一共享存储交换文件。local 使用已挂载目录，不会代为安装、挂载或同步云盘；template 后端尚未接入。": "Both ends exchange files through the same shared storage. local uses an already mounted directory and does not install, mount, or synchronize cloud storage for you; the template backend is not yet integrated.",
   "共享文件夹": "Shared folder",
   "Google Drive 文件夹 ID": "Google Drive folder ID",
@@ -4637,14 +4637,14 @@ const UI_EN_TEXT=Object.freeze({
   "连续端口段（1025-65535，2 至 100 个端口），支持多端口监听与抗限速；填写后自动替代上方单端口。": "Contiguous port range (1025-65535, 2 to 100 ports) for multi-port listening and throttling resistance; replaces the single port above when filled.",
   "端口段": "Port range",
   "客户端多路复用": "Client multiplexing",
-  "低 · MULTIPLEXING_LOW（默认）": "Low · MULTIPLEXING_LOW (default)",
-  "关闭 · MULTIPLEXING_OFF": "Off · MULTIPLEXING_OFF",
-  "中 · MULTIPLEXING_MIDDLE": "Middle · MULTIPLEXING_MIDDLE",
-  "高 · MULTIPLEXING_HIGH": "High · MULTIPLEXING_HIGH",
+  "低 - MULTIPLEXING_LOW（默认）": "Low - MULTIPLEXING_LOW (default)",
+  "关闭 - MULTIPLEXING_OFF": "Off - MULTIPLEXING_OFF",
+  "中 - MULTIPLEXING_MIDDLE": "Middle - MULTIPLEXING_MIDDLE",
+  "高 - MULTIPLEXING_HIGH": "High - MULTIPLEXING_HIGH",
   "写入原生链接与 Mihomo YAML 的 multiplexing。": "Written to multiplexing in native links and Mihomo YAML.",
   "客户端握手模式": "Client handshake mode",
-  "标准 1-RTT · HANDSHAKE_STANDARD（默认）": "Standard 1-RTT · HANDSHAKE_STANDARD (default)",
-  "0-RTT 免等待 · HANDSHAKE_NO_WAIT": "0-RTT no-wait · HANDSHAKE_NO_WAIT",
+  "标准 1-RTT - HANDSHAKE_STANDARD（默认）": "Standard 1-RTT - HANDSHAKE_STANDARD (default)",
+  "0-RTT 免等待 - HANDSHAKE_NO_WAIT": "0-RTT no-wait - HANDSHAKE_NO_WAIT",
   "no-wait 可减少首包握手延迟；写入原生链接与 Mihomo YAML。": "no-wait reduces first-packet handshake latency; written to native links and Mihomo YAML.",
   "Mieru MTU": "Mieru MTU",
   "1400（默认）": "1400 (default)",
@@ -4805,8 +4805,8 @@ const UI_EN_TEXT=Object.freeze({
   "会话标识": "Session identifier",
   "包序号": "Packet sequence number",
   "数据位置与分块": "Data placement and chunking",
-  "分包上传 packet-up": "Packet-based upload · packet-up",
-  "流式上传 stream-up": "Streaming upload · stream-up",
+  "分包上传 packet-up": "Packet-based upload (packet-up)",
+  "流式上传 stream-up": "Streaming upload (stream-up)",
   "连接分配": "Connection allocation",
   "复用限制": "Multiplexing limits",
   "连接保活": "Connection keepalive",
@@ -4867,11 +4867,11 @@ const UI_EN_TEXT=Object.freeze({
   "供本协议已选的 Sudoku、Salamander 或 mKCP AES 掩码使用。": "Used by the Sudoku, Salamander, or mKCP AES masks selected for this protocol.",
   "当前入口不可配置": "Not configurable for this inbound",
   " 项适用": " applicable",
-  " · 已选 ": " · Selected: ",
-  " · 已保存 ": " · Saved: ",
+  " | 已选 ": " | Selected: ",
+  " | 已保存 ": " | Saved: ",
   "当前不可用": "Currently unavailable",
   " 项可调": " adjustable",
-  " · 自定义 ": " · Customized: ",
+  " | 自定义 ": " | Customized: ",
   "当前不可调整": "Not currently adjustable",
   "TCP / UDP 掩码与 QUIC 参数分层配置": "Configure TCP / UDP masks and QUIC parameters by layer",
   "按功能分层配置请求、上传、连接复用与下载": "Configure requests, uploads, connection multiplexing, and downloads by function",
@@ -4888,15 +4888,15 @@ const UI_EN_TEXT=Object.freeze({
   "Host / Path / Mode 属于基础 xhttpSettings；这里按对象层级组织 Extra 参数。": "Host / Path / Mode belong to the base xhttpSettings; Extra parameters are organized here by object hierarchy.",
   "灰色项同时注明传输不适用、版本限制或脚本未接入。条件变化后失效的已选项可以取消。": "Disabled items indicate whether the transport is inapplicable, a version restriction applies, or script integration is missing. Selected items that become invalid after conditions change can be deselected.",
   "所有默认值由配套版本脚本提供。仅适用且偏离默认值的参数写入命令；XMUX 和独立下载仅用于客户端。": "All defaults are provided by the matching script version. Only applicable parameters that differ from their defaults are written to the command; XMUX and separate download are client-only.",
-  " · 二级代理": " · Secondary proxy",
+  " - 二级代理": " - Secondary proxy",
   "移除 B": "Remove B",
   "A 的哪些入站走 B": "Which inbounds on A use B",
   "全部可用": "All available",
   "清空": "Clear",
   "先取消此核心的 WARP 出站": "Disable this core's WARP outbound first",
   "已分配 B": "Already assigned to B",
-  "XHTTP Extra 字段目录 · 当前不可配置": "XHTTP Extra field catalog · Not currently configurable",
-  "FinalMask 模块目录 · 当前不可配置": "FinalMask module catalog · Not currently configurable",
+  "XHTTP Extra 字段目录 - 当前不可配置": "XHTTP Extra field catalog - Not currently configurable",
+  "FinalMask 模块目录 - 当前不可配置": "FinalMask module catalog - Not currently configurable",
   "当前节点不是 XHTTP 传输。下方保留字段层级，不参与本节点配置。": "The current node does not use XHTTP transport. The field hierarchy is retained below but does not affect this node's configuration.",
   "当前 SOCKS URL 导入不能完整传递 FM，因此本入口不开放 FM。": "The current SOCKS URL import cannot fully carry FM, so FM is not available for this inbound.",
   "此专用入口的模板与导出接口尚待整理，下方保留模块层级。": "Templates and export interfaces for this specialized inbound still need to be organized; the module hierarchy is retained below.",
@@ -4922,7 +4922,7 @@ const UI_EN_TEXT=Object.freeze({
   "两端 Xray 均须包含 2026-09-19 合并的官方 XDRIVE 实现，v26.9.9 不支持。脚本按实际配置能力检查，不自动下载开发版。当前先建立普通部署并备妥支持该功能的可信核心，再使用完整参数执行 rep；请同时选回需要保留的其他协议。全新 VPS 不能直接通过本项安装。": "Xray at both ends must include the official XDRIVE implementation merged on 2026-09-19; v26.9.9 does not support it. The script checks actual configuration capabilities and does not automatically download development builds. For now, first create a regular deployment and prepare a trusted core that supports this feature, then run rep with the complete parameters. Reselect any other protocols you want to keep. This option cannot be used for a direct installation on a fresh VPS.",
   "脚本导出权限为 600 的 xdrive-client.json，仅提示文件路径。Google Drive 模式的服务端配置与客户端 JSON 均含云盘凭据，不会加入通用订阅；应妥善保存。页面只处理文件路径，不读取凭据文件。": "The script exports xdrive-client.json with permissions 600 and reports only its file path. In Google Drive mode, both the server configuration and client JSON contain cloud storage credentials and are excluded from general subscriptions; store them securely. This page handles file paths only and does not read credential files.",
   "Xray 官方 XDRIVE 实现与配置示例": "Official Xray XDRIVE implementation and configuration examples",
-  " · 离线单文件": " · Offline, single file",
+  " | 离线单文件": " | Offline, single file",
   "自定义子模块与参数": "Customize modules and parameters",
   "自定义参数": "Customize parameters",
   "查看全部 FM 模块与参数": "View all FM modules and parameters",
@@ -4947,7 +4947,7 @@ const UI_EN_TEXT=Object.freeze({
   "由脚本生成": "Generated by the script",
   "尚未选择子模块": "No module selected yet",
   " 项参数偏离默认值，其余由脚本提供": " parameter(s) differ from the defaults; the rest are supplied by the script",
-  " · noSSEHeader=true（服务端）": " · noSSEHeader=true (server)",
+  " | noSSEHeader=true（服务端）": " | noSSEHeader=true (server)",
   "此模块服务于 ": "This module is for ",
   "，当前入口使用 ": "; the current inbound uses ",
   "本次归属 Sing-box，不使用 Xray FM。": "This configuration uses Sing-box, so Xray FM does not apply.",
@@ -4976,7 +4976,7 @@ const UI_EN_TEXT=Object.freeze({
   "已选 ": "Selected ",
   " 个协议": " protocols",
   "显示 ": "Showing ",
-  " · 筛选外另有 ": " · Outside this filter: ",
+  " | 筛选外另有 ": " | Outside this filter: ",
   " 个已选": " selected",
   " 经 B": " via B",
   "先选择支持二级代理的协议。": "First select protocols that support a secondary proxy.",
@@ -5178,7 +5178,7 @@ const UI_EN_TEXT=Object.freeze({
   " 已解析：": " parsed: ",
   "有认证": "Authenticated",
   "无认证": "No authentication",
-  " · 仅转发目标 TCP": " · Forwards destination TCP traffic only",
+  " | 仅转发目标 TCP": " | Forwards destination TCP traffic only",
   "。预期路径：": ". Expected route: ",
   "。目标 DNS 与目标连接都经 B": ". Both destination DNS and destination connections pass through B",
   "；最终由 VPS 校验已部署入口与实际核心能力。": "; the VPS will ultimately validate the deployed inbounds and actual core capabilities.",
@@ -5409,8 +5409,8 @@ const UI_EN_TEXT=Object.freeze({
   "覆盖范围：dev2（v2.0.0）全部 19 协议、4 核心、独立系统调优、诊断修复、导出与双范围卸载，并保留对 v1 入口（main/airgosbx.sh）的隔离识别。XDNS / XICMP 使用 Xray ≥26.7.28 的专用配置；XDRIVE 要求两端核心包含 2026-09-19 合并的官方实现，v26.9.9 不支持。首版延后项（subcipher=aead-v2、跨来源换证 --switch-source、换 SNI --allow-sni-change）本页不会生成；导入旧命令包含这些项时原样保留文本并提示，不静默降级或丢弃。": "Coverage: all 19 dev2 (v2.0.0) protocols, 4 cores, standalone system tuning, diagnostics & repair, client export, and dual-scope uninstall, plus isolated recognition of the v1 entry point (main/airgosbx.sh). XDNS / XICMP use dedicated configurations for Xray ≥26.7.28; XDRIVE requires both cores to include the official implementation merged on 2026-09-19 (v26.9.9 is not supported). Post-v2.0.0 deferred items (subcipher=aead-v2, cross-source --switch-source, SNI change --allow-sni-change) are never generated by this page; when imported in saved commands, the original text is preserved verbatim with an explicit notice, without silent downgrade or drop.",
   "对照功能在本地读取你明确选择的 cli-schema.json（或 VPS 执行 agsbx schema --json 导出的 JSON）或 v1 airgosbx.sh，不执行、不上传。选入 dev2/install.sh 时会提示改选契约 JSON。": "Comparison reads only the local cli-schema.json (or JSON exported by agsbx schema --json on the VPS) or v1 airgosbx.sh file you explicitly choose, without executing or uploading it. Selecting dev2/install.sh prompts you to pick the contract JSON instead.",
   "选择 cli-schema.json 或 airgosbx.sh 对照": "Select cli-schema.json or airgosbx.sh to compare",
-  "GUI 版本：v2.0.0 (261225.14)；契约版本：2.0.0；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。": "GUI version: v2.0.0 (261225.14); contract version: 2.0.0; XHTTP default parameter version: V26.09.08.1. No other files have been read.",
-  "配套配置工作台 · airgosbx-gui.html · 对齐 Airgosbx dev2 契约（cli-schema.json / protocols.json）并隔离兼容 v1（main/airgosbx.sh）。页面仅生成、还原与复制命令文本。": "Companion configuration workbench · airgosbx-gui.html · Aligned with Airgosbx dev2 contracts (cli-schema.json / protocols.json) with isolated v1 (main/airgosbx.sh) compatibility. This page only generates, restores, and copies command text.",
+  "GUI 版本：v2.0.0 (261225.15)；契约版本：2.0.0；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。": "GUI version: v2.0.0 (261225.15); contract version: 2.0.0; XHTTP default parameter version: V26.09.08.1. No other files have been read.",
+  "配套配置工作台 | airgosbx-gui.html | 对齐 Airgosbx dev2 契约（cli-schema.json / protocols.json）并隔离兼容 v1（main/airgosbx.sh）。页面仅生成、还原与复制命令文本。": "Companion configuration workbench | airgosbx-gui.html | Aligned with Airgosbx dev2 contracts (cli-schema.json / protocols.json) with isolated v1 (main/airgosbx.sh) compatibility. This page only generates, restores, and copies command text.",
   "契约基线：v2.0.0（contract 2.0.0）；Xray v26.3.27；XDNS/XICMP：v26.7.28；XDRIVE：须包含 2026-09-19 合并的官方实现，v26.9.9 不支持": "Contract baseline: v2.0.0 (contract 2.0.0); Xray v26.3.27; XDNS/XICMP: v26.7.28; XDRIVE: must include the official implementation merged on 2026-09-19; v26.9.9 is not supported",
   "安装 / 创建节点（install）": "Install / create nodes (install)",
   "恢复原 IP 策略（restore-ip）": "Restore original IP policy (restore-ip)",

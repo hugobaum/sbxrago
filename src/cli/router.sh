@@ -73,10 +73,394 @@ _agsbx_cli_lazy_load_tui() {
   return 0
 }
 
+_agsbx_cli_can_prompt() {
+  [ -t 1 ] && [ -t 2 ] \
+    && [ "${TERM:-dumb}" != 'dumb' ] \
+    && [ "${AGSBX_NONINTERACTIVE:-0}" != '1' ] \
+    && [ "${AGSBX_INVOKED_VIA:-}" != 'tui' ] \
+    && { [ -t 0 ] || [ -r /dev/tty ]; }
+}
+
+_agsbx_cli_tty_read_line() {
+  local _tr_prompt="${1:-}"
+  local _tr_out_var="${2:-}"
+  local _tr_secret="${3:-no}"
+  local _tr_val='' _tr_rc=0
+  local _tr_re='^[A-Za-z_][A-Za-z0-9_]*$'
+  [[ "$_tr_out_var" =~ $_tr_re ]] || return 1
+
+  if agsbx_tty_supports_color 2; then
+    printf '  \033[36m>\033[0m %s: ' "$_tr_prompt" >&2
+  else
+    printf '  > %s: ' "$_tr_prompt" >&2
+  fi
+
+  if [ "$_tr_secret" = 'yes' ]; then
+    if [ -t 0 ]; then
+      IFS= read -r -s _tr_val || _tr_rc=$?
+    else
+      IFS= read -r -s _tr_val < /dev/tty || _tr_rc=$?
+    fi
+    printf '\n' >&2
+  else
+    if [ -t 0 ]; then
+      IFS= read -r _tr_val || _tr_rc=$?
+    else
+      IFS= read -r _tr_val < /dev/tty || _tr_rc=$?
+    fi
+  fi
+  if [ "$_tr_rc" -ne 0 ]; then
+    return 1
+  fi
+  _tr_val="${_tr_val%$'\r'}"
+  printf -v "$_tr_out_var" '%s' "$_tr_val"
+  return 0
+}
+
+_agsbx_cli_has_existing_ca_cert() {
+  local _hc_mode=''
+  if [ -f "${AGSBX_FILE_CERT_ACTIVE:-}" ] && [ ! -L "${AGSBX_FILE_CERT_ACTIVE:-}" ]; then
+    if agsbx_kv_load "${AGSBX_FILE_CERT_ACTIVE}" CLI_CERT_CHK 'cert_active' 1 2>/dev/null; then
+      _agsbx_kv_get_into CLI_CERT_CHK 'mode' _hc_mode || _hc_mode=''
+      if [ "$_hc_mode" = 'ca' ] || [ "$_hc_mode" = 'caddy' ]; then
+        return 0
+      fi
+    fi
+  fi
+  return 1
+}
+
+_agsbx_cli_interactive_cert_wizard() {
+  local sub_required="${1:-no}"
+  local choice='' dom='' ca_in='' em_in='' wild_in='' cf_tok='' cf_key='' cf_em=''
+  local eab_kid='' eab_hmac='' ip_in='' ip_hint='' crt_in='' key_in='' sni_in=''
+
+  agsbx_ui_step 'TLS 憑證設定（終端互動補全）'
+  if [ "$sub_required" = 'yes' ]; then
+    agsbx_ui_step_note 'HTTPS 訂閱要求公信 CA 憑證（ACME / 外部憑證），不可使用自簽憑證。'
+  else
+    agsbx_ui_step_note '未在命令中指定 TLS 憑證參數；可直接按 Enter 使用自簽憑證，或選擇公信憑證。'
+  fi
+  printf '    [1] ACME 域名憑證 - HTTP-01（需放行 TCP 80）\n' >&2
+  printf '    [2] ACME 域名憑證 - TLS-ALPN-01（需放行 TCP 443，Let'\''s Encrypt）\n' >&2
+  printf '    [3] ACME 域名憑證 - Cloudflare DNS-01（免佔 80/443，支援泛域名）\n' >&2
+  printf '    [4] ACME 短期 IP 憑證 - Let'\''s Encrypt（需 TCP 80，6 天自動續簽）\n' >&2
+  printf '    [5] 外部已有憑證檔案（手動填寫 cert / key 路徑）\n' >&2
+  if [ "$sub_required" != 'yes' ]; then
+    printf '    [0] 使用內建自簽憑證（預設，直接按 Enter）\n' >&2
+  fi
+  printf '    [q] 取消部署\n' >&2
+
+  while :; do
+    if [ "$sub_required" = 'yes' ]; then
+      _agsbx_cli_tty_read_line '請選擇憑證方式 [1-5 / q]' choice || return 2
+    else
+      _agsbx_cli_tty_read_line '請選擇憑證方式 [Enter=0 自簽 / 1-5 / q]' choice || return 2
+      [ -n "$choice" ] || choice='0'
+    fi
+
+    case "$choice" in
+      q|Q)
+        agsbx_log_warn '已取消部署（未修改主機）。'
+        return "${AGSBX_EXIT_INPUT_ERR:-2}"
+        ;;
+      0)
+        if [ "$sub_required" = 'yes' ]; then
+          agsbx_log_warn 'HTTPS 訂閱不支援自簽憑證，請選擇 1-5。'
+          continue
+        fi
+        agsbx_opt_set 'cert' 'auto'
+        agsbx_ui_step_note '將使用內建自簽 TLS 憑證。'
+        return 0
+        ;;
+      1)
+        _agsbx_cli_tty_read_line '請輸入已解析至本機的域名 (certym)' dom || return 2
+        if [ -z "$dom" ]; then
+          agsbx_log_warn '域名不可為空，請重試。'
+          continue
+        fi
+        _agsbx_cli_tty_read_line 'ACME 簽發機構 [Enter=auto / letsencrypt / zerossl / sslcom]' ca_in || return 2
+        _agsbx_cli_tty_read_line '聯絡郵箱 acmem（可留空；ZeroSSL / SSL.com 建議填寫）' em_in || return 2
+        agsbx_opt_set 'cert' 'http'
+        agsbx_opt_set 'certym' "$dom"
+        [ -z "$ca_in" ] || agsbx_opt_set 'acmeca' "$ca_in"
+        [ -z "$em_in" ] || agsbx_opt_set 'acmem' "$em_in"
+        if [ "$ca_in" = 'zerossl' ] || [ "$ca_in" = 'sslcom' ]; then
+          _agsbx_cli_tty_read_line "${ca_in} EAB Key ID（已保存可留空）" eab_kid 'yes' || return 2
+          if [ -n "$eab_kid" ]; then
+            _agsbx_cli_tty_read_line "${ca_in} EAB HMAC Key" eab_hmac 'yes' || return 2
+            agsbx_opt_set "${ca_in}_eab_kid" "$eab_kid"
+            agsbx_opt_set "${ca_in}_eab_hmac" "$eab_hmac"
+          fi
+        fi
+        return 0
+        ;;
+      2)
+        _agsbx_cli_tty_read_line '請輸入已解析至本機的域名 (certym)' dom || return 2
+        if [ -z "$dom" ]; then
+          agsbx_log_warn '域名不可為空，請重試。'
+          continue
+        fi
+        _agsbx_cli_tty_read_line '聯絡郵箱 acmem（可留空）' em_in || return 2
+        agsbx_opt_set 'cert' 'alpn'
+        agsbx_opt_set 'certym' "$dom"
+        agsbx_opt_set 'acmeca' 'letsencrypt'
+        [ -z "$em_in" ] || agsbx_opt_set 'acmem' "$em_in"
+        return 0
+        ;;
+      3)
+        _agsbx_cli_tty_read_line '請輸入主域名 (certym，如 example.com)' dom || return 2
+        if [ -z "$dom" ]; then
+          agsbx_log_warn '域名不可為空，請重試。'
+          continue
+        fi
+        _agsbx_cli_tty_read_line "是否同時申請泛域名 *.${dom}？[y/N]" wild_in || return 2
+        _agsbx_cli_tty_read_line 'Cloudflare API Token (CF_Token，留空改填 Global Key)' cf_tok 'yes' || return 2
+        if [ -z "$cf_tok" ]; then
+          _agsbx_cli_tty_read_line 'Cloudflare Global API Key (CF_Key)' cf_key 'yes' || return 2
+          _agsbx_cli_tty_read_line 'Cloudflare 帳號郵箱 (CF_Email)' cf_em || return 2
+        fi
+        _agsbx_cli_tty_read_line 'ACME 簽發機構 [Enter=auto / letsencrypt / zerossl / sslcom]' ca_in || return 2
+        _agsbx_cli_tty_read_line '聯絡郵箱 acmem（可留空）' em_in || return 2
+        agsbx_opt_set 'cert' 'dns'
+        agsbx_opt_set 'certdns' 'cf'
+        agsbx_opt_set 'certym' "$dom"
+        case "$wild_in" in
+          y|Y|yes|YES) agsbx_opt_set 'certwild' 'y' ;;
+        esac
+        if [ -n "$cf_tok" ]; then
+          agsbx_opt_set 'CF_Token' "$cf_tok"
+        else
+          [ -z "$cf_key" ] || agsbx_opt_set 'CF_Key' "$cf_key"
+          [ -z "$cf_em" ]  || agsbx_opt_set 'CF_Email' "$cf_em"
+        fi
+        [ -z "$ca_in" ] || agsbx_opt_set 'acmeca' "$ca_in"
+        [ -z "$em_in" ] || agsbx_opt_set 'acmem' "$em_in"
+        if [ "$ca_in" = 'zerossl' ] || [ "$ca_in" = 'sslcom' ]; then
+          _agsbx_cli_tty_read_line "${ca_in} EAB Key ID（已保存可留空）" eab_kid 'yes' || return 2
+          if [ -n "$eab_kid" ]; then
+            _agsbx_cli_tty_read_line "${ca_in} EAB HMAC Key" eab_hmac 'yes' || return 2
+            agsbx_opt_set "${ca_in}_eab_kid" "$eab_kid"
+            agsbx_opt_set "${ca_in}_eab_hmac" "$eab_hmac"
+          fi
+        fi
+        return 0
+        ;;
+      4)
+        if declare -F _agsbx_deploy_detect_host_ips >/dev/null 2>&1 \
+          && _agsbx_deploy_detect_host_ips CLI_CERT_IP 2>/dev/null; then
+          _agsbx_kv_get_into CLI_CERT_IP 'ipv4' ip_hint || ip_hint=''
+          if [ -z "$ip_hint" ]; then
+            _agsbx_kv_get_into CLI_CERT_IP 'ipv6' ip_hint || ip_hint=''
+          fi
+        fi
+        _agsbx_cli_tty_read_line "請輸入公網 IP（1-2 個，逗號分隔${ip_hint:+，Enter 預設 ${ip_hint}}）" ip_in || return 2
+        [ -n "$ip_in" ] || ip_in="$ip_hint"
+        if [ -z "$ip_in" ]; then
+          agsbx_log_warn 'IP 位址不可為空，請重試。'
+          continue
+        fi
+        _agsbx_cli_tty_read_line '聯絡郵箱 acmem（可留空）' em_in || return 2
+        agsbx_opt_set 'cert' 'ip'
+        agsbx_opt_set 'certip' "$ip_in"
+        agsbx_opt_set 'acmeca' 'letsencrypt'
+        [ -z "$em_in" ] || agsbx_opt_set 'acmem' "$em_in"
+        return 0
+        ;;
+      5)
+        _agsbx_cli_tty_read_line '憑證檔案絕對路徑 (certcrt)' crt_in || return 2
+        _agsbx_cli_tty_read_line '私鑰檔案絕對路徑 (certkey)' key_in || return 2
+        _agsbx_cli_tty_read_line '憑證對應域名或 IP (certym，可留空)' sni_in || return 2
+        if [ -z "$crt_in" ] || [ -z "$key_in" ]; then
+          agsbx_log_warn 'certcrt 與 certkey 皆不可為空，請重試。'
+          continue
+        fi
+        agsbx_opt_set 'cert' 'external'
+        agsbx_opt_set 'certcrt' "$crt_in"
+        agsbx_opt_set 'certkey' "$key_in"
+        [ -z "$sni_in" ] || agsbx_opt_set 'certym' "$sni_in"
+        return 0
+        ;;
+      *)
+        agsbx_log_warn "無效選項：${choice}"
+        ;;
+    esac
+  done
+}
+
+# Interactive TTY fallback for unspecified GUI/CLI deploy options (aligned with main v1).
+# Complete no-op in non-TTY / CI / Bats / TUI executions.
+_agsbx_cli_interactive_fill_deploy_opts() {
+  local op="${1:-install}"
+  local st='' val='' ans='' arch='' idx=1 p=''
+  local sub_on='no' sub_auth_on='yes' has_shared_tls='no' has_naive_dom='no'
+  local has_explicit_cert='no' has_live_ca='no' cert_req=''
+
+  _agsbx_cli_can_prompt || return 0
+
+  # 1. NaiveProxy: missing domain or build mode
+  _agsbx_opt_state_into 'naive' st || st='unset'
+  if [ "$st" != 'unset' ]; then
+    _agsbx_opt_get_into 'naive' val || val=''
+    if [ "$val" != 'n' ]; then
+      if [ -z "$val" ] || [ "$val" = 'y' ]; then
+        agsbx_ui_step 'NaiveProxy 互動補全'
+        _agsbx_cli_tty_read_line '請輸入已解析至本機的 NaiveProxy 域名 (naive)' ans || return 2
+        [ -z "$ans" ] || { agsbx_opt_set 'naive' "$ans"; val="$ans"; }
+      fi
+      [ -z "$val" ] || [ "$val" = 'y' ] || has_naive_dom='yes'
+      if [ "$(agsbx_opt_state 'naivebuild' 2>/dev/null || printf 'unset')" = 'unset' ]; then
+        arch=$(agsbx_sys_detect_arch 2>/dev/null) || arch='amd64'
+        if [ "$arch" = 'arm64' ]; then
+          agsbx_ui_step_note '偵測到 arm64 架構：預編譯 Caddy 僅提供 amd64，需本地編譯。'
+          _agsbx_cli_tty_read_line '是否啟用本地編譯 (naivebuild=build)？[Y/n]' ans || return 2
+          case "$ans" in
+            n|N|no|NO) agsbx_log_warn '已取消部署。'; return 2 ;;
+            *) agsbx_opt_set 'naivebuild' 'build' ;;
+          esac
+        else
+          _agsbx_cli_tty_read_line 'Caddy 安裝方式 [Enter=dl 下載預編譯 / build 本地編譯]' ans || return 2
+          case "$ans" in
+            build|2) agsbx_opt_set 'naivebuild' 'build' ;;
+            *)       agsbx_opt_set 'naivebuild' 'dl' ;;
+          esac
+        fi
+      fi
+    fi
+  fi
+
+  # 2. TLS certificate wizard (cert=interactive, sub=y without public CA cert, or fresh install shared-TLS)
+  if _agsbx_opt_value_into 'sub' val; then
+    case "$val" in y|Y|yes|true|1) sub_on='yes' ;; esac
+  fi
+  for p in shypt xhypt tupt anpt xvcdnpt; do
+    if agsbx_opt_is_set "$p"; then
+      has_shared_tls='yes'
+      break
+    fi
+  done
+  _agsbx_opt_value_into 'cert' cert_req || cert_req=''
+  if [ -n "$cert_req" ] && [ "$cert_req" != 'auto' ] && [ "$cert_req" != 'interactive' ]; then
+    has_explicit_cert='yes'
+  else
+    for p in certym certip certcrt certkey certdns; do
+      if _agsbx_opt_value_into "$p" val; then
+        has_explicit_cert='yes'
+        break
+      fi
+    done
+  fi
+  if _agsbx_cli_has_existing_ca_cert; then
+    has_live_ca='yes'
+  fi
+
+  if [ "$cert_req" = 'interactive' ]; then
+    _agsbx_cli_interactive_cert_wizard "$sub_on" || return $?
+  elif [ "$sub_on" = 'yes' ] && [ "$has_explicit_cert" = 'no' ] && [ "$has_naive_dom" = 'no' ] && [ "$has_live_ca" = 'no' ]; then
+    _agsbx_cli_interactive_cert_wizard 'yes' || return $?
+  elif [ "$op" = 'install' ] && [ "$has_shared_tls" = 'yes' ] && [ "$has_explicit_cert" = 'no' ] && [ "$has_naive_dom" = 'no' ] \
+    && [ ! -f "${AGSBX_FILE_CERT_ACTIVE:-}" ]; then
+    _agsbx_cli_interactive_cert_wizard 'no' || return $?
+  fi
+
+  # 3. Argo fixed tunnel missing agn or agk
+  local agn_v='' agk_v=''
+  _agsbx_opt_value_into 'agn' agn_v || agn_v=''
+  _agsbx_opt_value_into 'agk' agk_v || agk_v=''
+  if [ -n "$agn_v" ] && [ -z "$agk_v" ]; then
+    agsbx_ui_step 'Argo 固定隧道互動補全'
+    _agsbx_cli_tty_read_line '請輸入 Cloudflare Argo 固定隧道 Token (agk)' ans 'yes' || return 2
+    [ -z "$ans" ] || agsbx_opt_set 'agk' "$ans"
+  elif [ -n "$agk_v" ] && [ -z "$agn_v" ]; then
+    agsbx_ui_step 'Argo 固定隧道互動補全'
+    _agsbx_cli_tty_read_line '請輸入 Cloudflare Argo 固定隧道域名 (agn)' ans || return 2
+    [ -z "$ans" ] || agsbx_opt_set 'agn' "$ans"
+  fi
+
+  # 4. Secondary proxy missing upstream URL (secp / secp1..16)
+  if _agsbx_opt_value_into 'secp' val && ! _agsbx_opt_value_into 'securl' ans; then
+    agsbx_ui_step '二級代理上游連結補全'
+    _agsbx_cli_tty_read_line "請輸入二級代理 (入站: ${val}) 上游節點連結 (securl)" ans 'yes' || return 2
+    [ -z "$ans" ] || agsbx_opt_set 'securl' "$ans"
+  fi
+  idx=1
+  while [ "$idx" -le 16 ]; do
+    if _agsbx_opt_value_into "secp${idx}" val && ! _agsbx_opt_value_into "securl${idx}" ans; then
+      agsbx_ui_step "二級代理 B${idx} 上游連結補全"
+      _agsbx_cli_tty_read_line "請輸入 B${idx} (入站: ${val}) 上游節點連結 (securl${idx})" ans 'yes' || return 2
+      [ -z "$ans" ] || agsbx_opt_set "securl${idx}" "$ans"
+    fi
+    idx=$(( idx + 1 ))
+  done
+
+  # 5. XDNS / XDRIVE required fields
+  if _agsbx_opt_value_into 'xdns' val; then
+    case "$val" in
+      y|Y|yes|true|1)
+        if ! _agsbx_opt_value_into 'xdnsym' ans; then
+          agsbx_ui_step 'XDNS 參數補全'
+          _agsbx_cli_tty_read_line '請輸入 XDNS 隧道域名 (xdnsym)' ans || return 2
+          [ -z "$ans" ] || agsbx_opt_set 'xdnsym' "$ans"
+        fi
+        ;;
+    esac
+  fi
+  if _agsbx_opt_value_into 'xdrive' val; then
+    case "$val" in
+      y|Y|yes|true|1)
+        local xdrv_s='Google Drive'
+        _agsbx_opt_value_into 'xdriveservice' xdrv_s || xdrv_s='Google Drive'
+        if ! _agsbx_opt_value_into 'xdrivefolder' ans; then
+          agsbx_ui_step 'XDRIVE 參數補全'
+          _agsbx_cli_tty_read_line '請輸入 XDRIVE 資料夾 ID 或本地目錄 (xdrivefolder)' ans || return 2
+          [ -z "$ans" ] || agsbx_opt_set 'xdrivefolder' "$ans"
+        fi
+        if [ "$xdrv_s" = 'Google Drive' ] && ! _agsbx_opt_value_into 'xdriveauthfile' ans; then
+          _agsbx_cli_tty_read_line '請輸入 Google Drive 認證檔絕對路徑 (xdriveauthfile)' ans || return 2
+          [ -z "$ans" ] || agsbx_opt_set 'xdriveauthfile' "$ans"
+        fi
+        ;;
+    esac
+  fi
+
+  # 6. HTTPS subscription password (when aes-v1 auth enabled and subpass unset)
+  if [ "$sub_on" = 'yes' ]; then
+    if _agsbx_opt_value_into 'subauth' val; then
+      case "$val" in n|N|no|false|0) sub_auth_on='no' ;; esac
+    fi
+    if _agsbx_opt_value_into 'subcipher' val && [ "$val" = 'plain-v1' ]; then
+      sub_auth_on='no'
+    fi
+    if [ "$sub_auth_on" = 'yes' ] \
+      && [ "$(agsbx_opt_state 'subpass' 2>/dev/null || printf 'unset')" = 'unset' ] \
+      && { [ "$op" = 'install' ] || [ ! -f "${AGSBX_FILE_SECRET_SUB_PASS:-}" ]; }; then
+      local try=0
+      agsbx_ui_step 'HTTPS 訂閱保護密碼（選填）'
+      while [ "$try" -lt 3 ]; do
+        try=$(( try + 1 ))
+        _agsbx_cli_tty_read_line '訂閱保護密碼（16-128 位 [A-Za-z0-9._~-]；直接按 Enter 自動隨機產生）' ans 'yes' || return 2
+        if [ -z "$ans" ]; then
+          agsbx_ui_step_note '將自動產生 256-bit 隨機訂閱保護密碼。'
+          break
+        fi
+        if declare -F agsbx_sub_valid_password >/dev/null 2>&1 && agsbx_sub_valid_password "$ans"; then
+          agsbx_opt_set 'subpass' "$ans"
+          agsbx_ui_step_ok '已設定自訂訂閱保護密碼。'
+          break
+        fi
+        agsbx_log_warn '密碼須為 16-128 位，僅含英數與 . _ ~ -，請重新輸入或直接按 Enter 隨機產生。'
+      done
+    fi
+  fi
+
+  return 0
+}
+
 _agsbx_cli_handle_deploy_op() {
   local op="${1:-install}"
   shift || true
   local rc=0
+  _agsbx_cli_interactive_fill_deploy_opts "$op" || return $?
   agsbx_spec_normalize "$op" "$@" || rc=$?
   _agsbx_cli_print_spec_issues
   if [ "$rc" -ne 0 ]; then

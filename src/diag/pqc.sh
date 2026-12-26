@@ -616,14 +616,14 @@ agsbx_diag_pqc_check_openssl_ssh() {
     fi
   elif printf '%s' "$kex_src" | grep -q 'mlkem768x25519-sha256'; then
     if [ "$human" -eq 1 ]; then
-      agsbx_ui_kv_row 'OpenSSH：' "${c_g}支援 mlkem768x25519-sha256${c_0}  ${c_d}(${sshd_ver:-absent} · ${kex_tier} · ${kex_scope})${c_0}" 14
+      agsbx_ui_kv_row 'OpenSSH：' "${c_g}支援 mlkem768x25519-sha256${c_0}  ${c_d}(${sshd_ver:-absent} | ${kex_tier} | ${kex_scope})${c_0}" 14
     else
       printf '  OpenSSH: sshd=%s ssh=%s | PQC KEX: %s (mlkem768x25519-sha256 via %s; no live SSH handshake)\n' \
         "${sshd_ver:-absent}" "${ssh_ver:-absent}" "$kex_tier" "$kex_scope"
     fi
   elif printf '%s' "$kex_src" | grep -q 'sntrup761x25519-sha512'; then
     if [ "$human" -eq 1 ]; then
-      agsbx_ui_kv_row 'OpenSSH：' "${c_c}支援 sntrup761x25519-sha512${c_0}  ${c_d}(${sshd_ver:-absent} · 升級 >= 10.0 可得 ML-KEM)${c_0}" 14
+      agsbx_ui_kv_row 'OpenSSH：' "${c_c}支援 sntrup761x25519-sha512${c_0}  ${c_d}(${sshd_ver:-absent} | 升級 >= 10.0 可得 ML-KEM)${c_0}" 14
     else
       printf '  OpenSSH: sshd=%s ssh=%s | PQC KEX: %s (sntrup761x25519-sha512 via %s; upgrade >= 10.0 for ML-KEM)\n' \
         "${sshd_ver:-absent}" "${ssh_ver:-absent}" "$kex_tier" "$kex_scope"

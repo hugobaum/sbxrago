@@ -209,7 +209,7 @@ agsbx_install_json_write() {
   _agsbx_json_escape_into "${AGSBX_INSTALL_FORMAT:-AIRGOSBX_INSTALL_V2}" e_fmt || return 1
   _agsbx_json_escape_into "${AGSBX_CONTRACT_VERSION:-2.0.0}" e_cver || return 1
   _agsbx_json_escape_into "${AGSBX_IMPLEMENTATION:-dev2-shell}" e_impl || return 1
-  _agsbx_json_escape_into "${AGSBX_VERSION:-v2.0.0 (261225.14)}" e_aver || return 1
+  _agsbx_json_escape_into "${AGSBX_VERSION:-v2.0.0 (261225.15)}" e_aver || return 1
   _agsbx_json_escape_into "${AGSBX_ROOT:?}" e_root || return 1
   _agsbx_json_escape_into "$created_at" e_cat || return 1
   _agsbx_json_escape_into "$now_utc" e_uat || return 1
@@ -1534,7 +1534,7 @@ agsbx_tx_status() {
     agsbx_ui_subsection '部署交易狀態'
     agsbx_ui_kv_row '接管狀態：' "$takeover_st" 14 '36'
     agsbx_ui_kv_row '最近提交：' "$last_tx" 14
-    agsbx_ui_kv_row '實作版本：' "${impl}  ·  最後更新：${updated}" 14
+    agsbx_ui_kv_row '實作版本：' "${impl}  |  最後更新：${updated}" 14
   else
     printf 'takeover_state=%s\n' "$takeover_st"
     printf 'committed_last_tx_id=%s\n' "$last_tx"
@@ -1565,7 +1565,7 @@ agsbx_tx_status() {
       _agsbx_kv_get_into TX_STAT_MAN 'pending_finalize_reason' pend_reason || pend_reason=''
       if [ "$last_tx" = "$base" ]; then
         if [ "$human" -eq 1 ]; then
-          printf '  %s!%s %s  (%s · %s)  建議：提交後收尾 (%s)\n' \
+          printf '  %s!%s %s  (%s | %s)  建議：提交後收尾 (%s)\n' \
             "$c_y" "$c_0" "$base" "$man_op" "$man_stage" "${pend_reason:-interrupted_after_commit}"
         else
           printf 'tx=%s op=%s stage=%s impl=%s action=finalize_post_commit reason=%s\n' \
@@ -1573,7 +1573,7 @@ agsbx_tx_status() {
         fi
       else
         if [ "$human" -eq 1 ]; then
-          printf '  %s!%s %s  (%s · %s)  建議：提交前回滾 (agsbx tx recover)\n' \
+          printf '  %s!%s %s  (%s | %s)  建議：提交前回滾 (agsbx tx recover)\n' \
             "$c_y" "$c_0" "$base" "$man_op" "$man_stage"
         else
           printf 'tx=%s op=%s stage=%s impl=%s action=rollback_pre_commit\n' \
