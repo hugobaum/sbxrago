@@ -89,13 +89,13 @@ agsbx_summary_print_redacted() {
   fi
 
   if [ "$human" -eq 1 ]; then
-    agsbx_ui_section "AirGoSBX $(_agsbx_summary_human_op_label "$op_label")" "${AGSBX_VERSION:-v2.0.0 (261225.12)}"
+    agsbx_ui_section "AirGoSBX $(_agsbx_summary_human_op_label "$op_label")" "${AGSBX_VERSION:-v2.0.0 (261225.13)}"
     agsbx_ui_subsection '主機與部署概覽'
     agsbx_ui_kv_row '部署狀態：' "$(_agsbx_summary_human_takeover_badge "$takeover_st")" 14
     agsbx_ui_kv_row '系統環境：' "${os_name} · ${arch} · ${init_be}" 14
     agsbx_ui_kv_row '管理程式：' "$([ "$app_st" = 'installed' ] && printf '%s已安裝%s' "$c_g" "$c_0" || printf '%s開發樹%s' "$c_d" "$c_0") (${AGSBX_ACTIVE_RELEASE_ID:-source_tree})  ·  獨立調優：$([ "$tuning_st" = 'present' ] && printf '%s已套用%s' "$c_c" "$c_0" || printf '%s未啟用%s' "$c_d" "$c_0")" 14
   else
-    printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261225.12)}" "$takeover_st" "$op_label"
+    printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261225.13)}" "$takeover_st" "$op_label"
     printf 'Host: os=%s arch=%s init=%s  |  App: %s (%s)  |  Sys-Tuning: %s\n' \
       "$os_name" "$arch" "$init_be" "$app_st" "${AGSBX_ACTIVE_RELEASE_ID:-source_tree}" "$tuning_st"
   fi

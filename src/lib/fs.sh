@@ -55,36 +55,36 @@ agsbx_fs_is_strict_subpath() {
 
 # Walks path top-down; rejects any symlink along existing prefix; populates $2 with deepest existing dir (R3-18)
 _agsbx_fs_deepest_existing_parent_into() {
-  local _fs_target="${1:-}"
-  local _fs_rest _fs_cur _fs_seg _fs_deepest='/'
-  agsbx_fs_is_safe_abs_path "$_fs_target" || return 1
-  if [ "$_fs_target" = '/' ]; then
+  local _dep_target="${1:-}"
+  local _dep_rest _dep_cur _dep_seg _dep_deepest='/'
+  agsbx_fs_is_safe_abs_path "$_dep_target" || return 1
+  if [ "$_dep_target" = '/' ]; then
     printf -v "$2" '%s' '/'
     return 0
   fi
 
-  _fs_rest="${_fs_target#/}"
-  _fs_cur=''
-  while [ -n "$_fs_rest" ]; do
-    case "$_fs_rest" in
+  _dep_rest="${_dep_target#/}"
+  _dep_cur=''
+  while [ -n "$_dep_rest" ]; do
+    case "$_dep_rest" in
       */*)
-        _fs_seg="${_fs_rest%%/*}"
-        _fs_rest="${_fs_rest#*/}"
+        _dep_seg="${_dep_rest%%/*}"
+        _dep_rest="${_dep_rest#*/}"
         ;;
       *)
-        _fs_seg="$_fs_rest"
-        _fs_rest=''
+        _dep_seg="$_dep_rest"
+        _dep_rest=''
         ;;
     esac
-    _fs_cur="${_fs_cur}/${_fs_seg}"
-    if [ -L "$_fs_cur" ]; then
+    _dep_cur="${_dep_cur}/${_dep_seg}"
+    if [ -L "$_dep_cur" ]; then
       return 1
     fi
-    if [ -d "$_fs_cur" ]; then
-      _fs_deepest="$_fs_cur"
-    elif [ -e "$_fs_cur" ]; then
+    if [ -d "$_dep_cur" ]; then
+      _dep_deepest="$_dep_cur"
+    elif [ -e "$_dep_cur" ]; then
       # Existing non-directory component before leaf cannot be a parent directory
-      if [ -n "$_fs_rest" ]; then
+      if [ -n "$_dep_rest" ]; then
         return 1
       fi
       break
@@ -93,15 +93,15 @@ _agsbx_fs_deepest_existing_parent_into() {
     fi
   done
 
-  printf -v "$2" '%s' "$_fs_deepest"
+  printf -v "$2" '%s' "$_dep_deepest"
   return 0
 }
 
 # Walks path top-down; rejects any symlink along existing prefix; prints deepest existing dir (R3-18)
 agsbx_fs_deepest_existing_parent() {
-  local _fs_deepest=''
-  _agsbx_fs_deepest_existing_parent_into "${1:-}" _fs_deepest || return 1
-  printf '%s\n' "$_fs_deepest"
+  local _ret_deepest=''
+  _agsbx_fs_deepest_existing_parent_into "${1:-}" _ret_deepest || return 1
+  printf '%s\n' "$_ret_deepest"
 }
 
 _agsbx_fs_probe_stat_style() {

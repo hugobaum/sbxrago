@@ -2,23 +2,15 @@ name: Airgosbx dev2 Release
 
 on:
   push:
-    branches:
-      - 'hugobaum/dev2'
-      - 'dev2/**'
     tags:
       - 'v2.*'
-  pull_request:
-    branches:
-      - 'main'
-      - 'hugobaum/dev2'
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: dev2-release-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: dev2-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   verify-and-package:
@@ -32,10 +24,8 @@ jobs:
       xhttp_defaults_version: ${{ steps.pack.outputs.xhttp_defaults_version }}
       candidate_sums_sha256: ${{ steps.pack.outputs.candidate_sums_sha256 }}
       commit_full: ${{ steps.pack.outputs.commit_full }}
-      target_tag: ${{ steps.pack.outputs.target_tag }}
     steps:
       - name: Validate v2 SemVer release tag format
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v2.')
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
@@ -45,7 +35,7 @@ jobs:
           fi
           echo "RELEASE_TAG_OK: ${TAG_NAME}"
 
-      - name: Checkout source commit
+      - name: Checkout tagged commit
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
@@ -224,27 +214,9 @@ jobs:
           xhttp_ver=$(LC_ALL=C awk '/^AGSBX_XHTTP_DEFAULTS_VERSION=/ { sub(/^AGSBX_XHTTP_DEFAULTS_VERSION='\''/, ""); sub(/'\''$/, ""); print; exit }' "${dir_a}/src/core/constants.sh")
           sums_sha=$(LC_ALL=C sha256sum -- "${cand_dir}/SHA256SUMS.candidate" | LC_ALL=C awk '{ print tolower($1) }')
 
-          target_tag=""
-          if [ "${GITHUB_EVENT_NAME:-}" = 'push' ] && [[ "${GITHUB_REF:-}" == refs/tags/v2.* ]]; then
-            target_tag="${GITHUB_REF_NAME}"
-          elif [ "${GITHUB_EVENT_NAME:-}" = 'push' ] && [ "${GITHUB_REF:-}" = 'refs/heads/hugobaum/dev2' ]; then
-            rel_core="${rel_id%%-*}"
-            rel_rest="${rel_id#*-}"
-            rel_date="${rel_rest%-*}"
-            rel_sha="${rel_id##*-}"
-            target_tag="${rel_core}-dev.${rel_date}.g${rel_sha}"
-            if [[ ! "$target_tag" =~ ^v2\.[0-9]+\.[0-9]+-[A-Za-z0-9]+(\.[A-Za-z0-9]+)*$ ]]; then
-              echo "Derived auto-release tag violates SemVer contract: ${target_tag}" >&2
-              exit 1
-            fi
-          fi
-
           {
             printf '# Airgosbx dev2 Frozen Release Digest Lock\n'
-            if [ -n "$target_tag" ]; then
-              printf 'release_tag=%s\n' "$target_tag"
-            fi
-            printf 'source_ref=%s\n' "${GITHUB_REF_NAME:-unknown}"
+            printf 'release_tag=%s\n' "${GITHUB_REF_NAME}"
             printf 'source_commit_full=%s\n' "$commit_full"
             printf 'source_commit_short=%s\n' "$commit_short"
             printf 'ci_run_id=%s\n' "${GITHUB_RUN_ID:-local}"
@@ -292,10 +264,8 @@ jobs:
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
             {
               printf '### Frozen Release Candidate (`%s`)\n\n' "$rel_id"
-              printf -- '- **Commit**: `%s` (`%s`)\n' "$commit_full" "${GITHUB_REF_NAME:-unknown}"
-              if [ -n "$target_tag" ]; then
-                printf -- '- **Target Release Tag**: `%s`\n' "$target_tag"
-              fi
+              printf -- '- **Tag**: `%s`\n' "${GITHUB_REF_NAME}"
+              printf -- '- **Commit**: `%s`\n' "$commit_full"
               printf -- '- **Version**: `%s` (contract `2.0.0`, XHTTP preset `%s`)\n' "$agsbx_ver" "$xhttp_ver"
               printf -- '- **SHA256SUMS.candidate digest**: `%s`\n\n' "$sums_sha"
               printf '```text\n'
@@ -310,7 +280,6 @@ jobs:
           printf 'xhttp_defaults_version=%s\n' "$xhttp_ver" >> "$GITHUB_OUTPUT"
           printf 'candidate_sums_sha256=%s\n' "$sums_sha" >> "$GITHUB_OUTPUT"
           printf 'commit_full=%s\n' "$commit_full" >> "$GITHUB_OUTPUT"
-          printf 'target_tag=%s\n' "$target_tag" >> "$GITHUB_OUTPUT"
 
       - name: Upload frozen release bundle artifact
         uses: actions/upload-artifact@v7
@@ -338,7 +307,7 @@ jobs:
             image: alpine:3.20
             engine: busybox
     steps:
-      - name: Checkout source commit
+      - name: Checkout tagged commit
         uses: actions/checkout@v6
 
       - name: Download frozen release bundle artifact
@@ -418,7 +387,6 @@ jobs:
   publish-release:
     name: Publish Immutable GitHub Release
     needs: [verify-and-package, test-3awk-full]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/hugobaum/dev2' || startsWith(github.ref, 'refs/tags/v2.'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -433,8 +401,7 @@ jobs:
       - name: Verify checksums and publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ needs.verify-and-package.outputs.target_tag }}
-          IS_TAG_PUSH: ${{ startsWith(github.ref, 'refs/tags/v2.') && 'yes' || 'no' }}
+          TAG_NAME: ${{ github.ref_name }}
           REPO_SLUG: ${{ github.repository }}
           ARCHIVE_NAME: ${{ needs.verify-and-package.outputs.archive_name }}
           RELEASE_ID: ${{ needs.verify-and-package.outputs.release_id }}
@@ -446,25 +413,9 @@ jobs:
           cand_dir="${RUNNER_TEMP}/release-bundle"
           ( cd "$cand_dir" && LC_ALL=C sha256sum -c SHA256SUMS.candidate )
 
-          if [ -z "$TAG_NAME" ]; then
-            echo "Refusing to publish: empty target_tag" >&2
-            exit 1
-          fi
-
           if gh release view "$TAG_NAME" --repo "$REPO_SLUG" >/dev/null 2>&1; then
             echo "Refusing to overwrite existing release for tag ${TAG_NAME}" >&2
             exit 1
-          fi
-
-          tag_target_args=()
-          if [ "$IS_TAG_PUSH" = 'yes' ]; then
-            tag_target_args+=( --verify-tag )
-          else
-            if gh api "repos/${REPO_SLUG}/git/ref/tags/${TAG_NAME}" >/dev/null 2>&1; then
-              echo "Refusing to reuse existing tag ${TAG_NAME}" >&2
-              exit 1
-            fi
-            tag_target_args+=( --target "$COMMIT_FULL" )
           fi
 
           prerelease_args=()
@@ -507,7 +458,7 @@ jobs:
 
           gh release create "$TAG_NAME" \
             --repo "$REPO_SLUG" \
-            "${tag_target_args[@]}" \
+            --verify-tag \
             --title "Airgosbx ${AGSBX_VER} (${TAG_NAME})" \
             --notes-file "$notes_file" \
             "${prerelease_args[@]}" \

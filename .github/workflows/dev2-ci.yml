@@ -1,9 +1,7 @@
 name: Airgosbx dev2 CI
 
 on:
-  # Disabled: dev2-release.yml runs the full 3-AWK matrix on dev2 branch pushes,
-  # PRs, and v2.* tags (auto-tagging & publishing Pre-releases on hugobaum/dev2 pushes,
-  # and publishing releases on v2.* tags).
+  # Disabled: dev2-release.yml runs the full 3-AWK matrix and publishes on v2.* tag pushes.
   # Kept for optional manual workflow_dispatch (daily/full).
   # push:
   #   branches:

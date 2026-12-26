@@ -4,7 +4,7 @@
 _AGSBX_MOD_CLI_HELP_LOADED=1
 
 agsbx_cli_version() {
-  local ver="${AGSBX_VERSION:-v2.0.0 (261225.12)}"
+  local ver="${AGSBX_VERSION:-v2.0.0 (261225.13)}"
   local cver="${AGSBX_CONTRACT_VERSION:-2.0.0}"
   local impl="${AGSBX_IMPLEMENTATION:-dev2-shell}"
   if agsbx_ui_is_human && agsbx_tty_supports_color 1; then
@@ -55,7 +55,7 @@ EOF_HELP
     return 0
   fi
 
-  agsbx_ui_section 'AirGoSBX 使用說明' "${AGSBX_VERSION:-v2.0.0 (261225.12)}"
+  agsbx_ui_section 'AirGoSBX 使用說明' "${AGSBX_VERSION:-v2.0.0 (261225.13)}"
   agsbx_ui_kv_row '互動選單：' 'agsbx（僅無參數且在互動終端執行時進入 6 項 TUI）' 12 '1'
   agsbx_ui_kv_row '直接部署：' 'vlpt=443 shypt=8443 agsbx（沿用 v1 環境變數直傳風格）' 12 '33'
   agsbx_ui_kv_row '子命令：'   'agsbx <命令> [參數]（直接執行並跳過 TUI）' 12
@@ -130,7 +130,7 @@ EOF_CMDS
     return 0
   fi
 
-  agsbx_ui_section 'AirGoSBX 命令速查表' "${AGSBX_VERSION:-v2.0.0 (261225.12)}"
+  agsbx_ui_section 'AirGoSBX 命令速查表' "${AGSBX_VERSION:-v2.0.0 (261225.13)}"
   agsbx_ui_kv_row '用法：' 'agsbx <命令> [參數]（直接執行，不進入 TUI）' 8 '1'
 
   agsbx_ui_vg '① 查看與匯出'
@@ -194,7 +194,7 @@ EOF_VARS
     return 0
   fi
 
-  agsbx_ui_section 'AirGoSBX 變數速查表' "${AGSBX_VERSION:-v2.0.0 (261225.12)}"
+  agsbx_ui_section 'AirGoSBX 變數速查表' "${AGSBX_VERSION:-v2.0.0 (261225.13)}"
   agsbx_ui_kv_row '三態約定：' '未設定＝關閉  ·  留空（如 vlpt=）＝自動隨機埠  ·  填值＝顯式指定' 12 '1'
   agsbx_ui_kv_row '部署示例：' 'vlpt=443 shypt=8443 ipv="4;6" warp=x4 agsbx' 12 '33'
   agsbx_ui_kv_row '還原 IP：'  'ipv= agsbx（或 agsbx restore-ip，不動代理與服務）' 12
