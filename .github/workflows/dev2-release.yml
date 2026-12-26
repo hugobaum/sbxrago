@@ -2,15 +2,23 @@ name: Airgosbx dev2 Release
 
 on:
   push:
+    branches:
+      - 'hugobaum/dev2'
+      - 'dev2/**'
     tags:
       - 'v2.*'
+  pull_request:
+    branches:
+      - 'main'
+      - 'hugobaum/dev2'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: dev2-release-${{ github.ref }}
-  cancel-in-progress: false
+  group: dev2-release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   verify-and-package:
@@ -26,6 +34,7 @@ jobs:
       commit_full: ${{ steps.pack.outputs.commit_full }}
     steps:
       - name: Validate v2 SemVer release tag format
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v2.')
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
@@ -35,7 +44,7 @@ jobs:
           fi
           echo "RELEASE_TAG_OK: ${TAG_NAME}"
 
-      - name: Checkout tagged commit
+      - name: Checkout source commit
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
@@ -112,6 +121,10 @@ jobs:
               status=1
             fi
           done < <(find src scripts dev2 -type f -name '*.sh' | LC_ALL=C sort)
+          if ! bash -n -- tests/run_bats_parallel.sh; then
+            echo "SYNTAX_FAIL: tests/run_bats_parallel.sh" >&2
+            status=1
+          fi
           shellcheck -S warning \
             src/app/launcher.sh \
             src/app/main.sh \
@@ -212,7 +225,11 @@ jobs:
 
           {
             printf '# Airgosbx dev2 Frozen Release Digest Lock\n'
-            printf 'release_tag=%s\n' "${GITHUB_REF_NAME}"
+            if [ "${GITHUB_REF_TYPE:-}" = 'tag' ]; then
+              printf 'release_tag=%s\n' "${GITHUB_REF_NAME}"
+            else
+              printf 'source_ref=%s\n' "${GITHUB_REF_NAME}"
+            fi
             printf 'source_commit_full=%s\n' "$commit_full"
             printf 'source_commit_short=%s\n' "$commit_short"
             printf 'ci_run_id=%s\n' "${GITHUB_RUN_ID:-local}"
@@ -236,7 +253,7 @@ jobs:
           } > "${cand_dir}/CANDIDATE_FREEZE.txt"
           chmod 0644 -- "${cand_dir}/CANDIDATE_FREEZE.txt"
 
-          # Out-of-repo unpack verification
+          # Out-of-repo unpack verification & CLI entrypoint smoke check
           unpack_dir="${RUNNER_TEMP}/isolated-bundle"
           mkdir -p "$unpack_dir"
           tar -xzf "${cand_dir}/${arc_name}" -C "$unpack_dir"
@@ -244,13 +261,30 @@ jobs:
             cd /tmp
             ( cd "$unpack_dir" && sha256sum -c manifest.sha256 )
             selfcheck_out=$(AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" __selfcheck)
+            echo "$selfcheck_out"
             case "$selfcheck_out" in
               *'SELFCHECK_OK mode=bundle'*) ;;
               *) echo "unexpected selfcheck output: ${selfcheck_out}" >&2; exit 1 ;;
             esac
             AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" schema --json > "${RUNNER_TEMP}/iso-schema.json"
             cmp -s "${cand_dir}/cli-schema.json" "${RUNNER_TEMP}/iso-schema.json"
+            AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" version
+            AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" help >/dev/null
+            AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" vars >/dev/null
+            AGSBX_ROOT="${RUNNER_TEMP}/iso-root" bash "${unpack_dir}/main.sh" cmds >/dev/null
           )
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              printf '### Frozen Release Candidate (`%s`)\n\n' "$rel_id"
+              printf -- '- **Commit**: `%s` (`%s`)\n' "$commit_full" "${GITHUB_REF_NAME:-unknown}"
+              printf -- '- **Version**: `%s` (contract `2.0.0`, XHTTP preset `%s`)\n' "$agsbx_ver" "$xhttp_ver"
+              printf -- '- **SHA256SUMS.candidate digest**: `%s`\n\n' "$sums_sha"
+              printf '```text\n'
+              cat "${cand_dir}/SHA256SUMS.candidate"
+              printf '```\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
           printf 'release_id=%s\n' "$rel_id" >> "$GITHUB_OUTPUT"
           printf 'archive_name=%s\n' "$arc_name" >> "$GITHUB_OUTPUT"
@@ -285,7 +319,7 @@ jobs:
             image: alpine:3.20
             engine: busybox
     steps:
-      - name: Checkout tagged commit
+      - name: Checkout source commit
         uses: actions/checkout@v6
 
       - name: Download frozen release bundle artifact
@@ -294,7 +328,7 @@ jobs:
           name: dev2-release-bundle
           path: ${{ runner.temp }}/ci-bundle
 
-      - name: Run full 19-suite Bats gate inside ${{ matrix.label }}
+      - name: Run full 19-suite Bats & out-of-repo bundle gate inside ${{ matrix.label }}
         env:
           ARCHIVE_NAME: ${{ needs.verify-and-package.outputs.archive_name }}
           AWK_ENGINE: ${{ matrix.engine }}
@@ -326,23 +360,46 @@ jobs:
 
               if [ "$AWK_ENGINE" = "busybox" ]; then
                 apk add --no-cache bash bats util-linux openssl >/dev/null
+                awk -W version 2>&1 | head -n 2 || busybox awk --help 2>&1 | head -n 2 || true
               else
                 export DEBIAN_FRONTEND=noninteractive
                 apt-get update -qq
                 apt-get install -y -qq --no-install-recommends bash bats "$AWK_ENGINE" coreutils tar gzip unzip openssl findutils util-linux python3 >/dev/null
                 update-alternatives --set awk "/usr/bin/${AWK_ENGINE}"
                 test "$(readlink -f /usr/bin/awk)" = "/usr/bin/${AWK_ENGINE}"
+                awk -W version 2>&1 | head -n 2 || awk --version 2>&1 | head -n 2
               fi
-              ( cd /bundle && LC_ALL=C sha256sum -c SHA256SUMS.candidate >/dev/null )
 
+              # 1. Run all 19 Bats suites in parallel across isolated workers
               report_phase_time
               phase=bats
               bash /work/tests/run_bats_parallel.sh "$@"
-            ' _ "${suites[@]}"
+
+              # 2. Verify frozen candidate digest lock & out-of-repo unpacked bundle under this OS/AWK toolchain
+              report_phase_time
+              phase=bundle
+              ( cd /bundle && LC_ALL=C sha256sum -c SHA256SUMS.candidate )
+              test -f /bundle/CANDIDATE_FREEZE.txt
+              cmp -s /bundle/dev2/install.sh /work/dev2/install.sh
+              cmp -s /bundle/airgosbx-gui.html /work/airgosbx-gui.html
+              mkdir -p /tmp/ext-bundle
+              tar -xzf "$AGSBX_PREBUILT_BUNDLE" -C /tmp/ext-bundle
+              cd /tmp
+              ( cd /tmp/ext-bundle && LC_ALL=C sha256sum -c manifest.sha256 )
+              AGSBX_ROOT=/tmp/ext-root bash /tmp/ext-bundle/main.sh __selfcheck
+              AGSBX_ROOT=/tmp/ext-root bash /tmp/ext-bundle/main.sh schema --json > /tmp/ext-schema.json
+              cmp -s /bundle/cli-schema.json /tmp/ext-schema.json
+            ' dev2-release-bats "${suites[@]}"
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            printf -- '- **%s** (`scope=full`, `suites=%s`): frozen candidate `SHA256SUMS.candidate` + Bats + out-of-repo bundle verification passed.\n' \
+              "${{ matrix.label }}" "${#suites[@]}" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   publish-release:
     name: Publish Immutable GitHub Release
     needs: [verify-and-package, test-3awk-full]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v2.')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
