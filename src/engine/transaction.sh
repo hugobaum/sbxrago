@@ -22,6 +22,10 @@ AGSBX_TX_CUTOVER_STARTED='no'
 _AGSBX_TX_SEQ=0
 _AGSBX_TX_SIGNAL_CAUGHT=0
 _AGSBX_TX_TRAPS_INSTALLED='no'
+_AGSBX_TX_B64_T_IN=''
+_AGSBX_TX_B64_T_OUT=''
+_AGSBX_TX_B64_M_IN=''
+_AGSBX_TX_B64_M_OUT=''
 
 # --- 1. IDs, Timestamps & JSON Escaping Helpers ---
 
@@ -54,54 +58,51 @@ agsbx_tx_valid_op() {
   esac
 }
 
+_agsbx_tx_now_utc_into() {
+  local _ts=''
+  if [ "${BASH_VERSINFO[0]:-3}" -gt 4 ] \
+    || { [ "${BASH_VERSINFO[0]:-3}" -eq 4 ] && [ "${BASH_VERSINFO[1]:-0}" -ge 2 ]; }; then
+    TZ=UTC0 printf -v _ts '%(%Y-%m-%dT%H:%M:%SZ)T' -1 2>/dev/null || _ts=''
+  fi
+  if [ -z "$_ts" ]; then
+    _ts=$(LC_ALL=C date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null) || _ts='1970-01-01T00:00:00Z'
+  fi
+  printf -v "$1" '%s' "$_ts"
+}
+
 _agsbx_tx_now_utc() {
-  local ts
-  ts=$(LC_ALL=C date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null) || ts='1970-01-01T00:00:00Z'
+  local ts=''
+  _agsbx_tx_now_utc_into ts
   printf '%s\n' "$ts"
 }
 
 agsbx_tx_generate_id() {
   local op="${1:-custom}"
-  local stamp hex tag
-  stamp=$(LC_ALL=C date -u '+%Y%m%dT%H%M%SZ' 2>/dev/null) || stamp='19700101T000000Z'
-  tag=$(printf '%s' "$op" | LC_ALL=C tr 'A-Z_' 'a-z-' | LC_ALL=C tr -cd 'a-z0-9-')
+  local stamp='' hex tag
+  local re_tag='^[a-z0-9_-]+$'
+  if [ "${BASH_VERSINFO[0]:-3}" -gt 4 ] \
+    || { [ "${BASH_VERSINFO[0]:-3}" -eq 4 ] && [ "${BASH_VERSINFO[1]:-0}" -ge 2 ]; }; then
+    TZ=UTC0 printf -v stamp '%(%Y%m%dT%H%M%SZ)T' -1 2>/dev/null || stamp=''
+  fi
+  if [ -z "$stamp" ]; then
+    stamp=$(LC_ALL=C date -u '+%Y%m%dT%H%M%SZ' 2>/dev/null) || stamp='19700101T000000Z'
+  fi
+  if [[ "$op" =~ $re_tag ]]; then
+    tag="${op//_/-}"
+  else
+    tag=$(printf '%s' "$op" | LC_ALL=C tr 'A-Z_' 'a-z-' | LC_ALL=C tr -cd 'a-z0-9-')
+  fi
   tag="${tag:0:12}"
   [ -n "$tag" ] || tag='tx'
   printf -v hex '%02x%02x%02x%02x' $(( RANDOM % 256 )) $(( RANDOM % 256 )) $(( RANDOM % 256 )) $(( RANDOM % 256 ))
   printf '%s-%s-%s\n' "$stamp" "$tag" "$hex"
 }
 
-# Portable JSON string body escaper (mawk/gawk/BusyBox safe; no awk -v)
+# Portable JSON string body escaper delegating to zero-fork fast path in format_codec.sh
 _agsbx_tx_json_escape() {
-  local raw="${1:-}"
-  printf '%sx' "$raw" | LC_ALL=C awk '
-    BEGIN {
-      for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i
-    }
-    {
-      if (NR > 1) s = s "\n"
-      s = s $0
-    }
-    END {
-      s = substr(s, 1, length(s) - 1)
-      out = ""
-      n = length(s)
-      for (i = 1; i <= n; i++) {
-        c = substr(s, i, 1)
-        code = ord[c]
-        if (c == "\\")       out = out "\\\\"
-        else if (c == "\"")  out = out "\\\""
-        else if (code == 8)  out = out "\\b"
-        else if (code == 12) out = out "\\f"
-        else if (code == 10) out = out "\\n"
-        else if (code == 13) out = out "\\r"
-        else if (code == 9)  out = out "\\t"
-        else if (code < 32)  out = out sprintf("\\u%04x", code)
-        else out = out c
-      }
-      printf "%s", out
-    }
-  '
+  local esc=''
+  _agsbx_json_escape_into "${1:-}" esc || return 1
+  printf '%s' "$esc"
 }
 
 # --- 2. Sole Commit Point: meta/install.json (AIRGOSBX_INSTALL_V2) & Cross-Gen Classifier ---
@@ -202,20 +203,21 @@ agsbx_install_json_write() {
 
   agsbx_tx_valid_id "$tx_id" || return "${AGSBX_EXIT_INPUT_ERR:-2}"
   file="${AGSBX_FILE_INSTALL_JSON:?}"
-  now_utc=$(_agsbx_tx_now_utc)
+  _agsbx_tx_now_utc_into now_utc
   [ -n "$created_at" ] || created_at="$now_utc"
 
-  e_fmt=$(_agsbx_tx_json_escape "${AGSBX_INSTALL_FORMAT:-AIRGOSBX_INSTALL_V2}") || return 1
-  e_cver=$(_agsbx_tx_json_escape "${AGSBX_CONTRACT_VERSION:-2.0.0}") || return 1
-  e_impl=$(_agsbx_tx_json_escape "${AGSBX_IMPLEMENTATION:-dev2-shell}") || return 1
-  e_aver=$(_agsbx_tx_json_escape "${AGSBX_VERSION:-v2.0.0 (261222)}") || return 1
-  e_root=$(_agsbx_tx_json_escape "${AGSBX_ROOT:?}") || return 1
-  e_cat=$(_agsbx_tx_json_escape "$created_at") || return 1
-  e_uat=$(_agsbx_tx_json_escape "$now_utc") || return 1
-  e_tx=$(_agsbx_tx_json_escape "$tx_id") || return 1
+  _agsbx_json_escape_into "${AGSBX_INSTALL_FORMAT:-AIRGOSBX_INSTALL_V2}" e_fmt || return 1
+  _agsbx_json_escape_into "${AGSBX_CONTRACT_VERSION:-2.0.0}" e_cver || return 1
+  _agsbx_json_escape_into "${AGSBX_IMPLEMENTATION:-dev2-shell}" e_impl || return 1
+  _agsbx_json_escape_into "${AGSBX_VERSION:-v2.0.0 (261225.12)}" e_aver || return 1
+  _agsbx_json_escape_into "${AGSBX_ROOT:?}" e_root || return 1
+  _agsbx_json_escape_into "$created_at" e_cat || return 1
+  _agsbx_json_escape_into "$now_utc" e_uat || return 1
+  _agsbx_json_escape_into "$tx_id" e_tx || return 1
 
+  local _parent_chk=''
   agsbx_fs_is_safe_abs_path "$file" && [ ! -L "$file" ] && [ ! -d "$file" ] || return 1
-  [ -d "${file%/*}" ] && agsbx_fs_deepest_existing_parent "${file%/*}" >/dev/null || return 1
+  [ -d "${file%/*}" ] && _agsbx_fs_deepest_existing_parent_into "${file%/*}" _parent_chk || return 1
   tmp=$(mktemp "${file%/*}/.install.XXXXXX") || return 1
   if ! {
     printf '{\n'
@@ -243,10 +245,10 @@ agsbx_install_json_write() {
 # Prints sorted basenames if any exist and returns 3; returns 0 if clean/absent.
 agsbx_tx_scan_leftovers() {
   local tx_root="${AGSBX_DIR_TX:-}"
-  local raw_list entry base found=0
+  local raw_list='' entry base found=0 _pchk='' nl=$'\n'
 
   [ -n "$tx_root" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
-  agsbx_fs_deepest_existing_parent "$tx_root" >/dev/null || return 3
+  _agsbx_fs_deepest_existing_parent_into "$tx_root" _pchk || return 3
   if [ ! -e "$tx_root" ] && [ ! -L "$tx_root" ]; then
     return 0
   fi
@@ -255,21 +257,26 @@ agsbx_tx_scan_leftovers() {
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
 
-  raw_list=$(LC_ALL=C find "$tx_root" -mindepth 1 -maxdepth 1 2>/dev/null) || return 3
-  raw_list=$(printf '%s\n' "$raw_list" | LC_ALL=C sort) || return 3
-  while IFS= read -r entry; do
-    [ -n "$entry" ] || continue
+  for entry in "${tx_root}"/* "${tx_root}"/.[!.]* "${tx_root}"/..?*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
     base="${entry##*/}"
-    printf '%s\n' "$base"
-    found=1
-  done <<EOF_TX_SCAN
-$raw_list
-EOF_TX_SCAN
+    if [ -n "$raw_list" ]; then
+      raw_list="${raw_list}${nl}${base}"
+    else
+      raw_list="$base"
+    fi
+    found=$(( found + 1 ))
+  done
 
-  if [ "$found" -eq 1 ]; then
-    return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
+  if [ "$found" -eq 0 ]; then
+    return 0
   fi
-  return 0
+  if [ "$found" -eq 1 ]; then
+    printf '%s\n' "$raw_list"
+  else
+    printf '%s\n' "$raw_list" | LC_ALL=C sort || return 3
+  fi
+  return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
 }
 
 # Cross-generation takeover state classifier (§1.3 & Boundary Scenario #11).
@@ -378,9 +385,9 @@ _agsbx_tx_write_manifest() {
   local cutover_started="${8:-no}"
   local rb_inc="${9:-0}"
   local pend_reason="${10:-}"
-  local now_utc
+  local now_utc=''
 
-  now_utc=$(_agsbx_tx_now_utc)
+  _agsbx_tx_now_utc_into now_utc
   agsbx_kv_clear TX_MAN_OUT || return 1
   agsbx_kv_set TX_MAN_OUT 'created_at' "$created_at" || return 1
   agsbx_kv_set TX_MAN_OUT 'cutover_started' "$cutover_started" || return 1
@@ -419,8 +426,20 @@ agsbx_tx_wal_append() {
   [ -n "$journal" ] && [ -f "$journal" ] && [ ! -L "$journal" ] || return 1
 
   [ -n "$meta" ] || meta='-'
-  t_b64=$(agsbx_enc_b64_str "$target") || return 1
-  m_b64=$(agsbx_enc_b64_str "$meta") || return 1
+  if [ -n "$_AGSBX_TX_B64_T_OUT" ] && [ "$target" = "$_AGSBX_TX_B64_T_IN" ]; then
+    t_b64="$_AGSBX_TX_B64_T_OUT"
+  else
+    _agsbx_enc_b64_str_into "$target" t_b64 || return 1
+    _AGSBX_TX_B64_T_IN="$target"
+    _AGSBX_TX_B64_T_OUT="$t_b64"
+  fi
+  if [ -n "$_AGSBX_TX_B64_M_OUT" ] && [ "$meta" = "$_AGSBX_TX_B64_M_IN" ]; then
+    m_b64="$_AGSBX_TX_B64_M_OUT"
+  else
+    _agsbx_enc_b64_str_into "$meta" m_b64 || return 1
+    _AGSBX_TX_B64_M_IN="$meta"
+    _AGSBX_TX_B64_M_OUT="$m_b64"
+  fi
   _AGSBX_TX_SEQ=$(( _AGSBX_TX_SEQ + 1 ))
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$_AGSBX_TX_SEQ" "$phase" "$step_id" "$op_type" "$t_b64" "$m_b64" >> "$journal"
 }
@@ -545,7 +564,7 @@ agsbx_tx_begin() {
     AGSBX_TX_PREV_CREATED_AT=''
   fi
 
-  now_utc=$(_agsbx_tx_now_utc)
+  _agsbx_tx_now_utc_into now_utc
   _AGSBX_TX_CREATED_AT="$now_utc"
   if ! _agsbx_tx_write_manifest "$AGSBX_TX_MANIFEST" "$AGSBX_TX_ID" "$AGSBX_TX_OPERATION" \
     "$AGSBX_TX_STAGE" "$_AGSBX_TX_CREATED_AT" "$AGSBX_TX_PREV_COMMITTED_ID" \
@@ -626,9 +645,9 @@ agsbx_tx_snapshot_file() {
 
   if [ -f "$target" ]; then
     existed='yes'
-    st=$(agsbx_fs_stat_uid_mode "$target") || return 1
+    _agsbx_fs_stat_uid_mode_into "$target" st || return 1
     mode="${st##* }"
-    sha=$(agsbx_fs_sha256_file "$target") || return 1
+    _agsbx_fs_sha256_file_into "$target" sha || return 1
     if ! cp -- "$target" "$orig_file" || ! chmod 0600 -- "$orig_file"; then
       agsbx_log_err "failed copying file snapshot for ${target}"
       return 1
@@ -739,7 +758,7 @@ agsbx_tx_apply_file() {
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
 
-  new_sha=$(agsbx_fs_sha256_file "$staged_src") || return 1
+  _agsbx_fs_sha256_file_into "$staged_src" new_sha || return 1
   agsbx_tx_wal_append 'INTENT' "$step_id" 'file_replace' "$dest" "mode=${mode} new_sha256=${new_sha}" || return 1
 
   if agsbx_fs_atomic_write_file "$dest" "$mode" < "$staged_src"; then
@@ -799,11 +818,14 @@ agsbx_tx_apply_service_unit() {
   [ "$snap_path" = "$unit_path" ] || return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
 
   rendered=$(agsbx_svc_render_unit "$comp" "$description" "$exec_start" "$extra_unit" "$extra_svc") || return $?
-  tmp_render=$(mktemp "${AGSBX_TX_STAGING_DIR}/.unit-${step_id}.XXXXXX") || return 1
-  chmod 0600 -- "$tmp_render" || { rm -f -- "$tmp_render"; return 1; }
-  printf '%s\n' "$rendered" > "$tmp_render" || { rm -f -- "$tmp_render"; return 1; }
-  new_sha=$(agsbx_fs_sha256_file "$tmp_render") || { rm -f -- "$tmp_render"; return 1; }
-  rm -f -- "$tmp_render"
+  _agsbx_fs_probe_sha256_tool || return 1
+  if [ "$_AGSBX_SHA256_TOOL" = 'sha256sum' ]; then
+    tmp_render=$(printf '%s\n' "$rendered" | sha256sum 2>/dev/null) || return 1
+  else
+    tmp_render=$(printf '%s\n' "$rendered" | shasum -a 256 2>/dev/null) || return 1
+  fi
+  _agsbx_to_lower_into "${tmp_render%%[[:space:]]*}" new_sha
+  [ "${#new_sha}" -eq 64 ] || return 1
 
   agsbx_tx_wal_append 'INTENT' "$step_id" 'svc_unit' "$unit_path" "comp=${comp} new_sha256=${new_sha}" || return 1
   agsbx_svc_install_unit "$comp" "$description" "$exec_start" "$extra_unit" "$extra_svc" || svc_rc=$?
@@ -1199,11 +1221,11 @@ _agsbx_tx_rollback_dir() {
     sid="$f1"
     had_done="$f3"
     tb64="$f4"
-    target=$(printf '%s' "$tb64" | agsbx_dec_b64_raw) || {
+    if ! _agsbx_dec_b64_str_into "$tb64" target; then
       fail_count=$(( fail_count + 1 ))
       agsbx_log_err "rollback: corrupt base64 service target for step ${sid}"
       continue
-    }
+    fi
     agsbx_tx_wal_append 'COMP_INTENT' "$sid" 'svc_state' "$target" "phase=quiesce had_done=${had_done}" "$journal" || true
     step_rc=0
     _agsbx_tx_compensate_svc_step "$tx_dir" "$sid" "$target" 'quiesce' || step_rc=$?
@@ -1232,12 +1254,12 @@ EOF_RB_R1
     tb64="$f4"
     mb64="$f5"
 
-    target=$(printf '%s' "$tb64" | agsbx_dec_b64_raw) || {
+    if ! _agsbx_dec_b64_str_into "$tb64" target; then
       fail_count=$(( fail_count + 1 ))
       agsbx_log_err "rollback: corrupt base64 target for step ${sid}"
       continue
-    }
-    meta=$(printf '%s' "$mb64" | agsbx_dec_b64_raw) || meta=''
+    fi
+    _agsbx_dec_b64_str_into "$mb64" meta || meta=''
 
     agsbx_tx_wal_append 'COMP_INTENT' "$sid" "$otype" "$target" "had_done=${had_done}" "$journal" || true
     step_rc=0
@@ -1303,12 +1325,12 @@ EOF_RB_R2
     for r3_tier in 1 2 3; do
       while IFS=$'\t' read -r sid tb64; do
         [ -n "$sid" ] || continue
-        target=$(printf '%s' "$tb64" | agsbx_dec_b64_raw) || {
+        if ! _agsbx_dec_b64_str_into "$tb64" target; then
           if [ "$r3_tier" -eq 1 ]; then
             fail_count=$(( fail_count + 1 ))
           fi
           continue
-        }
+        fi
         r3_match='no'
         case "$r3_tier:$target" in
           1:singbox) r3_match='yes' ;;
@@ -1503,7 +1525,7 @@ agsbx_tx_status() {
   fi
 
   local human=0 c_g='' c_y='' c_r='' c_0=''
-  agsbx_ui_is_human && human=1
+  if agsbx_ui_is_human; then human=1; fi
   if [ "$human" -eq 1 ] && agsbx_tty_supports_color 1; then
     c_g=$'\033[32m'; c_y=$'\033[33m'; c_r=$'\033[31m'; c_0=$'\033[0m'
   fi

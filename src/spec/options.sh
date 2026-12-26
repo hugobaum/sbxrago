@@ -211,9 +211,15 @@ EOF_OPT_ALL
 # Internal *_into helpers avoid per-key subshells in spec hot paths.
 # The last argument must always be a literal caller-local variable name.
 _agsbx_opt_state_into() {
+  local LC_ALL=C
   local _opt_k="${1:-}"
-  local _opt_svar _opt_vvar
-  agsbx_opt_is_known_key "$_opt_k" || return 1
+  local _opt_flag _opt_svar _opt_vvar
+  [ "$_AGSBX_OPT_KNOWN_BUILT" -eq 1 ] || _agsbx_opt_init_known_keys
+  case "$_opt_k" in
+    ''|[0-9_]*|*[!A-Za-z0-9_]*) return 1 ;;
+  esac
+  _opt_flag="_AGSBX_OPT_KNOWN__${_opt_k}"
+  [ "${!_opt_flag:-}" = '1' ] || return 1
   _opt_svar="_AGSBX_RAW_SET__${_opt_k}"
   if [ "${!_opt_svar:-}" != '1' ]; then
     printf -v "$2" '%s' 'unset'
@@ -229,9 +235,15 @@ _agsbx_opt_state_into() {
 }
 
 _agsbx_opt_get_into() {
+  local LC_ALL=C
   local _opt_k="${1:-}"
-  local _opt_svar _opt_vvar
-  agsbx_opt_is_known_key "$_opt_k" || return 1
+  local _opt_flag _opt_svar _opt_vvar
+  [ "$_AGSBX_OPT_KNOWN_BUILT" -eq 1 ] || _agsbx_opt_init_known_keys
+  case "$_opt_k" in
+    ''|[0-9_]*|*[!A-Za-z0-9_]*) return 1 ;;
+  esac
+  _opt_flag="_AGSBX_OPT_KNOWN__${_opt_k}"
+  [ "${!_opt_flag:-}" = '1' ] || return 1
   _opt_svar="_AGSBX_RAW_SET__${_opt_k}"
   [ "${!_opt_svar:-}" = '1' ] || return 1
   _opt_vvar="_AGSBX_RAW_VAL__${_opt_k}"
@@ -241,10 +253,16 @@ _agsbx_opt_get_into() {
 
 # Sets $2 to exact raw value and returns 0 iff key is set and non-empty; else sets $2='' and returns 1
 _agsbx_opt_value_into() {
+  local LC_ALL=C
   local _opt_k="${1:-}"
-  local _opt_svar _opt_vvar _opt_val
+  local _opt_flag _opt_svar _opt_vvar _opt_val
   printf -v "$2" '%s' ''
-  agsbx_opt_is_known_key "$_opt_k" || return 1
+  [ "$_AGSBX_OPT_KNOWN_BUILT" -eq 1 ] || _agsbx_opt_init_known_keys
+  case "$_opt_k" in
+    ''|[0-9_]*|*[!A-Za-z0-9_]*) return 1 ;;
+  esac
+  _opt_flag="_AGSBX_OPT_KNOWN__${_opt_k}"
+  [ "${!_opt_flag:-}" = '1' ] || return 1
   _opt_svar="_AGSBX_RAW_SET__${_opt_k}"
   [ "${!_opt_svar:-}" = '1' ] || return 1
   _opt_vvar="_AGSBX_RAW_VAL__${_opt_k}"

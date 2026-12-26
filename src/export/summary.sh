@@ -64,7 +64,7 @@ agsbx_summary_print_redacted() {
   local IFS=$' \t\n'
   local op_label="${1:-status}"
   local human=0
-  agsbx_ui_is_human && human=1
+  if agsbx_ui_is_human; then human=1; fi
 
   local takeover_st='unknown' inst_rc=0 os_name arch init_be
   local last_tx='none' updated_at='none' protos='none' cores='' server_addr='unset' node_name='unset'
@@ -89,13 +89,13 @@ agsbx_summary_print_redacted() {
   fi
 
   if [ "$human" -eq 1 ]; then
-    agsbx_ui_section "AirGoSBX $(_agsbx_summary_human_op_label "$op_label")" "${AGSBX_VERSION:-v2.0.0 (261225.11)}"
+    agsbx_ui_section "AirGoSBX $(_agsbx_summary_human_op_label "$op_label")" "${AGSBX_VERSION:-v2.0.0 (261225.12)}"
     agsbx_ui_subsection '主機與部署概覽'
     agsbx_ui_kv_row '部署狀態：' "$(_agsbx_summary_human_takeover_badge "$takeover_st")" 14
     agsbx_ui_kv_row '系統環境：' "${os_name} · ${arch} · ${init_be}" 14
     agsbx_ui_kv_row '管理程式：' "$([ "$app_st" = 'installed' ] && printf '%s已安裝%s' "$c_g" "$c_0" || printf '%s開發樹%s' "$c_d" "$c_0") (${AGSBX_ACTIVE_RELEASE_ID:-source_tree})  ·  獨立調優：$([ "$tuning_st" = 'present' ] && printf '%s已套用%s' "$c_c" "$c_0" || printf '%s未啟用%s' "$c_d" "$c_0")" 14
   else
-    printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261225.11)}" "$takeover_st" "$op_label"
+    printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261225.12)}" "$takeover_st" "$op_label"
     printf 'Host: os=%s arch=%s init=%s  |  App: %s (%s)  |  Sys-Tuning: %s\n' \
       "$os_name" "$arch" "$init_be" "$app_st" "${AGSBX_ACTIVE_RELEASE_ID:-source_tree}" "$tuning_st"
   fi
@@ -307,7 +307,7 @@ agsbx_summary_print_redacted() {
     fi
 
     if [ -n "$cores" ] || [ -n "$sub_svc_st" ]; then
-      [ "$human" -eq 1 ] && agsbx_ui_subsection '核心服務狀態'
+      if [ "$human" -eq 1 ]; then agsbx_ui_subsection '核心服務狀態'; fi
       for core in $cores; do
         insp_rc=0
         agsbx_svc_inspect "$core" SUM_SVC 2>/dev/null || insp_rc=$?
@@ -373,7 +373,7 @@ agsbx_summary_print_redacted() {
         else
           if [ "$human" -eq 1 ]; then
             local disp_name="$core"
-            [ "$core" = 'caddy' ] && disp_name='Caddy'
+            if [ "$core" = 'caddy' ]; then disp_name='Caddy'; fi
             agsbx_ui_kv_row "${disp_name}：" "$([ "$active_st" = 'active' ] && printf '%s運行中%s' "$c_g" "$c_0" || printf '%s%s%s' "$c_r" "$active_st" "$c_0")  ${c_d}(PID ${main_pid})${c_0}" 14
           else
             printf 'Service [%s]: state=%s pid=%s\n' "$core" "$active_st" "$main_pid"

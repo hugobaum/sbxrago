@@ -423,10 +423,10 @@ jobs:
                 awk -W version 2>&1 | head -n 2 || awk --version 2>&1 | head -n 2
               fi
 
-              # 1. Run the selected files with per-test durations.
+              # 1. Run the selected files in parallel across isolated workers with per-test durations.
               report_phase_time
               phase=bats
-              bats --timing "$@"
+              bash /work/tests/run_bats_parallel.sh "$@"
 
               # 2. Verify frozen candidate digest lock & out-of-repo unpacked bundle under this OS/AWK toolchain
               report_phase_time

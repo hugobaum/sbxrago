@@ -201,8 +201,11 @@ agsbx_ui_print_cat_rows() {
   local pos="${1:-16}" dir="${2:-1}" frame="${3:-0}"
   local r1='' r2=''
   case "$pos" in ''|*[!0-9]*) pos=16 ;; esac
-  [ "$pos" -lt 1 ] && pos=1
-  [ "$pos" -gt 50 ] && pos=50
+  if [ "$pos" -lt 1 ]; then
+    pos=1
+  elif [ "$pos" -gt 50 ]; then
+    pos=50
+  fi
 
   if [ "$dir" = '-1' ]; then
     r1=' /\_/\     '
@@ -232,7 +235,7 @@ agsbx_ui_print_cat_rows() {
 # Render the upright pure-ASCII AirGoSBXみ brand banner (top bar of み extends leftward over Air).
 # Args: $1=version_str(opt), $2=badge_text(opt), $3=badge_color(opt), $4=cat_pos(opt), $5=cat_dir(opt), $6=cat_frame(opt)
 agsbx_ui_print_brand_banner() {
-  local ver="${1:-${AGSBX_VERSION:-v2.0.0 (261225.11)}}"
+  local ver="${1:-${AGSBX_VERSION:-v2.0.0 (261225.12)}}"
   local badge="${2:-}"
   local bcolor="${3:-36}"
   local cpos="${4:-16}" cdir="${5:-1}" cframe="${6:-0}"
@@ -293,16 +296,25 @@ agsbx_redact_key_is_sensitive() {
   return 1
 }
 
-agsbx_redact_kv_pair() {
-  local key="${1:-}"
-  local val="${2:-}"
-  if agsbx_redact_key_is_sensitive "$key"; then
-    local masked
-    masked=$(agsbx_redact_value "$val")
-    printf '%s=%s\n' "$key" "$masked"
+_agsbx_redact_kv_pair_into() {
+  local _rk_key="${1:-}"
+  local _rk_val="${2:-}"
+  if agsbx_redact_key_is_sensitive "$_rk_key"; then
+    if [ -z "$_rk_val" ]; then
+      printf -v "$3" '%s=<empty>' "$_rk_key"
+    else
+      printf -v "$3" '%s=<redacted>' "$_rk_key"
+    fi
   else
-    printf '%s=%s\n' "$key" "$val"
+    printf -v "$3" '%s=%s' "$_rk_key" "$_rk_val"
   fi
+  return 0
+}
+
+agsbx_redact_kv_pair() {
+  local _rk_out=''
+  _agsbx_redact_kv_pair_into "${1:-}" "${2:-}" _rk_out
+  printf '%s\n' "$_rk_out"
 }
 
 # Redact userinfo and query/fragment values from URLs before logging (stdin avoids argv leak & -v escape)

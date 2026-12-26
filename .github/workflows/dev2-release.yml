@@ -315,6 +315,15 @@ jobs:
             "${{ matrix.image }}" \
             sh -c '
               set -eu
+              phase=setup
+              started=$(date +%s)
+              report_phase_time() {
+                now=$(date +%s)
+                printf "CI_TIMING engine=%s phase=%s elapsed_s=%s\n" "$AWK_ENGINE" "$phase" "$((now - started))"
+                started=$now
+              }
+              trap report_phase_time EXIT
+
               if [ "$AWK_ENGINE" = "busybox" ]; then
                 apk add --no-cache bash bats util-linux openssl >/dev/null
               else
@@ -325,7 +334,10 @@ jobs:
                 test "$(readlink -f /usr/bin/awk)" = "/usr/bin/${AWK_ENGINE}"
               fi
               ( cd /bundle && LC_ALL=C sha256sum -c SHA256SUMS.candidate >/dev/null )
-              bats --timing "$@"
+
+              report_phase_time
+              phase=bats
+              bash /work/tests/run_bats_parallel.sh "$@"
             ' _ "${suites[@]}"
 
   publish-release:

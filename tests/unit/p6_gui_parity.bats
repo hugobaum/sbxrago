@@ -41,45 +41,57 @@ teardown() {
 
 # Strict zero-eval POSIX env-token loader for GUI-emitted commands (handles single-quoted values)
 _p6_load_gui_cmd_into_opts() {
-  local cmd="${1:-}"
-  local len="${#cmd}" i=0 ch='' word='' in_sq=0
+  local rest="${1:-}"
+  local ch='' chunk='' word='' in_sq=0
   local tokens=() tok k v
 
   agsbx_opt_reset || return 1
-  while [ "$i" -le "$len" ]; do
-    if [ "$i" -lt "$len" ]; then
-      ch="${cmd:$i:1}"
-    else
-      ch=' '
-    fi
-
+  while [ -n "$rest" ]; do
     if [ "$in_sq" -eq 1 ]; then
-      if [ "$ch" = "'" ]; then
-        in_sq=0
-      else
-        word="${word}${ch}"
-      fi
-      i=$(( i + 1 ))
+      case "$rest" in
+        *"'"*)
+          chunk=${rest%%\'*}
+          word="${word}${chunk}"
+          rest=${rest#*\'}
+          in_sq=0
+          ;;
+        *)
+          word="${word}${rest}"
+          rest=''
+          ;;
+      esac
       continue
     fi
 
+    ch="${rest:0:1}"
     case "$ch" in
       "'")
         in_sq=1
+        rest="${rest:1}"
         ;;
       ' '|$'\t'|$'\n'|$'\r')
+        rest="${rest:1}"
         if [ -n "$word" ]; then
           tokens+=( "$word" )
           word=''
         fi
         ;;
       *)
-        word="${word}${ch}"
+        chunk=${rest%% *}
+        chunk=${chunk%%$'\t'*}
+        chunk=${chunk%%$'\n'*}
+        chunk=${chunk%%$'\r'*}
+        chunk=${chunk%%\'*}
+        [ "${#chunk}" -gt 0 ] || chunk="$ch"
+        word="${word}${chunk}"
+        rest="${rest:${#chunk}}"
         ;;
     esac
-    i=$(( i + 1 ))
   done
   [ "$in_sq" -eq 0 ] || return 1
+  if [ -n "$word" ]; then
+    tokens+=( "$word" )
+  fi
 
   for tok in "${tokens[@]}"; do
     case "$tok" in

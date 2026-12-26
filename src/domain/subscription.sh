@@ -108,17 +108,21 @@ agsbx_sub_is_pending() {
   return 1
 }
 
-_agsbx_sub_read_secret_pass_file() {
+_agsbx_sub_read_secret_pass_file_into() {
   local pass_file="${1:-}"
+  local out_var="${2:-}"
+  local skip_stat="${3:-no}"
   local val='' extra='' st='' uid='' perm=''
   local re_uid='^[0-9]+$' re_perm='^[0-7]{3,4}$'
   agsbx_fs_is_safe_abs_path "$pass_file" || return 1
   [ -f "$pass_file" ] && [ ! -L "$pass_file" ] && [ ! -d "$pass_file" ] || return 1
-  _agsbx_fs_stat_uid_mode_into "$pass_file" st || return 1
-  uid="${st%% *}"
-  perm="${st##* }"
-  [[ "$uid" =~ $re_uid ]] && [[ "$perm" =~ $re_perm ]] || return 1
-  [ "$uid" = '0' ] && [ $(( 8#$perm & 077 )) -eq 0 ] || return 1
+  if [ "$skip_stat" != 'yes' ]; then
+    _agsbx_fs_stat_uid_mode_into "$pass_file" st || return 1
+    uid="${st%% *}"
+    perm="${st##* }"
+    [[ "$uid" =~ $re_uid ]] && [[ "$perm" =~ $re_perm ]] || return 1
+    [ "$uid" = '0' ] && [ $(( 8#$perm & 077 )) -eq 0 ] || return 1
+  fi
   local nul_rc=0
   agsbx_file_has_nul "$pass_file" || nul_rc=$?
   [ "$nul_rc" -eq 1 ] || return 1
@@ -128,7 +132,14 @@ _agsbx_sub_read_secret_pass_file() {
   } < "$pass_file"
   val="${val%$'\r'}"
   agsbx_sub_valid_password "$val" || return 1
-  printf '%s' "$val"
+  printf -v "$out_var" '%s' "$val"
+  return 0
+}
+
+_agsbx_sub_read_secret_pass_file() {
+  local _rp_val=''
+  _agsbx_sub_read_secret_pass_file_into "${1:-}" _rp_val 'no' || return 1
+  printf '%s' "$_rp_val"
 }
 
 # --- 2. Platform Capability Probes & AES-V1 Encryption (Pre-Cutover Exit 6 Gates) ---
@@ -184,8 +195,7 @@ agsbx_sub_check_aes_v1_capable() {
   ct_f="${tmp_dir}/ct"
   dec_f="${tmp_dir}/dec"
 
-  if ! printf 'fips-capability-probe-0123456789' | agsbx_fs_atomic_write_file "$pass_f" 0600 \
-    || ! printf 'airgosbx-aes-v1-probe\n' | agsbx_fs_atomic_write_file "$in_f" 0600; then
+  if ! ( umask 077 && printf 'fips-capability-probe-0123456789' > "$pass_f" && printf 'airgosbx-aes-v1-probe\n' > "$in_f" ); then
     rm -rf -- "$tmp_dir"
     return 1
   fi
@@ -308,8 +318,9 @@ agsbx_sub_check_physical_isolation() {
     agsbx_log_err "subscription docroot (${websbx}) must be physically isolated outside management root (${root})"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
-  if ! agsbx_fs_deepest_existing_parent "$websbx" >/dev/null \
-    || ! agsbx_fs_deepest_existing_parent "$root" >/dev/null; then
+  local _p1='' _p2=''
+  if ! _agsbx_fs_deepest_existing_parent_into "$websbx" _p1 \
+    || ! _agsbx_fs_deepest_existing_parent_into "$root" _p2; then
     agsbx_log_err "symlink rejected on root (${root}) or subscription docroot (${websbx})"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
@@ -320,22 +331,17 @@ agsbx_sub_check_physical_isolation() {
 # Returns: 0=managed & safe, 1=absent, 3=foreign/symlink/unsafe (refuse overwrite & delete).
 agsbx_sub_tree_is_owned() {
   local websbx="${1:-${AGSBX_WEBSBX_DIR:-}}"
-  local marker_l1='' ent='' base='' tok_cnt=0 tok_dir='' sub_ent='' sub_base=''
+  local marker_l1='' ent='' base='' tok_cnt=0 tok_dir='' sub_ent='' sub_base='' _pchk=''
+  local batch_specs=()
 
   if [ -z "$websbx" ] || ! agsbx_fs_is_safe_abs_path "$websbx"; then
     return "${AGSBX_TRI_FOREIGN:-3}"
   fi
-  agsbx_fs_deepest_existing_parent "$websbx" >/dev/null || return "${AGSBX_TRI_FOREIGN:-3}"
+  _agsbx_fs_deepest_existing_parent_into "$websbx" _pchk || return "${AGSBX_TRI_FOREIGN:-3}"
   if [ ! -e "$websbx" ] && [ ! -L "$websbx" ]; then
     return "${AGSBX_TRI_NO:-1}"
   fi
-  if ! agsbx_fs_check_owner_and_mode "$websbx" dir 0 700; then
-    return "${AGSBX_TRI_FOREIGN:-3}"
-  fi
-  local links
-  links=$(LC_ALL=C find "$websbx" -type l 2>/dev/null) || return "${AGSBX_TRI_FOREIGN:-3}"
-  [ -z "$links" ] || return "${AGSBX_TRI_FOREIGN:-3}"
-  if ! agsbx_fs_check_owner_and_mode "${websbx}/.airgosbx-subscription" file 0; then
+  if [ -L "$websbx" ] || [ ! -d "$websbx" ] || [ -L "${websbx}/.airgosbx-subscription" ] || [ ! -f "${websbx}/.airgosbx-subscription" ]; then
     return "${AGSBX_TRI_FOREIGN:-3}"
   fi
   IFS= read -r marker_l1 < "${websbx}/.airgosbx-subscription" || true
@@ -343,37 +349,44 @@ agsbx_sub_tree_is_owned() {
     return "${AGSBX_TRI_FOREIGN:-3}"
   fi
 
+  batch_specs+=( "dir:700:${websbx}" "file::${websbx}/.airgosbx-subscription" )
+
   for ent in "${websbx}"/* "${websbx}"/.[!.]* "${websbx}"/..?*; do
     [ -e "$ent" ] || [ -L "$ent" ] || continue
     [ ! -L "$ent" ] || return "${AGSBX_TRI_FOREIGN:-3}"
     base="${ent##*/}"
     case "$base" in
-      .airgosbx-subscription|index.html)
-        agsbx_fs_check_owner_and_mode "$ent" file 0 || return "${AGSBX_TRI_FOREIGN:-3}"
+      .airgosbx-subscription) ;;
+      index.html)
+        [ -f "$ent" ] && [ ! -d "$ent" ] || return "${AGSBX_TRI_FOREIGN:-3}"
+        batch_specs+=( "file::${ent}" )
         ;;
       cgi-bin)
-        agsbx_fs_check_owner_and_mode "$ent" dir 0 || return "${AGSBX_TRI_FOREIGN:-3}"
+        [ -d "$ent" ] || return "${AGSBX_TRI_FOREIGN:-3}"
+        batch_specs+=( "dir::${ent}" )
         for sub_ent in "${ent}"/* "${ent}"/.[!.]* "${ent}"/..?*; do
           [ -e "$sub_ent" ] || [ -L "$sub_ent" ] || continue
+          [ ! -L "$sub_ent" ] && [ -f "$sub_ent" ] && [ ! -d "$sub_ent" ] || return "${AGSBX_TRI_FOREIGN:-3}"
           sub_base="${sub_ent##*/}"
           [ "$sub_base" = 'sub' ] || return "${AGSBX_TRI_FOREIGN:-3}"
-          agsbx_fs_check_owner_and_mode "$sub_ent" file 0 || return "${AGSBX_TRI_FOREIGN:-3}"
+          batch_specs+=( "file::${sub_ent}" )
         done
         ;;
       *)
         if ! agsbx_sub_valid_token "$base" || [ ! -d "$ent" ]; then
           return "${AGSBX_TRI_FOREIGN:-3}"
         fi
-        agsbx_fs_check_owner_and_mode "$ent" dir 0 || return "${AGSBX_TRI_FOREIGN:-3}"
+        batch_specs+=( "dir::${ent}" )
         tok_cnt=$(( tok_cnt + 1 ))
         [ "$tok_cnt" -le 1 ] || return "${AGSBX_TRI_FOREIGN:-3}"
         tok_dir="$ent"
         for sub_ent in "${tok_dir}"/* "${tok_dir}"/.[!.]* "${tok_dir}"/..?*; do
           [ -e "$sub_ent" ] || [ -L "$sub_ent" ] || continue
+          [ ! -L "$sub_ent" ] && [ -f "$sub_ent" ] && [ ! -d "$sub_ent" ] || return "${AGSBX_TRI_FOREIGN:-3}"
           sub_base="${sub_ent##*/}"
           case "$sub_base" in
             jhsub.txt|clmi.yaml|httpd.conf)
-              agsbx_fs_check_owner_and_mode "$sub_ent" file 0 || return "${AGSBX_TRI_FOREIGN:-3}"
+              batch_specs+=( "file::${sub_ent}" )
               ;;
             *)
               return "${AGSBX_TRI_FOREIGN:-3}"
@@ -383,6 +396,8 @@ agsbx_sub_tree_is_owned() {
         ;;
     esac
   done
+
+  _agsbx_fs_check_owner_and_mode_batch 0 "${batch_specs[@]}" || return "${AGSBX_TRI_FOREIGN:-3}"
   return "${AGSBX_TRI_YES:-0}"
 }
 
@@ -476,8 +491,9 @@ agsbx_sub_pending_load() {
   local k='' token='' mode='' format='' suite='' auth_sha='' jh_sha='' clmi_sha='' gen=''
   local re_sha='^[0-9a-f]{64}$'
 
+  local _pchk=''
   agsbx_kv_clear "$out_ns" || return 1
-  if ! agsbx_fs_deepest_existing_parent "${src%/*}" >/dev/null \
+  if ! _agsbx_fs_deepest_existing_parent_into "${src%/*}" _pchk \
     || ! agsbx_fs_check_owner_and_mode "$src" file 0 600; then
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
@@ -586,16 +602,15 @@ _agsbx_sub_verify_tree_consistent() {
     agsbx_log_err "subscription consistency check failed: ${sub_dir}/pending.kv still exists"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
-  if ! agsbx_fs_check_owner_and_mode "$sub_dir" dir 0 700; then
-    agsbx_log_err "subscription dir missing or unsafe: ${sub_dir}"
+  local links _pchk=''
+  if ! _agsbx_fs_check_owner_and_mode_batch 0 "dir:700:${sub_dir}" "file:600:${sub_dir}/config.kv"; then
+    agsbx_log_err "subscription dir or config.kv missing or unsafe: ${sub_dir}"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
-  local links
   agsbx_sub_check_physical_isolation "$sub_dir" "$websbx_dir" || return 3
-  agsbx_fs_deepest_existing_parent "$secrets_dir" >/dev/null || return 3
+  _agsbx_fs_deepest_existing_parent_into "$secrets_dir" _pchk || return 3
   links=$(LC_ALL=C find "$sub_dir" -type l 2>/dev/null) || return 3
   [ -z "$links" ] || return 3
-  agsbx_fs_check_owner_and_mode "${sub_dir}/config.kv" file 0 600 || return 3
   agsbx_kv_load "${sub_dir}/config.kv" SUB_VER_CFG 'sub_config' 1 || {
     agsbx_log_err "subscription config.kv missing or corrupt: ${sub_dir}/config.kv"
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
@@ -680,55 +695,38 @@ _agsbx_sub_verify_tree_consistent() {
     return 3
   fi
 
-  _agsbx_fs_sha256_file_into "${websbx_dir}/${token}/jhsub.txt" cur_sha || return 3
-  if [ "$cur_sha" != "$jh_sha" ]; then
-    agsbx_log_err "subscription jhsub.txt digest mismatch"
-    return 3
-  fi
+  # Batch remaining stat checks (scripts + optional aes-v1 plain/pass files) into 1 stat invocation
+  local ver_stat_specs=(
+    "file::${sub_dir}/gateway.sh"
+    "file::${sub_dir}/http-start.sh"
+    "file::${websbx_dir}/cgi-bin/sub"
+    "file::${websbx_dir}/index.html"
+  )
+  local sha_files=( "${websbx_dir}/${token}/jhsub.txt" )
+  local sha_exp=( "$jh_sha" )
+
   if [ "$has_clmi" = 'yes' ]; then
     [[ "$clmi_sha" =~ $re_sha ]] || return 3
-    _agsbx_fs_sha256_file_into "${websbx_dir}/${token}/clmi.yaml" cur_sha || return 3
-    [ "$cur_sha" = "$clmi_sha" ] || { agsbx_log_err "subscription clmi.yaml digest mismatch"; return 3; }
+    sha_files+=( "${websbx_dir}/${token}/clmi.yaml" )
+    sha_exp+=( "$clmi_sha" )
   else
     [ ! -e "${websbx_dir}/${token}/clmi.yaml" ] || { agsbx_log_err "unexpected clmi.yaml in docroot"; return 3; }
   fi
 
   if [ "$mode" = 'yes' ]; then
-    cur_pass=$(_agsbx_sub_read_secret_pass_file "${secrets_dir}/sub.pass") || {
-      agsbx_log_err "missing or unsafe ${secrets_dir}/sub.pass"
-      return 3
-    }
-    [ "$cur_pass" != "$token" ] || return 3
-    _agsbx_fs_sha256_file_into "${secrets_dir}/sub.pass" cur_auth_sha || return 3
-    if [ "$cur_auth_sha" != "$auth_sha" ]; then
-      agsbx_log_err "secrets/sub.pass digest does not match sub/config.kv"
-      return 3
-    fi
     pdir="${sub_dir}/plain/${token}"
-    agsbx_fs_check_owner_and_mode "$pdir" dir 0 || return 3
-    agsbx_fs_check_owner_and_mode "${pdir}/.complete" file 0 || return 3
-    IFS= read -r comp < "${pdir}/.complete" || true
-    if [ "$comp" != "AIRGOSBX_SUBSCRIPTION_PLAIN_V2 generation=${gen}" ]; then
-      agsbx_log_err "sub/plain generation mismatch"
-      return 3
-    fi
-    agsbx_fs_check_owner_and_mode "${pdir}/password.sha256" file 0 || return 3
-    IFS= read -r psha < "${pdir}/password.sha256" || true
-    [ "$psha" = "$auth_sha" ] || { agsbx_log_err "sub/plain password.sha256 mismatch"; return 3; }
-    _agsbx_fs_sha256_file_into "${pdir}/jhsub.txt" cur_sha || return 3
-    IFS= read -r rec_sha < "${pdir}/jhsub.txt.sha256" || true
-    if [ "$cur_sha" != "$jh_plain_sha" ] || [ "$rec_sha" != "$jh_plain_sha" ]; then
-      agsbx_log_err "sub/plain jhsub.txt digest mismatch"
-      return 3
-    fi
+    ver_stat_specs+=(
+      "file:strict:${secrets_dir}/sub.pass"
+      "dir::${pdir}"
+      "file::${pdir}/.complete"
+      "file::${pdir}/password.sha256"
+    )
+    sha_files+=( "${secrets_dir}/sub.pass" "${pdir}/jhsub.txt" )
+    sha_exp+=( "$auth_sha" "$jh_plain_sha" )
     if [ "$has_clmi" = 'yes' ]; then
       [[ "$clmi_plain_sha" =~ $re_sha ]] || return 3
-      _agsbx_fs_sha256_file_into "${pdir}/clmi.yaml" cur_sha || return 3
-      IFS= read -r rec_sha < "${pdir}/clmi.yaml.sha256" || true
-      if [ "$cur_sha" != "$clmi_plain_sha" ] || [ "$rec_sha" != "$clmi_plain_sha" ]; then
-        agsbx_log_err "sub/plain clmi.yaml digest mismatch"
-        return 3
-      fi
+      sha_files+=( "${pdir}/clmi.yaml" )
+      sha_exp+=( "$clmi_plain_sha" )
     fi
   else
     if [ -e "${secrets_dir}/sub.pass" ] || [ -L "${secrets_dir}/sub.pass" ]; then
@@ -737,11 +735,58 @@ _agsbx_sub_verify_tree_consistent() {
     fi
   fi
 
+  _agsbx_fs_check_owner_and_mode_batch 0 "${ver_stat_specs[@]}" || return 3
+
   local script
   for script in "${sub_dir}/gateway.sh" "${sub_dir}/http-start.sh" "${websbx_dir}/cgi-bin/sub"; do
-    agsbx_fs_check_owner_and_mode "$script" file 0 && [ -x "$script" ] && [ -s "$script" ] || return 3
+    [ -x "$script" ] && [ -s "$script" ] || return 3
   done
-  agsbx_fs_check_owner_and_mode "${websbx_dir}/index.html" file 0 && [ -s "${websbx_dir}/index.html" ] || return 3
+  [ -s "${websbx_dir}/index.html" ] || return 3
+
+  # Single batched sha256sum across all live public, secret, and plain payloads
+  local sha_out='' sha_idx=0
+  _agsbx_fs_sha256_batch_into sha_out "${sha_files[@]}" || {
+    agsbx_log_err "subscription payload or auth digest calculation failed"
+    return 3
+  }
+  while IFS= read -r cur_sha || [ -n "$cur_sha" ]; do
+    [ -n "$cur_sha" ] || continue
+    if [ "$cur_sha" != "${sha_exp[$sha_idx]}" ]; then
+      agsbx_log_err "subscription digest mismatch for ${sha_files[$sha_idx]}"
+      return 3
+    fi
+    sha_idx=$(( sha_idx + 1 ))
+  done <<EOF_SUB_VER_SHAS
+$sha_out
+EOF_SUB_VER_SHAS
+  [ "$sha_idx" -eq "${#sha_files[@]}" ] || return 3
+
+  if [ "$mode" = 'yes' ]; then
+    _agsbx_sub_read_secret_pass_file_into "${secrets_dir}/sub.pass" cur_pass 'yes' || {
+      agsbx_log_err "missing or unsafe ${secrets_dir}/sub.pass"
+      return 3
+    }
+    [ "$cur_pass" != "$token" ] || return 3
+    IFS= read -r comp < "${pdir}/.complete" || true
+    if [ "$comp" != "AIRGOSBX_SUBSCRIPTION_PLAIN_V2 generation=${gen}" ]; then
+      agsbx_log_err "sub/plain generation mismatch"
+      return 3
+    fi
+    IFS= read -r psha < "${pdir}/password.sha256" || true
+    [ "$psha" = "$auth_sha" ] || { agsbx_log_err "sub/plain password.sha256 mismatch"; return 3; }
+    IFS= read -r rec_sha < "${pdir}/jhsub.txt.sha256" || true
+    if [ "$rec_sha" != "$jh_plain_sha" ]; then
+      agsbx_log_err "sub/plain jhsub.txt digest mismatch"
+      return 3
+    fi
+    if [ "$has_clmi" = 'yes' ]; then
+      IFS= read -r rec_sha < "${pdir}/clmi.yaml.sha256" || true
+      if [ "$rec_sha" != "$clmi_plain_sha" ]; then
+        agsbx_log_err "sub/plain clmi.yaml digest mismatch"
+        return 3
+      fi
+    fi
+  fi
   return 0
 }
 
@@ -1229,7 +1274,7 @@ agsbx_sub_stage_and_verify_candidate() {
       agsbx_log_err "resolved subscription password failed validation"
       return "${AGSBX_EXIT_INPUT_ERR:-2}"
     fi
-    printf '%s' "$pass_val" | agsbx_fs_atomic_write_file "${c_sec}/sub.pass" 0600 || return 1
+    _agsbx_fs_atomic_write_str "${c_sec}/sub.pass" 0600 "$pass_val" || return 1
     _agsbx_sub_sha256_str_into "$pass_val" auth_sha || return 1
     unset pass_val
 
@@ -1239,19 +1284,19 @@ agsbx_sub_stage_and_verify_candidate() {
 
     agsbx_fs_atomic_write_file "${c_plain}/jhsub.txt" 0600 < "$jh_src" || return 1
     _agsbx_fs_sha256_file_into "${c_plain}/jhsub.txt" jh_plain_sha || return 1
-    printf '%s\n' "$jh_plain_sha" | agsbx_fs_atomic_write_file "${c_plain}/jhsub.txt.sha256" 0600 || return 1
+    _agsbx_fs_atomic_write_str "${c_plain}/jhsub.txt.sha256" 0600 "${jh_plain_sha}"$'\n' || return 1
     agsbx_sub_encrypt_aes_v1 "${c_plain}/jhsub.txt" "${c_web}/${tok}/jhsub.txt" "${c_sec}/sub.pass" || return $?
     _agsbx_fs_sha256_file_into "${c_web}/${tok}/jhsub.txt" jh_sha || return 1
 
     if [ "$has_clmi" = 'yes' ]; then
       agsbx_fs_atomic_write_file "${c_plain}/clmi.yaml" 0600 < "$clmi_src" || return 1
       _agsbx_fs_sha256_file_into "${c_plain}/clmi.yaml" clmi_plain_sha || return 1
-      printf '%s\n' "$clmi_plain_sha" | agsbx_fs_atomic_write_file "${c_plain}/clmi.yaml.sha256" 0600 || return 1
+      _agsbx_fs_atomic_write_str "${c_plain}/clmi.yaml.sha256" 0600 "${clmi_plain_sha}"$'\n' || return 1
       agsbx_sub_encrypt_aes_v1 "${c_plain}/clmi.yaml" "${c_web}/${tok}/clmi.yaml" "${c_sec}/sub.pass" || return $?
       _agsbx_fs_sha256_file_into "${c_web}/${tok}/clmi.yaml" clmi_sha || return 1
     fi
-    printf '%s\n' "$auth_sha" | agsbx_fs_atomic_write_file "${c_plain}/password.sha256" 0600 || return 1
-    printf 'AIRGOSBX_SUBSCRIPTION_PLAIN_V2 generation=%s\n' "$gen" | agsbx_fs_atomic_write_file "${c_plain}/.complete" 0600 || return 1
+    _agsbx_fs_atomic_write_str "${c_plain}/password.sha256" 0600 "${auth_sha}"$'\n' || return 1
+    _agsbx_fs_atomic_write_str "${c_plain}/.complete" 0600 "AIRGOSBX_SUBSCRIPTION_PLAIN_V2 generation=${gen}"$'\n' || return 1
   else
     agsbx_fs_atomic_write_file "${c_web}/${tok}/jhsub.txt" 0600 < "$jh_src" || return 1
     _agsbx_fs_sha256_file_into "${c_web}/${tok}/jhsub.txt" jh_sha || return 1
@@ -1264,11 +1309,13 @@ agsbx_sub_stage_and_verify_candidate() {
   fi
 
   # Render docroot assets (httpd.conf starts CLOSED D:* until post-commit finalize!)
-  printf 'AIRGOSBX_SUBSCRIPTION_V2\ngeneration=%s\n' "$gen" | agsbx_fs_atomic_write_file "${c_web}/.airgosbx-subscription" 0600 || return 1
+  local _hc_closed=''
+  _agsbx_sub_assets_httpd_conf_into 'closed' _hc_closed || return 1
+  _agsbx_fs_atomic_write_str "${c_web}/.airgosbx-subscription" 0600 "AIRGOSBX_SUBSCRIPTION_V2"$'\n'"generation=${gen}"$'\n' || return 1
   agsbx_sub_assets_browser_page "$mode" "$fmt" | agsbx_fs_atomic_write_file "${c_web}/index.html" 0600 || return 1
   agsbx_sub_assets_cgi_wrapper "${AGSBX_FILE_SUB_GATEWAY:?}" | agsbx_fs_atomic_write_file "${c_web}/cgi-bin/sub" 0700 || return 1
-  agsbx_sub_assets_httpd_conf 'closed' | agsbx_fs_atomic_write_file "${c_web}/${tok}/httpd.conf" 0600 || return 1
-  agsbx_sub_assets_httpd_conf 'closed' | agsbx_fs_atomic_write_file "${c_sub}/httpd.conf" 0600 || return 1
+  _agsbx_fs_atomic_write_str "${c_web}/${tok}/httpd.conf" 0600 "$_hc_closed" || return 1
+  _agsbx_fs_atomic_write_str "${c_sub}/httpd.conf" 0600 "$_hc_closed" || return 1
 
   # Render live-bound self-contained CGI handler & standalone offline boot helper
   agsbx_sub_assets_gateway_handler "${AGSBX_DIR_SUB:?}" "${AGSBX_DIR_SECRETS:?}" "${AGSBX_WEBSBX_DIR:?}" \
@@ -1331,10 +1378,12 @@ agsbx_sub_stage_and_verify_candidate() {
     [ "$has_clmi" != 'yes' ] || cp -p -- "${c_plain}/clmi.yaml" "${c_plain}/clmi.yaml.sha256" "${iso_sub}/plain/${tok}/" || return 1
   fi
 
+  local _hc_open=''
+  _agsbx_sub_assets_httpd_conf_into "$fmt" _hc_open || return 1
   agsbx_kv_set SUB_STG_CFG 'public_state' 'open' || return 1
   agsbx_kv_write "${iso_sub}/config.kv" SUB_STG_CFG 'sub_config' 1 0600 || return 1
-  agsbx_sub_assets_httpd_conf "$fmt" | agsbx_fs_atomic_write_file "${iso_sub}/httpd.conf" 0600 || return 1
-  agsbx_sub_assets_httpd_conf "$fmt" | agsbx_fs_atomic_write_file "${iso_web}/${tok}/httpd.conf" 0600 || return 1
+  _agsbx_fs_atomic_write_str "${iso_sub}/httpd.conf" 0600 "$_hc_open" || return 1
+  _agsbx_fs_atomic_write_str "${iso_web}/${tok}/httpd.conf" 0600 "$_hc_open" || return 1
   agsbx_sub_assets_gateway_handler "$iso_sub" "$c_sec" "$iso_web" | agsbx_fs_atomic_write_file "${iso_sub}/gateway.sh" 0700 || return 1
   agsbx_sub_assets_cgi_wrapper "${iso_sub}/gateway.sh" | agsbx_fs_atomic_write_file "${iso_web}/cgi-bin/sub" 0700 || return 1
   agsbx_sub_assets_boot_helper "$iso_sub" "$c_sec" "$iso_web" "$httpd_bin" | agsbx_fs_atomic_write_file "${iso_sub}/http-start.sh" 0700 || return 1
@@ -1434,11 +1483,21 @@ agsbx_sub_snapshot_tx() {
 
   agsbx_kv_clear SUB_SNAP_META || return 1
   if [ "$prev_cons" = yes ]; then
-    for file in sub/config.kv sub/gateway.sh sub/http-start.sh websbx/index.html websbx/cgi-bin/sub; do
-      digest=$(agsbx_fs_sha256_file "${snap_dir}/${file}") || return 1
+    local snap_sha_out='' snap_idx=0
+    local snap_rel_files=( sub/config.kv sub/gateway.sh sub/http-start.sh websbx/index.html websbx/cgi-bin/sub )
+    _agsbx_fs_sha256_batch_into snap_sha_out \
+      "${snap_dir}/sub/config.kv" "${snap_dir}/sub/gateway.sh" "${snap_dir}/sub/http-start.sh" \
+      "${snap_dir}/websbx/index.html" "${snap_dir}/websbx/cgi-bin/sub" || return 1
+    while IFS= read -r digest || [ -n "$digest" ]; do
+      [ -n "$digest" ] || continue
+      file="${snap_rel_files[$snap_idx]}"
       label=${file//\//_}
       agsbx_kv_set SUB_SNAP_META "sha.${label//-/_}" "$digest" || return 1
-    done
+      snap_idx=$(( snap_idx + 1 ))
+    done <<EOF_SUB_SNAP_SHAS
+$snap_sha_out
+EOF_SUB_SNAP_SHAS
+    [ "$snap_idx" -eq 5 ] || return 1
   fi
   agsbx_kv_set SUB_SNAP_META 'existed' "$existed" || return 1
   agsbx_kv_set SUB_SNAP_META 'had_sub_dir' "$had_sub" || return 1
@@ -1498,7 +1557,7 @@ _agsbx_sub_atomic_swap_websbx() {
   [ "$dst_websbx" = "$AGSBX_WEBSBX_DIR" ] || return 1
   _agsbx_sub_cleanup_swap "$snap_dir" || return 1
   scratch=$(mktemp -d "${parent}/.agsbx-websbx.XXXXXX") || return 1
-  printf '%s\n' "${scratch##*/}" | agsbx_fs_atomic_write_file "$snap_dir/web-swap" 0600 || {
+  _agsbx_fs_atomic_write_str "$snap_dir/web-swap" 0600 "${scratch##*/}"$'\n' || {
     agsbx_fs_safe_rmdir_empty "$scratch" || true
     return 1
   }
@@ -1549,8 +1608,10 @@ agsbx_sub_close_public_entry() {
 
   _agsbx_sub_stop_managed || stop_rc=$?
   agsbx_sub_check_physical_isolation "${AGSBX_ROOT:?}" "$websbx_dir" || return 3
+  local _hc_closed=''
+  _agsbx_sub_assets_httpd_conf_into 'closed' _hc_closed || return 1
   if [ -d "$sub_dir" ] && [ ! -L "$sub_dir" ]; then
-    agsbx_sub_assets_httpd_conf 'closed' | agsbx_fs_atomic_write_file "${sub_dir}/httpd.conf" 0600 || return 1
+    _agsbx_fs_atomic_write_str "${sub_dir}/httpd.conf" 0600 "$_hc_closed" || return 1
     if [ -f "${sub_dir}/config.kv" ] && [ ! -L "${sub_dir}/config.kv" ]; then
       if agsbx_kv_load "${sub_dir}/config.kv" SUB_CLOSE_CFG 'sub_config' 1 2>/dev/null; then
         agsbx_kv_set SUB_CLOSE_CFG 'public_state' 'closed' || return 1
@@ -1567,7 +1628,7 @@ agsbx_sub_close_public_entry() {
       [ -d "$ent" ] && [ ! -L "$ent" ] || continue
       base="${ent##*/}"
       if agsbx_sub_valid_token "$base"; then
-        agsbx_sub_assets_httpd_conf 'closed' | agsbx_fs_atomic_write_file "${ent}/httpd.conf" 0600 || return 1
+        _agsbx_fs_atomic_write_str "${ent}/httpd.conf" 0600 "$_hc_closed" || return 1
       fi
     done
   fi
@@ -1694,12 +1755,22 @@ agsbx_sub_restore_tx_snapshot() {
   fi
   [ "$existed" = yes ] || return 1
 
-  for file in sub/config.kv sub/gateway.sh sub/http-start.sh websbx/index.html websbx/cgi-bin/sub; do
+  local rb_sha_out='' rb_idx=0
+  local rb_rel_files=( sub/config.kv sub/gateway.sh sub/http-start.sh websbx/index.html websbx/cgi-bin/sub )
+  _agsbx_fs_sha256_batch_into rb_sha_out \
+    "${snap_dir}/sub/config.kv" "${snap_dir}/sub/gateway.sh" "${snap_dir}/sub/http-start.sh" \
+    "${snap_dir}/websbx/index.html" "${snap_dir}/websbx/cgi-bin/sub" || return 1
+  while IFS= read -r digest || [ -n "$digest" ]; do
+    [ -n "$digest" ] || continue
+    file="${rb_rel_files[$rb_idx]}"
     label=${file//\//_}
     _agsbx_kv_get_into SUB_RB_META "sha.${label//-/_}" expected || return 1
-    digest=$(agsbx_fs_sha256_file "${snap_dir}/${file}") || return 1
     [ "$digest" = "$expected" ] || return 1
-  done
+    rb_idx=$(( rb_idx + 1 ))
+  done <<EOF_SUB_RB_SHAS
+$rb_sha_out
+EOF_SUB_RB_SHAS
+  [ "$rb_idx" -eq 5 ] || return 1
 
   # Re-verify snapshot auth consistency BEFORE restoring (never restore unprovable/corrupted auth!)
   if [ "$prev_cons" != 'yes' ] || [ "$had_sub" != 'yes' ] || [ "$had_web" != 'yes' ] \
@@ -1714,7 +1785,7 @@ agsbx_sub_restore_tx_snapshot() {
   agsbx_fs_ensure_dir "${AGSBX_DIR_SUB_PLAIN:?}" 0700 "${AGSBX_ROOT}" || return 1
   # A crash during restore must not expose mixed generations to the boot helper.
   if ! agsbx_sub_is_pending; then
-    printf 'rollback in progress\n' | agsbx_fs_atomic_write_file "${AGSBX_FILE_SUB_PENDING:?}" 0600 || return 1
+    _agsbx_fs_atomic_write_str "${AGSBX_FILE_SUB_PENDING:?}" 0600 'rollback in progress'$'\n' || return 1
   fi
 
   local sf=''
@@ -1864,10 +1935,12 @@ agsbx_sub_verify_loopback() {
   mkdir -p -- "$v_sub" "$v_web" "${v_web}/cgi-bin" "${v_web}/${tok}" && chmod 0700 -- "$v_sub" "$v_web" "${v_web}/cgi-bin" "${v_web}/${tok}" || { rm -rf -- "$work_dir"; return 1; }
 
   # Point open-view config directly at live swapped secrets/sub.pass & live sub/plain/ & live websbx payloads
+  local _hc_open=''
+  _agsbx_sub_assets_httpd_conf_into "$fmt" _hc_open || { rm -rf -- "$work_dir"; return 1; }
   agsbx_kv_set SUB_V3_CFG 'public_state' 'open' || { rm -rf -- "$work_dir"; return 1; }
   agsbx_kv_write "${v_sub}/config.kv" SUB_V3_CFG 'sub_config' 1 0600 || { rm -rf -- "$work_dir"; return 1; }
-  agsbx_sub_assets_httpd_conf "$fmt" | agsbx_fs_atomic_write_file "${v_sub}/httpd.conf" 0600 || { rm -rf -- "$work_dir"; return 1; }
-  agsbx_sub_assets_httpd_conf "$fmt" | agsbx_fs_atomic_write_file "${v_web}/${tok}/httpd.conf" 0600 || { rm -rf -- "$work_dir"; return 1; }
+  _agsbx_fs_atomic_write_str "${v_sub}/httpd.conf" 0600 "$_hc_open" || { rm -rf -- "$work_dir"; return 1; }
+  _agsbx_fs_atomic_write_str "${v_web}/${tok}/httpd.conf" 0600 "$_hc_open" || { rm -rf -- "$work_dir"; return 1; }
   cp -p -- "${AGSBX_WEBSBX_DIR}/.airgosbx-subscription" "${v_web}/.airgosbx-subscription" || { rm -rf -- "$work_dir"; return 1; }
   cp -p -- "${AGSBX_WEBSBX_DIR}/index.html" "${v_web}/index.html" || { rm -rf -- "$work_dir"; return 1; }
   cp -p -- "${AGSBX_WEBSBX_DIR}/${tok}/jhsub.txt" "${v_web}/${tok}/jhsub.txt" || { rm -rf -- "$work_dir"; return 1; }
@@ -2017,8 +2090,10 @@ agsbx_sub_tx_finalize_hook() {
   agsbx_sub_cleanup_stale_plain "$keep" "${AGSBX_DIR_SUB_PLAIN}" || return 1
 
   # Open httpd.conf, flip public_state=open, remove sub/pending.kv, verify offline boot helper, start sub_httpd
-  if ! agsbx_sub_assets_httpd_conf "$fmt" | agsbx_fs_atomic_write_file "${AGSBX_FILE_SUB_HTTPD:?}" 0600 \
-    || ! agsbx_sub_assets_httpd_conf "$fmt" | agsbx_fs_atomic_write_file "${AGSBX_WEBSBX_DIR}/${tok}/httpd.conf" 0600 \
+  local _hc_open=''
+  if ! _agsbx_sub_assets_httpd_conf_into "$fmt" _hc_open \
+    || ! _agsbx_fs_atomic_write_str "${AGSBX_FILE_SUB_HTTPD:?}" 0600 "$_hc_open" \
+    || ! _agsbx_fs_atomic_write_str "${AGSBX_WEBSBX_DIR}/${tok}/httpd.conf" 0600 "$_hc_open" \
     || ! agsbx_kv_set SUB_FIN_CFG 'public_state' 'open' \
     || ! agsbx_kv_write "${AGSBX_FILE_SUB_CONFIG}" SUB_FIN_CFG 'sub_config' 1 0600 \
     || ! agsbx_fs_safe_remove_file "${AGSBX_FILE_SUB_PENDING:?}" \

@@ -107,9 +107,25 @@ agsbx_enc_b64_raw() {
   base64 | LC_ALL=C tr -d '\r\n'
 }
 
+# Zero-tr lossless Base64 string encoder populating $2 in parent shell
+_agsbx_enc_b64_str_into() {
+  local _b64_raw='' _b64_cr=$'\r' _b64_nl=$'\n'
+  if [ -z "${1:-}" ]; then
+    printf -v "$2" '%s' ''
+    return 0
+  fi
+  _b64_raw=$(printf '%s' "${1}" | base64) || return 1
+  _b64_raw="${_b64_raw//"$_b64_cr"/}"
+  _b64_raw="${_b64_raw//"$_b64_nl"/}"
+  printf -v "$2" '%s' "$_b64_raw"
+  return 0
+}
+
 # Convenience single-argument lossless Base64 encoder (exact bytes, no added newline)
 agsbx_enc_b64_str() {
-  printf '%s' "${1:-}" | agsbx_enc_b64_raw
+  local _b64_out=''
+  _agsbx_enc_b64_str_into "${1:-}" _b64_out || return 1
+  printf '%s' "$_b64_out"
 }
 
 # Raw Base64URL encoder without padding (reads stdin)
@@ -130,6 +146,30 @@ _agsbx_probe_base64_dec_flag() {
     return 0
   fi
   return 1
+}
+
+# Zero-tr lossless Base64 string decoder populating $2 in parent shell (caches base64 -d/-D flag)
+_agsbx_dec_b64_str_into() {
+  local LC_ALL=C
+  local _b64_c="${1:-}" _b64_tb=$'\t' _b64_cr=$'\r' _b64_nl=$'\n' _b64_out=''
+  local _b64_re='^[A-Za-z0-9+/]*={0,2}$'
+  _agsbx_probe_base64_dec_flag || return 1
+  _b64_c="${_b64_c// /}"
+  _b64_c="${_b64_c//"$_b64_tb"/}"
+  _b64_c="${_b64_c//"$_b64_cr"/}"
+  _b64_c="${_b64_c//"$_b64_nl"/}"
+  if [ -z "$_b64_c" ]; then
+    printf -v "$2" '%s' ''
+    return 0
+  fi
+  if [ $(( ${#_b64_c} % 4 )) -ne 0 ] || ! [[ "$_b64_c" =~ $_b64_re ]]; then
+    return 1
+  fi
+  _b64_out=$(printf '%s' "$_b64_c" | base64 "$_AGSBX_BASE64_DEC_FLAG" && printf 'x') || return 1
+  case "$_b64_out" in
+    *x) printf -v "$2" '%s' "${_b64_out%x}"; return 0 ;;
+    *)  return 1 ;;
+  esac
 }
 
 # Lossless Base64 decoder (reads stdin, validates alphabet before decoding)

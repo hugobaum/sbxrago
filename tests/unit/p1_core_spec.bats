@@ -229,17 +229,22 @@ EOF
 
   i=0
   while [ "$i" -lt "$count" ]; do
-    id=$(agsbx_kv_get PROTO_CONTRACT "row.${i}.id")
+    _agsbx_kv_get_into PROTO_CONTRACT "row.${i}.id" id
     agsbx_proto_exists "$id"
 
     for attr in $fields; do
-      jval=$(agsbx_kv_get PROTO_CONTRACT "row.${i}.${attr}")
-      rval=$(agsbx_proto_field "$id" "$attr")
+      _agsbx_kv_get_into PROTO_CONTRACT "row.${i}.${attr}" jval
+      _agsbx_proto_field_into "$id" "$attr" rval
       [ "$rval" = "$jval" ]
     done
+    # Verify public stdout wrapper parity on first protocol without forking 500 subshells
+    if [ "$i" -eq 0 ]; then
+      _agsbx_kv_get_into PROTO_CONTRACT "row.${i}.core_policy" jval
+      [ "$(agsbx_proto_field "$id" core_policy)" = "$jval" ]
+    fi
 
-    jval=$(agsbx_kv_get PROTO_CONTRACT "row.${i}.subscription")
-    rval=$(agsbx_proto_field "$id" subscription)
+    _agsbx_kv_get_into PROTO_CONTRACT "row.${i}.subscription" jval
+    _agsbx_proto_field_into "$id" subscription rval
     if [ "$jval" = 'true' ]; then
       [ "$rval" = 'yes' ]
     else
@@ -247,8 +252,8 @@ EOF
     fi
 
     for attr in fixed_port min_port default_port; do
-      if jval=$(agsbx_kv_get PROTO_CONTRACT "row.${i}.${attr}"); then
-        rval=$(agsbx_proto_field "$id" "$attr")
+      if _agsbx_kv_get_into PROTO_CONTRACT "row.${i}.${attr}" jval; then
+        _agsbx_proto_field_into "$id" "$attr" rval
         [ "$rval" = "$jval" ]
       fi
     done

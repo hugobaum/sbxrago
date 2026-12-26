@@ -47,11 +47,17 @@ _agsbx_tui_can_animate() {
 }
 
 _agsbx_tui_hide_cursor() {
-  _agsbx_tui_is_interactive && printf '\033[?25l'
+  if _agsbx_tui_is_interactive; then
+    printf '\033[?25l'
+  fi
+  return 0
 }
 
 _agsbx_tui_show_cursor() {
-  agsbx_tty_supports_color 1 && printf '\033[?25h'
+  if agsbx_tty_supports_color 1; then
+    printf '\033[?25h'
+  fi
+  return 0
 }
 
 _agsbx_tui_clear_screen() {
@@ -314,7 +320,7 @@ _agsbx_tui_print_header() {
   _agsbx_tui_clear_screen
   if [ "$mode" = 'banner' ]; then
     agsbx_ui_print_brand_banner \
-      "${AGSBX_VERSION:-v2.0.0 (261225.11)}" \
+      "${AGSBX_VERSION:-v2.0.0 (261225.12)}" \
       "$badge" "$bcolor" \
       "$_AGSBX_TUI_CAT_POS" "$_AGSBX_TUI_CAT_DIR" "$_AGSBX_TUI_CAT_FRAME"
     if [ -n "$subtitle" ] && [ "$subtitle" != '主選單' ]; then
@@ -328,16 +334,19 @@ _agsbx_tui_print_header() {
   else
     if agsbx_tty_supports_color 1; then
       printf '  \033[1;32mAirGoSBX\033[1;36mみ\033[0m  \033[2m%s\033[0m  \033[%sm[%s]\033[0m\n' \
-        "${AGSBX_VERSION:-v2.0.0 (261225.11)}" "$bcolor" "$badge"
+        "${AGSBX_VERSION:-v2.0.0 (261225.12)}" "$bcolor" "$badge"
       if [ -n "$subtitle" ]; then
         printf '  \033[1;36m%s\033[0m\n' "$subtitle"
       fi
     else
-      printf '  AirGoSBXみ  %s  [%s]\n' "${AGSBX_VERSION:-v2.0.0 (261225.11)}" "$badge"
-      [ -n "$subtitle" ] && printf '  %s\n' "$subtitle"
+      printf '  AirGoSBXみ  %s  [%s]\n' "${AGSBX_VERSION:-v2.0.0 (261225.12)}" "$badge"
+      if [ -n "$subtitle" ]; then
+        printf '  %s\n' "$subtitle"
+      fi
     fi
     agsbx_ui_hr
   fi
+  return 0
 }
 
 # Mole-style selectable menu row with CJK display-width padding & full-row cyan highlight.
@@ -346,7 +355,9 @@ _agsbx_tui_menu_row() {
   local cur="${1:-0}" idx="${2:-1}" title="${3:-}" desc="${4:-}" width="${5:-24}"
   local is_sel=0 ascii non_ascii_bytes display_width pad
   local LC_ALL=C
-  [ "$cur" -eq "$idx" ] && is_sel=1
+  if [ "$cur" -eq "$idx" ]; then
+    is_sel=1
+  fi
   ascii=${title//[! -~]/}
   non_ascii_bytes=$(( ${#title} - ${#ascii} ))
   display_width=$(( ${#ascii} + (non_ascii_bytes / 3) * 2 ))
@@ -647,31 +658,34 @@ _agsbx_tui_preload_committed_draft() {
 # Supports `-key` to unset a draft option; rejects unknown keys via agsbx_opt_is_known_key.
 _agsbx_tui_import_kv_text() {
   local raw="${1:-}"
-  local len="${#raw}" i=0 ch='' tok='' quote='' applied=0 failed=0
-  local ov_k='' ov_v=''
+  local rest="$raw" ch='' chunk='' tok='' quote='' applied=0 failed=0
+  local ov_k='' ov_v='' red_pair=''
 
-  while [ "$i" -le "$len" ]; do
-    if [ "$i" -lt "$len" ]; then
-      ch="${raw:$i:1}"
-    else
-      ch=' '
-    fi
-
+  while [ -n "$rest" ]; do
     if [ -n "$quote" ]; then
-      if [ "$ch" = "$quote" ]; then
-        quote=''
-      else
-        tok="${tok}${ch}"
-      fi
-      i=$(( i + 1 ))
+      case "$rest" in
+        *"$quote"*)
+          chunk="${rest%%"$quote"*}"
+          tok="${tok}${chunk}"
+          rest="${rest#*"$quote"}"
+          quote=''
+          ;;
+        *)
+          tok="${tok}${rest}"
+          rest=''
+          ;;
+      esac
       continue
     fi
 
+    ch="${rest:0:1}"
     case "$ch" in
       "'"|'"')
         quote="$ch"
+        rest="${rest:1}"
         ;;
       ' '|$'\t'|$'\n'|$'\r')
+        rest="${rest:1}"
         if [ -n "$tok" ]; then
           case "$tok" in
             -*)
@@ -690,7 +704,8 @@ _agsbx_tui_import_kv_text() {
               ov_v="${tok#*=}"
               if agsbx_opt_is_known_key "$ov_k"; then
                 agsbx_opt_set "$ov_k" "$ov_v"
-                agsbx_log_ok "已寫入草稿：$(agsbx_redact_kv_pair "$ov_k" "$ov_v")"
+                _agsbx_redact_kv_pair_into "$ov_k" "$ov_v" red_pair
+                agsbx_log_ok "已寫入草稿：${red_pair}"
                 applied=$(( applied + 1 ))
               else
                 agsbx_log_err "未知參數鍵：${ov_k}"
@@ -706,15 +721,54 @@ _agsbx_tui_import_kv_text() {
         fi
         ;;
       *)
-        tok="${tok}${ch}"
+        chunk=${rest%% *}
+        chunk=${chunk%%$'\t'*}
+        chunk=${chunk%%$'\n'*}
+        chunk=${chunk%%$'\r'*}
+        chunk=${chunk%%\'*}
+        chunk=${chunk%%\"*}
+        [ "${#chunk}" -gt 0 ] || chunk="$ch"
+        tok="${tok}${chunk}"
+        rest="${rest:${#chunk}}"
         ;;
     esac
-    i=$(( i + 1 ))
   done
 
   if [ -n "$quote" ]; then
     agsbx_log_err '引號未閉合，請重新檢查輸入。'
     return 1
+  fi
+  if [ -n "$tok" ]; then
+    case "$tok" in
+      -*)
+        ov_k="${tok#-}"
+        if agsbx_opt_is_known_key "$ov_k"; then
+          agsbx_opt_unset "$ov_k"
+          agsbx_log_ok "已移除草稿參數：${ov_k}"
+          applied=$(( applied + 1 ))
+        else
+          agsbx_log_err "未知參數鍵：${ov_k}"
+          failed=$(( failed + 1 ))
+        fi
+        ;;
+      *=*)
+        ov_k="${tok%%=*}"
+        ov_v="${tok#*=}"
+        if agsbx_opt_is_known_key "$ov_k"; then
+          agsbx_opt_set "$ov_k" "$ov_v"
+          _agsbx_redact_kv_pair_into "$ov_k" "$ov_v" red_pair
+          agsbx_log_ok "已寫入草稿：${red_pair}"
+          applied=$(( applied + 1 ))
+        else
+          agsbx_log_err "未知參數鍵：${ov_k}"
+          failed=$(( failed + 1 ))
+        fi
+        ;;
+      *)
+        agsbx_log_warn "已略過非 key=value 片段：${tok}"
+        failed=$(( failed + 1 ))
+        ;;
+    esac
   fi
   if [ "$applied" -eq 0 ] && [ "$failed" -gt 0 ]; then
     return 1

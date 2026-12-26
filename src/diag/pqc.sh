@@ -540,7 +540,7 @@ agsbx_diag_pqc_check_openssl_ssh() {
   local sshd_kex='' ssh_kex='' kex_src='' kex_tier='' kex_scope='' g=''
 
   local human=0 c_g='' c_y='' c_d='' c_c='' c_0=''
-  agsbx_ui_is_human && human=1
+  if agsbx_ui_is_human; then human=1; fi
   if [ "$human" -eq 1 ] && agsbx_tty_supports_color 1; then
     c_g=$'\033[32m'; c_y=$'\033[33m'; c_d=$'\033[2m'; c_c=$'\033[36m'; c_0=$'\033[0m'
   fi

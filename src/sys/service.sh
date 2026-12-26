@@ -428,7 +428,7 @@ agsbx_svc_install_unit() {
   local exec_start="${3:-}"
   local extra_unit="${4:-}"
   local extra_svc="${5:-}"
-  local be path own_rc=0 rendered tmp_cmp file_mode='0644'
+  local be path own_rc=0 rendered file_mode='0644'
 
   be=$(agsbx_svc_backend) || return $?
   case "$be" in
@@ -455,17 +455,12 @@ agsbx_svc_install_unit() {
 
   # Skip disk write and daemon-reload if existing managed unit is byte-for-byte identical
   if [ "$own_rc" -eq "${AGSBX_TRI_YES:-0}" ]; then
-    tmp_cmp=$(mktemp "${TMPDIR:-/tmp}/.agsbx-unit-cmp.XXXXXX") || return 1
-    chmod 0600 -- "$tmp_cmp" || { rm -f -- "$tmp_cmp"; return 1; }
-    printf '%s\n' "$rendered" > "$tmp_cmp" || { rm -f -- "$tmp_cmp"; return 1; }
-    if cmp -s -- "$tmp_cmp" "$path"; then
-      rm -f -- "$tmp_cmp"
+    if printf '%s\n' "$rendered" | cmp -s - "$path"; then
       return 0
     fi
-    rm -f -- "$tmp_cmp"
   fi
 
-  if ! printf '%s\n' "$rendered" | agsbx_fs_atomic_write_file "$path" "$file_mode"; then
+  if ! _agsbx_fs_atomic_write_str "$path" "$file_mode" "${rendered}"$'\n'; then
     agsbx_log_err "failed writing ${be} service unit: ${path}"
     return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
   fi

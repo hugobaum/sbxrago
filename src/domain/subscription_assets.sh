@@ -221,23 +221,30 @@ EOF_HTML_HEAD
 }
 
 # --- 2. BusyBox httpd.conf Generator ---
-# Args: $1=state (closed | aes-v1 | plain-v1)
-agsbx_sub_assets_httpd_conf() {
-  local state="${1:-closed}"
-  case "$state" in
+# Args: $1=state (closed | aes-v1 | plain-v1), $2=out_var
+_agsbx_sub_assets_httpd_conf_into() {
+  case "${1:-closed}" in
     closed)
-      printf '# AIRGOSBX_SUBSCRIPTION_CLOSED_PENDING\nD:*\n'
+      printf -v "$2" '# AIRGOSBX_SUBSCRIPTION_CLOSED_PENDING\nD:*\n'
       ;;
     aes-v1)
-      printf '# AIRGOSBX_SUBSCRIPTION_CIPHER_V1\nA:127.0.0.1\nD:*\n'
+      printf -v "$2" '# AIRGOSBX_SUBSCRIPTION_CIPHER_V1\nA:127.0.0.1\nD:*\n'
       ;;
     plain-v1)
-      printf '# AIRGOSBX_SUBSCRIPTION_AUTH_DISABLED\nA:127.0.0.1\nD:*\n'
+      printf -v "$2" '# AIRGOSBX_SUBSCRIPTION_AUTH_DISABLED\nA:127.0.0.1\nD:*\n'
       ;;
     *)
       return "${AGSBX_EXIT_INPUT_ERR:-2}"
       ;;
   esac
+  return 0
+}
+
+# Args: $1=state (closed | aes-v1 | plain-v1)
+agsbx_sub_assets_httpd_conf() {
+  local _hc_out=''
+  _agsbx_sub_assets_httpd_conf_into "${1:-closed}" _hc_out || return $?
+  printf '%s' "$_hc_out"
   return 0
 }
 
@@ -338,6 +345,44 @@ gw_sha256_file_into() {
   esac
   [[ "$_out" =~ $_re_sha ]] || return 1
   printf -v "$_out_var" '%s' "$_out"
+  return 0
+}
+
+gw_sha256_pair_into() {
+  local LC_ALL=C
+  local _f1="${1:-}" _f2="${2:-}" _v1="${3:-}" _v2="${4:-}"
+  local _raw='' _l1='' _l2='' _h1='' _h2=''
+  local _re_sha='^[0-9a-f]{64}$'
+  [ -f "$_f1" ] && [ -r "$_f1" ] && [ -f "$_f2" ] && [ -r "$_f2" ] || return 1
+  [ "$_f1" = /proc/self/fd/7 ] || [ ! -L "$_f1" ] || return 1
+  [ ! -L "$_f2" ] || return 1
+  if [ -z "$GW_SHA_TOOL" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then
+      GW_SHA_TOOL='sha256sum'
+    elif command -v shasum >/dev/null 2>&1; then
+      GW_SHA_TOOL='shasum'
+    else
+      return 1
+    fi
+  fi
+  if [ "$GW_SHA_TOOL" = 'sha256sum' ]; then
+    _raw=$(sha256sum -- "$_f1" "$_f2" 2>/dev/null) || return 1
+  else
+    _raw=$(shasum -a 256 -- "$_f1" "$_f2" 2>/dev/null) || return 1
+  fi
+  {
+    IFS= read -r _l1 || return 1
+    IFS= read -r _l2 || return 1
+  } <<EOF_GW_SHA_PAIR
+$_raw
+EOF_GW_SHA_PAIR
+  _h1="${_l1%%[[:space:]]*}"
+  _h2="${_l2%%[[:space:]]*}"
+  case "$_h1" in *[A-Z]*) _h1=$(printf '%s' "$_h1" | LC_ALL=C tr 'A-Z' 'a-z') ;; esac
+  case "$_h2" in *[A-Z]*) _h2=$(printf '%s' "$_h2" | LC_ALL=C tr 'A-Z' 'a-z') ;; esac
+  [[ "$_h1" =~ $_re_sha ]] && [[ "$_h2" =~ $_re_sha ]] || return 1
+  printf -v "$_v1" '%s' "$_h1"
+  printf -v "$_v2" '%s' "$_h2"
   return 0
 }
 
@@ -684,16 +729,26 @@ else
   fi
 fi
 
-# Pin FD 7 for GET/HEAD so pub_file is hashed once on the exact served inode
+# Pin FD 7 for GET/HEAD so pub_file is hashed once on the exact served inode.
+# In aes-v1 mode batch pub_file and pass_file into a single sha256sum call.
 pub_pinned='no'
 cur_pub_sha=''
+cur_auth_sha=''
 if [ "$req_method" = 'GET' ] || [ "$req_method" = 'HEAD' ]; then
   [ -s "$pub_file" ] || gw_send_err '503 Service Unavailable' 'subscription payload unavailable'
   exec 7< "$pub_file" || gw_send_err '503 Service Unavailable' 'payload unavailable'
-  gw_sha256_file_into /proc/self/fd/7 cur_pub_sha || gw_send_err '503 Service Unavailable' 'public payload unreadable'
   pub_pinned='yes'
+  if [ "$cfg_auth_mode" = 'yes' ]; then
+    gw_sha256_pair_into /proc/self/fd/7 "$pass_file" cur_pub_sha cur_auth_sha || gw_send_err '503 Service Unavailable' 'public payload or auth unreadable'
+  else
+    gw_sha256_file_into /proc/self/fd/7 cur_pub_sha || gw_send_err '503 Service Unavailable' 'public payload unreadable'
+  fi
 else
-  gw_sha256_file_into "$pub_file" cur_pub_sha || gw_send_err '503 Service Unavailable' 'public payload unreadable'
+  if [ "$cfg_auth_mode" = 'yes' ]; then
+    gw_sha256_pair_into "$pub_file" "$pass_file" cur_pub_sha cur_auth_sha || gw_send_err '503 Service Unavailable' 'public payload or auth unreadable'
+  else
+    gw_sha256_file_into "$pub_file" cur_pub_sha || gw_send_err '503 Service Unavailable' 'public payload unreadable'
+  fi
 fi
 if [ "$cur_pub_sha" != "$exp_pub_sha" ]; then
   gw_send_err '503 Service Unavailable' 'public payload digest mismatch'
@@ -705,8 +760,6 @@ if [ "$cfg_auth_mode" = 'yes' ]; then
   if ! [[ "$stored_pass" =~ $re_pass ]] || [ "$stored_pass" = "$cfg_token" ]; then
     gw_send_err '503 Service Unavailable' 'subscription password invalid'
   fi
-  cur_auth_sha=''
-  gw_sha256_file_into "$pass_file" cur_auth_sha || gw_send_err '503 Service Unavailable' 'auth hash failed'
   if [ "$cur_auth_sha" != "$cfg_auth_sha" ]; then
     gw_send_err '503 Service Unavailable' 'subscription auth digest mismatch'
   fi

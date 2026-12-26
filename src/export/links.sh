@@ -596,7 +596,7 @@ EOF_JSON_NODES
     fi
   else
     local human=0
-    agsbx_ui_is_human && human=1
+    if agsbx_ui_is_human; then human=1; fi
 
     if [ "$human" -eq 1 ]; then
       local title_sub="$host_addr"

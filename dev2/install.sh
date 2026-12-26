@@ -80,7 +80,9 @@ _b_print_installed_banner() {
   printf '%s----------------------------------------------------------------%s\n' "$c_d" "$c_0"
   printf '  安裝目錄      %s/app\n' "$_B_ROOT"
   printf '  啟動命令      %s\n' "$_B_LAUNCHER_DST"
-  [ -n "$rel_id" ] && printf '  發行版本      %s%s%s\n' "$c_c" "$rel_id" "$c_0"
+  if [ -n "$rel_id" ]; then
+    printf '  發行版本      %s%s%s\n' "$c_c" "$rel_id" "$c_0"
+  fi
   printf '\n%s── 快速開始 ──%s\n' "$c_c" "$c_0"
   printf '  %s%-24s%s %s\n' "$c_y" 'agsbx' "$c_0" '開啟互動式管理選單 (TUI)'
   printf '  %s%-24s%s %s\n' "$c_y" 'vlpt=443 agsbx' "$c_0" '直接以環境變數部署（完全相容 v1 風格）'
@@ -465,7 +467,7 @@ _b_main() {
       exit
     }
   ')
-  [ -n "$ver_line" ] || ver_line='v2.0.0 (261225.11)'
+  [ -n "$ver_line" ] || ver_line='v2.0.0 (261225.12)'
 
   # Acquire exclusive operation lock outside removable root before writing host files
   if [ -L "$_B_LOCK_FILE" ] || [ -d "$_B_LOCK_FILE" ]; then

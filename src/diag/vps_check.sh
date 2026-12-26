@@ -352,7 +352,7 @@ EOF_DF
   ntp_det="${ntp_line#*|}"
 
   local human=0 c_g='' c_y='' c_d='' c_0=''
-  agsbx_ui_is_human && human=1
+  if agsbx_ui_is_human; then human=1; fi
   if [ "$human" -eq 1 ] && agsbx_tty_supports_color 1; then
     c_g=$'\033[32m'; c_y=$'\033[33m'; c_d=$'\033[2m'; c_0=$'\033[0m'
   fi
@@ -662,7 +662,7 @@ _agsbx_diag_doctor_print_findings() {
   local human=0 c_r='' c_y='' c_c='' c_d='' c_0=''
 
   _agsbx_kv_get_into "$ns" 'count' cnt || cnt='0'
-  agsbx_ui_is_human && human=1
+  if agsbx_ui_is_human; then human=1; fi
   if [ "$human" -eq 1 ]; then
     if agsbx_tty_supports_color 1; then
       c_r=$'\033[1;31m'; c_y=$'\033[33m'; c_c=$'\033[36m'; c_d=$'\033[2m'; c_0=$'\033[0m'

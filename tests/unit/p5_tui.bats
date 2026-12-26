@@ -68,7 +68,9 @@ teardown() {
   [ "$(printf '\033' | _agsbx_tui_read_nav_key)" = 'NOOP' ]
   [ "$(printf '\033[5~q' | { _agsbx_tui_read_nav_key; _agsbx_tui_read_nav_key; } | tr '\n' ',')" = 'NOOP,QUIT,' ]
 
-  # 1C. Text prompt treats q/b/0 and spaces strictly as literal text; secret prompt masks stdout
+  # 1C. Cursor helpers never fail in non-TTY; text prompt treats q/b/0 and spaces strictly as literal text; secret prompt masks stdout
+  _agsbx_tui_hide_cursor >/dev/null
+  _agsbx_tui_show_cursor >/dev/null
   local captured='' sec_out='' sec_val=''
   _agsbx_tui_prompt_line 'Name' captured <<< 'q b 0 My Node Name' >/dev/null
   [ "$captured" = 'q b 0 My Node Name' ]

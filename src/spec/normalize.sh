@@ -615,17 +615,26 @@ agsbx_spec_normalize() {
     fi
   fi
 
-  if _agsbx_opt_value_into 'secp' val || _agsbx_opt_value_into 'securl' val; then
-    sec_has_legacy=yes
-  fi
-  idx=1
-  while [ "$idx" -le 16 ]; do
-    if _agsbx_opt_value_into "secp${idx}" val || _agsbx_opt_value_into "securl${idx}" val; then
-      sec_has_indexed=yes
-      break
-    fi
-    idx=$(( idx + 1 ))
-  done
+  local sec_raw_set=$'\n'"${_AGSBX_RAW_SET_KEYS:-}"$'\n'
+  case "$sec_raw_set" in
+    *$'\n'secp*|*$'\n'securl*)
+      if _agsbx_opt_value_into 'secp' val || _agsbx_opt_value_into 'securl' val; then
+        sec_has_legacy=yes
+      fi
+      idx=1
+      while [ "$idx" -le 16 ]; do
+        case "$sec_raw_set" in
+          *$'\n'"secp${idx}"$'\n'*|*$'\n'"securl${idx}"$'\n'*)
+            if _agsbx_opt_value_into "secp${idx}" val || _agsbx_opt_value_into "securl${idx}" val; then
+              sec_has_indexed=yes
+              break
+            fi
+            ;;
+        esac
+        idx=$(( idx + 1 ))
+      done
+      ;;
+  esac
   if [ "$sec_has_legacy" = 'yes' ] && [ "$sec_has_indexed" = 'yes' ]; then
     agsbx_spec_add_error 2 'secp' "legacy secp/securl cannot be mixed with indexed secp1..secp16"
   fi

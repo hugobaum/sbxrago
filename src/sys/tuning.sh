@@ -33,7 +33,12 @@ _agsbx_tune_journald_file() {
 }
 
 _agsbx_tune_norm_ws() {
-  printf '%s\n' "${1:-}" | LC_ALL=C awk '{ $1 = $1; print; exit }'
+  local raw="${1:-}" IFS=' '
+  local -a words=()
+  raw="${raw%%$'\n'*}"
+  raw="${raw//$'\r'/ }"
+  IFS=$' \t' read -r -a words <<< "$raw" || true
+  printf '%s\n' "${words[*]}"
 }
 
 _agsbx_tune_ensure_state_dir() {
@@ -313,11 +318,7 @@ _agsbx_tune_apply_net() {
   local k cur_v target_v conf_body='' written_keys='' post_v
 
   prof=$(_agsbx_tune_mem_profile)
-  tier=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $1 }')
-  mem_mb=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $2 }')
-  tcp_max=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $3 }')
-  udp_max=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $4 }')
-  def_buf=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $5 }')
+  IFS=' ' read -r tier mem_mb tcp_max udp_max def_buf <<< "$prof"
 
   avail_cc=$(_agsbx_tune_sysctl_read 'net.ipv4.tcp_available_congestion_control' 2>/dev/null) || avail_cc=''
   case " ${avail_cc} " in
@@ -413,7 +414,7 @@ _agsbx_tune_apply_net() {
   done
 
   agsbx_fs_ensure_dir "$net_dir" 0755 "$net_dir" || return 1
-  printf '%s' "$conf_body" | agsbx_fs_atomic_write_file "$net_f" 0644 || {
+  _agsbx_fs_atomic_write_str "$net_f" 0644 "$conf_body" || {
     agsbx_log_err "failed writing ${net_f}"
     return 1
   }
@@ -433,12 +434,12 @@ _agsbx_tune_apply_net() {
 
   for k in $written_keys; do
     if ! agsbx_kv_has TUNE_APP_ST "orig.${k}"; then
-      cur_v=$(agsbx_kv_get TUNE_ORIG_SNAP "$k" 2>/dev/null) || cur_v=''
+      _agsbx_kv_get_into TUNE_ORIG_SNAP "$k" cur_v || cur_v=''
       [ -n "$cur_v" ] && { agsbx_kv_set TUNE_APP_ST "orig.${k}" "$cur_v" || return 1; }
     fi
     post_v=$(_agsbx_tune_sysctl_read "$k" 2>/dev/null) || post_v=''
     if [ -z "$post_v" ]; then
-      post_v=$(agsbx_kv_get TUNE_TGT_SNAP "$k" 2>/dev/null) || post_v=''
+      _agsbx_kv_get_into TUNE_TGT_SNAP "$k" post_v || post_v=''
     fi
     [ -n "$post_v" ] && { agsbx_kv_set TUNE_APP_ST "applied.${k}" "$post_v" || return 1; }
   done
@@ -487,7 +488,7 @@ _agsbx_tune_apply_journald() {
   [ "$did_write" = 'yes' ] || return 0
 
   agsbx_fs_ensure_dir "$jrn_dir" 0755 "$jrn_dir" || return 1
-  printf '%s' "$body" | agsbx_fs_atomic_write_file "$jrn_f" 0644 || {
+  _agsbx_fs_atomic_write_str "$jrn_f" 0644 "$body" || {
     agsbx_log_err "failed writing ${jrn_f}"
     return 1
   }
@@ -710,7 +711,7 @@ agsbx_sys_tuning_status() {
   mem_mb="${mem_mb%% *}"
 
   local human=0 c_c='' c_g='' c_y='' c_d='' c_0=''
-  agsbx_ui_is_human && human=1
+  if agsbx_ui_is_human; then human=1; fi
   if [ "$human" -eq 1 ] && agsbx_tty_supports_color 1; then
     c_c=$'\033[36m'; c_g=$'\033[32m'; c_y=$'\033[33m'; c_d=$'\033[2m'; c_0=$'\033[0m'
   fi
@@ -804,11 +805,7 @@ agsbx_sys_tuning_preview() {
   fi
 
   prof=$(_agsbx_tune_mem_profile)
-  tier=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $1 }')
-  mem_mb=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $2 }')
-  tcp_max=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $3 }')
-  udp_max=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $4 }')
-  def_buf=$(printf '%s\n' "$prof" | LC_ALL=C awk '{ print $5 }')
+  IFS=' ' read -r tier mem_mb tcp_max udp_max def_buf <<< "$prof"
 
   if command -v sysctl >/dev/null 2>&1; then
     avail_cc=$(_agsbx_tune_sysctl_read 'net.ipv4.tcp_available_congestion_control' 2>/dev/null) || avail_cc=''
@@ -818,7 +815,7 @@ agsbx_sys_tuning_preview() {
   fi
 
   local human=0 c_c='' c_g='' c_y='' c_d='' c_0=''
-  agsbx_ui_is_human && human=1
+  if agsbx_ui_is_human; then human=1; fi
   if [ "$human" -eq 1 ] && agsbx_tty_supports_color 1; then
     c_c=$'\033[36m'; c_g=$'\033[32m'; c_y=$'\033[33m'; c_d=$'\033[2m'; c_0=$'\033[0m'
   fi

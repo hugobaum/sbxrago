@@ -32,27 +32,39 @@ agsbx_kv_encode_key() {
   printf '%s\n' "$enc"
 }
 
-# Left-to-right inverse decoder for bijective _u/_d encoding
+# Left-to-right inverse decoder for bijective _u/_d encoding (chunked prefix jump, zero per-char loop)
 _agsbx_kv_decode_key_into() {
   local enc="${1:-}"
-  local out='' i=0 len="${#enc}" ch next
-  [ "$len" -gt 0 ] || return 1
-  while [ "$i" -lt "$len" ]; do
-    ch="${enc:$i:1}"
-    if [ "$ch" = '_' ]; then
-      i=$(( i + 1 ))
-      [ "$i" -lt "$len" ] || return 1
-      next="${enc:$i:1}"
-      case "$next" in
-        u) out="${out}_" ;;
-        d) out="${out}." ;;
-        *) return 1 ;;
-      esac
-    else
-      out="${out}${ch}"
-    fi
-    i=$(( i + 1 ))
-  done
+  local out='' rest next
+  [ -n "$enc" ] || return 1
+  case "$enc" in
+    *_*)
+      rest="$enc"
+      while [ -n "$rest" ]; do
+        case "$rest" in
+          *_*)
+            out="${out}${rest%%_*}"
+            rest="${rest#*_}"
+            [ -n "$rest" ] || return 1
+            next="${rest:0:1}"
+            rest="${rest:1}"
+            case "$next" in
+              u) out="${out}_" ;;
+              d) out="${out}." ;;
+              *) return 1 ;;
+            esac
+            ;;
+          *)
+            out="${out}${rest}"
+            rest=''
+            ;;
+        esac
+      done
+      ;;
+    *)
+      out="$enc"
+      ;;
+  esac
   agsbx_kv_valid_key "$out" || return 1
   printf -v "$2" '%s' "$out"
 }
@@ -190,12 +202,12 @@ agsbx_kv_set_b64() {
   local ns="${1:-}"
   local key="${2:-}"
   local raw="${3:-}"
-  local encoded
+  local encoded=''
   case "$key" in
     *_b64) ;;
     *) return 1 ;;
   esac
-  encoded=$(agsbx_enc_b64_str "$raw") || return 1
+  _agsbx_enc_b64_str_into "$raw" encoded || return 1
   agsbx_kv_set "$ns" "$key" "$encoded"
 }
 
@@ -260,24 +272,28 @@ agsbx_kv_load() {
         raw_val="${line#*=}"
         ;;
       *)
+        _AGSBX_KV_KEYS_AGSBX_INTERNAL_STAGE="$stage_keys"
         agsbx_kv_clear "$stage_ns"
         return 1
         ;;
     esac
 
     if ! _agsbx_kv_encode_key_into "$raw_key" enc; then
+      _AGSBX_KV_KEYS_AGSBX_INTERNAL_STAGE="$stage_keys"
       agsbx_kv_clear "$stage_ns"
       return 1
     fi
     set_var="_AGSBX_KV_S_${stage_ns}__${enc}"
     if [ "${!set_var:-}" = '1' ]; then
       # Reject duplicate keys
+      _AGSBX_KV_KEYS_AGSBX_INTERNAL_STAGE="$stage_keys"
       agsbx_kv_clear "$stage_ns"
       return 1
     fi
     rc_ctrl=0
     agsbx_str_has_ctrl "$raw_val" || rc_ctrl=$?
     if [ "$rc_ctrl" -ne 1 ]; then
+      _AGSBX_KV_KEYS_AGSBX_INTERNAL_STAGE="$stage_keys"
       agsbx_kv_clear "$stage_ns"
       return 1
     fi
@@ -289,8 +305,8 @@ agsbx_kv_load() {
     else
       stage_keys="$enc"
     fi
-    _AGSBX_KV_KEYS_AGSBX_INTERNAL_STAGE="$stage_keys"
   done < "$file"
+  _AGSBX_KV_KEYS_AGSBX_INTERNAL_STAGE="$stage_keys"
 
   if [ "$lineno" -lt 1 ]; then
     agsbx_kv_clear "$stage_ns"
@@ -340,9 +356,11 @@ agsbx_kv_write() {
   nl='
 '
   if [ -n "$keys" ]; then
+    local key_cnt=0
     while IFS= read -r enc; do
       [ -n "$enc" ] || continue
       _agsbx_kv_decode_key_into "$enc" raw_key || return 1
+      key_cnt=$(( key_cnt + 1 ))
       if [ -n "$raw_lines" ]; then
         raw_lines="${raw_lines}${nl}${raw_key}"
       else
@@ -351,7 +369,11 @@ agsbx_kv_write() {
     done <<EOF_WRITE_KEYS
 $keys
 EOF_WRITE_KEYS
-    sorted_keys=$(printf '%s\n' "$raw_lines" | LC_ALL=C sort) || return 1
+    if [ "$key_cnt" -le 1 ]; then
+      sorted_keys="$raw_lines"
+    else
+      sorted_keys=$(printf '%s\n' "$raw_lines" | LC_ALL=C sort) || return 1
+    fi
   else
     sorted_keys=''
   fi
@@ -367,5 +389,5 @@ $sorted_keys
 EOF_SORTED_KEYS
   fi
 
-  printf '%s' "$payload" | agsbx_fs_atomic_write_file "$file" "$mode"
+  _agsbx_fs_atomic_write_str "$file" "$mode" "$payload"
 }

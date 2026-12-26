@@ -4,6 +4,7 @@
 _AGSBX_MOD_LIB_FS_LOADED=1
 
 _AGSBX_STAT_STYLE=''
+_AGSBX_SHA256_TOOL=''
 
 # Reject empty, relative, >4096 bytes, control chars, //, /./, /../, trailing /. or /..
 agsbx_fs_is_safe_abs_path() {
@@ -52,35 +53,38 @@ agsbx_fs_is_strict_subpath() {
   esac
 }
 
-# Walks path top-down; rejects any symlink along existing prefix; prints deepest existing dir (R3-18)
-agsbx_fs_deepest_existing_parent() {
-  local target="${1:-}"
-  local rest cur seg deepest='/'
-  agsbx_fs_is_safe_abs_path "$target" || return 1
-  [ "$target" != '/' ] || { printf '/\n'; return 0; }
+# Walks path top-down; rejects any symlink along existing prefix; populates $2 with deepest existing dir (R3-18)
+_agsbx_fs_deepest_existing_parent_into() {
+  local _fs_target="${1:-}"
+  local _fs_rest _fs_cur _fs_seg _fs_deepest='/'
+  agsbx_fs_is_safe_abs_path "$_fs_target" || return 1
+  if [ "$_fs_target" = '/' ]; then
+    printf -v "$2" '%s' '/'
+    return 0
+  fi
 
-  rest="${target#/}"
-  cur=''
-  while [ -n "$rest" ]; do
-    case "$rest" in
+  _fs_rest="${_fs_target#/}"
+  _fs_cur=''
+  while [ -n "$_fs_rest" ]; do
+    case "$_fs_rest" in
       */*)
-        seg="${rest%%/*}"
-        rest="${rest#*/}"
+        _fs_seg="${_fs_rest%%/*}"
+        _fs_rest="${_fs_rest#*/}"
         ;;
       *)
-        seg="$rest"
-        rest=''
+        _fs_seg="$_fs_rest"
+        _fs_rest=''
         ;;
     esac
-    cur="${cur}/${seg}"
-    if [ -L "$cur" ]; then
+    _fs_cur="${_fs_cur}/${_fs_seg}"
+    if [ -L "$_fs_cur" ]; then
       return 1
     fi
-    if [ -d "$cur" ]; then
-      deepest="$cur"
-    elif [ -e "$cur" ]; then
+    if [ -d "$_fs_cur" ]; then
+      _fs_deepest="$_fs_cur"
+    elif [ -e "$_fs_cur" ]; then
       # Existing non-directory component before leaf cannot be a parent directory
-      if [ -n "$rest" ]; then
+      if [ -n "$_fs_rest" ]; then
         return 1
       fi
       break
@@ -89,7 +93,15 @@ agsbx_fs_deepest_existing_parent() {
     fi
   done
 
-  printf '%s\n' "$deepest"
+  printf -v "$2" '%s' "$_fs_deepest"
+  return 0
+}
+
+# Walks path top-down; rejects any symlink along existing prefix; prints deepest existing dir (R3-18)
+agsbx_fs_deepest_existing_parent() {
+  local _fs_deepest=''
+  _agsbx_fs_deepest_existing_parent_into "${1:-}" _fs_deepest || return 1
+  printf '%s\n' "$_fs_deepest"
 }
 
 _agsbx_fs_probe_stat_style() {
@@ -120,6 +132,74 @@ _agsbx_fs_stat_uid_mode_into() {
   fi
   printf -v "$2" '%s' "$_fs_out"
   return 0
+}
+
+# Batch stat helper: single stat invocation for multiple targets
+_agsbx_fs_stat_batch_into() {
+  local _fs_out_var="$1"
+  shift || return 1
+  local _fs_res=''
+  [ "$#" -gt 0 ] || { printf -v "$_fs_out_var" '%s' ''; return 0; }
+  _agsbx_fs_probe_stat_style || return 1
+  if [ "$_AGSBX_STAT_STYLE" = 'gnu' ]; then
+    _fs_res=$(stat -c '%u %a' -- "$@" 2>/dev/null) || return 1
+  else
+    _fs_res=$(stat -f '%u %Lp' -- "$@" 2>/dev/null) || return 1
+  fi
+  printf -v "$_fs_out_var" '%s' "$_fs_res"
+  return 0
+}
+
+# Batched ownership/mode check: $1=required_uid, remaining args="file|dir:<mode|strict|>:<abs_path>"
+_agsbx_fs_check_owner_and_mode_batch() {
+  local required_uid="${1:-0}"
+  shift || return 1
+  local spec kind rest req_mode target stat_out line idx=0 uid perm
+  local paths=() modes=()
+  local re_uid='^[0-9]+$'
+  local re_perm='^[0-7]{3,4}$'
+
+  [ "$#" -gt 0 ] || return 0
+  for spec in "$@"; do
+    kind="${spec%%:*}"
+    rest="${spec#*:}"
+    req_mode="${rest%%:*}"
+    target="${rest#*:}"
+    agsbx_fs_is_safe_abs_path "$target" || return 1
+    [ ! -L "$target" ] || return 1
+    case "$kind" in
+      file) [ -f "$target" ] && [ ! -d "$target" ] || return 1 ;;
+      dir)  [ -d "$target" ] || return 1 ;;
+      *)    return 1 ;;
+    esac
+    if [ -n "$req_mode" ] && [ "$req_mode" != 'strict' ]; then
+      [[ "$req_mode" =~ $re_perm ]] || return 1
+    fi
+    paths+=( "$target" )
+    modes+=( "$req_mode" )
+  done
+
+  _agsbx_fs_stat_batch_into stat_out "${paths[@]}" || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ "$idx" -lt "${#paths[@]}" ] || return 1
+    uid="${line%% *}"
+    perm="${line##* }"
+    [[ "$uid" =~ $re_uid ]] && [[ "$perm" =~ $re_perm ]] || return 1
+    [ "$uid" = "$required_uid" ] || return 1
+    req_mode="${modes[$idx]}"
+    if [ "$req_mode" = 'strict' ]; then
+      [ $(( 8#$perm & 077 )) -eq 0 ] || return 1
+    else
+      [ $(( 8#$perm & 022 )) -eq 0 ] || return 1
+      if [ -n "$req_mode" ]; then
+        [ $(( 8#$perm )) -eq $(( 8#$req_mode )) ] || return 1
+      fi
+    fi
+    idx=$(( idx + 1 ))
+  done <<EOF_FS_BATCH_STAT
+$stat_out
+EOF_FS_BATCH_STAT
+  [ "$idx" -eq "${#paths[@]}" ]
 }
 
 # Prints "<uid> <octal_perm>" without following symlinks
@@ -190,7 +270,7 @@ agsbx_fs_ensure_dir() {
   fi
 
   if [ -z "$no_symlink_base" ]; then
-    deepest=$(agsbx_fs_deepest_existing_parent "$dir") || return 1
+    _agsbx_fs_deepest_existing_parent_into "$dir" deepest || return 1
     [ -n "$deepest" ] || return 1
   else
     agsbx_fs_is_safe_abs_path "$no_symlink_base" || return 1
@@ -263,22 +343,113 @@ agsbx_fs_atomic_write_file() {
   return 0
 }
 
+# Zero-pipe atomic writer for in-memory string content (sets permissions BEFORE writing data)
+_agsbx_fs_atomic_write_str() {
+  local dest="${1:-}"
+  local mode="${2:-0600}"
+  local content="${3:-}"
+  local re_mode='^0?[0-7]{3}$'
+  local parent tmp_tpl tmp
+
+  agsbx_fs_is_safe_abs_path "$dest" || return 1
+  [[ "$mode" =~ $re_mode ]] || return 1
+  case "$dest" in
+    */) return 1 ;;
+  esac
+  [ ! -L "$dest" ] || return 1
+  [ ! -d "$dest" ] || return 1
+
+  parent="${dest%/*}"
+  [ -n "$parent" ] || parent='/'
+  [ -d "$parent" ] && [ ! -L "$parent" ] || return 1
+
+  if [ "$parent" = '/' ]; then
+    tmp_tpl='/.agsbx-tmp.XXXXXX'
+  else
+    tmp_tpl="${parent}/.agsbx-tmp.XXXXXX"
+  fi
+
+  tmp=$(mktemp "$tmp_tpl") || return 1
+  if ! chmod "$mode" -- "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if ! printf '%s' "$content" > "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if ! mv -f -- "$tmp" "$dest"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  return 0
+}
+
+_agsbx_fs_probe_sha256_tool() {
+  if [ -n "$_AGSBX_SHA256_TOOL" ]; then
+    return 0
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    _AGSBX_SHA256_TOOL='sha256sum'
+    return 0
+  fi
+  if command -v shasum >/dev/null 2>&1; then
+    _AGSBX_SHA256_TOOL='shasum'
+    return 0
+  fi
+  return 1
+}
+
 _agsbx_fs_sha256_file_into() {
   local _fs_file="${1:-}"
   local _fs_raw='' _fs_hash=''
   local _fs_re_sha='^[0-9a-f]{64}$'
 
   [ -n "$_fs_file" ] && [ -f "$_fs_file" ] && [ ! -L "$_fs_file" ] && [ -r "$_fs_file" ] || return 1
-  if command -v sha256sum >/dev/null 2>&1; then
+  _agsbx_fs_probe_sha256_tool || return 1
+  if [ "$_AGSBX_SHA256_TOOL" = 'sha256sum' ]; then
     _fs_raw=$(sha256sum -- "$_fs_file" 2>/dev/null) || return 1
-  elif command -v shasum >/dev/null 2>&1; then
-    _fs_raw=$(shasum -a 256 -- "$_fs_file" 2>/dev/null) || return 1
   else
-    return 1
+    _fs_raw=$(shasum -a 256 -- "$_fs_file" 2>/dev/null) || return 1
   fi
   _agsbx_to_lower_into "${_fs_raw%%[[:space:]]*}" _fs_hash
   [[ "$_fs_hash" =~ $_fs_re_sha ]] || return 1
   printf -v "$2" '%s' "$_fs_hash"
+  return 0
+}
+
+# Single-process batch SHA-256 for N regular non-symlink files; writes newline-separated lowercase hashes to $1
+_agsbx_fs_sha256_batch_into() {
+  local _fs_out_var="$1"
+  shift || return 1
+  local _fs_f _fs_raw='' _fs_line _fs_h _fs_res='' _fs_cnt=0 _fs_nl=$'\n'
+  local _fs_re_sha='^[0-9a-f]{64}$'
+
+  [ "$#" -gt 0 ] || { printf -v "$_fs_out_var" '%s' ''; return 0; }
+  for _fs_f in "$@"; do
+    [ -n "$_fs_f" ] && [ -f "$_fs_f" ] && [ ! -L "$_fs_f" ] && [ -r "$_fs_f" ] || return 1
+  done
+  _agsbx_fs_probe_sha256_tool || return 1
+  if [ "$_AGSBX_SHA256_TOOL" = 'sha256sum' ]; then
+    _fs_raw=$(sha256sum -- "$@" 2>/dev/null) || return 1
+  else
+    _fs_raw=$(shasum -a 256 -- "$@" 2>/dev/null) || return 1
+  fi
+  while IFS= read -r _fs_line || [ -n "$_fs_line" ]; do
+    [ -n "$_fs_line" ] || continue
+    _agsbx_to_lower_into "${_fs_line%%[[:space:]]*}" _fs_h
+    [[ "$_fs_h" =~ $_fs_re_sha ]] || return 1
+    if [ -n "$_fs_res" ]; then
+      _fs_res="${_fs_res}${_fs_nl}${_fs_h}"
+    else
+      _fs_res="$_fs_h"
+    fi
+    _fs_cnt=$(( _fs_cnt + 1 ))
+  done <<EOF_FS_BATCH_SHA
+$_fs_raw
+EOF_FS_BATCH_SHA
+  [ "$_fs_cnt" -eq "$#" ] || return 1
+  printf -v "$_fs_out_var" '%s' "$_fs_res"
   return 0
 }
 

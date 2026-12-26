@@ -623,8 +623,7 @@ EOF
   [ "$status" -eq 0 ]
 
   # Case A: Step 1 failure (isolated candidate verify fails) -> old subscription untouched & online!
-  local rc_a=0
-  (
+  _sub_test_case_a() {
     agsbx_sub_stage_and_verify_candidate() { return 1; }
     agsbx_opt_reset
     agsbx_opt_set anpt '18443'
@@ -633,18 +632,19 @@ EOF
     agsbx_opt_set subid "$tok"
     agsbx_opt_set subpass "$pass_new"
     agsbx_opt_set showlinks 'n'
-    agsbx_spec_normalize rep
+    agsbx_spec_normalize rep || return 99
     agsbx_engine_deploy_run rep
-  ) || rc_a=$?
-  [ "$rc_a" -eq 1 ]
+  }
+  run _sub_test_case_a
+  unset -f _sub_test_case_a
+  [ "$status" -eq 1 ]
   agsbx_tx_scan_leftovers
   [ ! -e "${AGSBX_FILE_SUB_PENDING}" ]
   [ "$(cat "${AGSBX_FILE_SECRET_SUB_PASS}")" = "$pass_old" ]
   [ "$(cat "${MOCK_STATE}/act.agsbx-sub-httpd.service")" = 'active' ]
 
   # Case B: Step 3A pre-commit loopback verification failure -> rolls back cleanly (exit 4), old password & sub_httpd restored!
-  local rc_b=0
-  (
+  _sub_test_case_b() {
     _agsbx_sub_probe_httpd() { return 1; }
     agsbx_opt_reset
     agsbx_opt_set anpt '18443'
@@ -653,10 +653,12 @@ EOF
     agsbx_opt_set subid "$tok"
     agsbx_opt_set subpass "$pass_new"
     agsbx_opt_set showlinks 'n'
-    agsbx_spec_normalize rep
+    agsbx_spec_normalize rep || return 99
     agsbx_engine_deploy_run rep
-  ) || rc_b=$?
-  [ "$rc_b" -eq 4 ]
+  }
+  run _sub_test_case_b
+  unset -f _sub_test_case_b
+  [ "$status" -eq 4 ]
   [ ! -e "${AGSBX_FILE_SUB_PENDING}" ]
   [ "$(cat "${AGSBX_FILE_SECRET_SUB_PASS}")" = "$pass_old" ]
   [ "$(cat "${MOCK_STATE}/act.agsbx-sub-httpd.service")" = 'active' ]

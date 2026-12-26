@@ -533,8 +533,7 @@ agsbx_xhttp_validate_all() {
   local has_xhypt='no' xhycc_val='auto' xhyup_val='0' xhydown_val='0'
   local mode_opt mode_proto mode_prefix mode_extra mode_val ex_flag
   local vm_core='' xhyfm_norm='none'
-  local t_has_global=0 t_has_prof=0 t_k='' t_tmp=''
-  local t_keys='xpadding xmuxcon xmuxmax fmpass fmascii fmpadding fmheader fmdomain fmnoise fmreset fmdelay fmfraglen fmfragdelay fmfragsplit'
+  local t_has_global=0
   local re_int6='^[0-9]{1,6}$'
 
   _agsbx_kv_get_into SPEC 'protocols' selected || selected=''
@@ -694,30 +693,33 @@ agsbx_xhttp_validate_all() {
   agsbx_kv_set SPEC 'xray.xhyup' "$xhyup_val" || return 2
   agsbx_kv_set SPEC 'xray.xhydown' "$xhydown_val" || return 2
 
-  # 5. Validate tuning/FM ranges globally and per profile (skip untouched default-only profiles)
-  for t_k in $t_keys; do
-    if _agsbx_opt_value_into "$t_k" t_tmp; then
-      t_has_global=1
-      break
-    fi
-  done
+  # 5. Validate tuning/FM ranges globally and per profile (O(set_keys) scan instead of 126 lookups)
+  local t_dirty_profs='' t_set_k='' t_val_var=''
+  if [ -n "${_AGSBX_RAW_SET_KEYS:-}" ]; then
+    while IFS= read -r t_set_k; do
+      [ -n "$t_set_k" ] || continue
+      t_val_var="_AGSBX_RAW_VAL__${t_set_k}"
+      [ -n "${!t_val_var:-}" ] || continue
+      case "$t_set_k" in
+        xpadding|xmuxcon|xmuxmax|fmpass|fmascii|fmpadding|fmheader|fmdomain|fmnoise|fmreset|fmdelay|fmfraglen|fmfragdelay|fmfragsplit)
+          t_has_global=1
+          break
+          ;;
+        *_xpadding|*_xmuxcon|*_xmuxmax|*_fmpass|*_fmascii|*_fmpadding|*_fmheader|*_fmdomain|*_fmnoise|*_fmreset|*_fmdelay|*_fmfraglen|*_fmfragdelay|*_fmfragsplit)
+          t_dirty_profs="${t_dirty_profs} ${t_set_k%%_*} "
+          ;;
+      esac
+    done <<EOF_XH_TUNE_SCAN
+$_AGSBX_RAW_SET_KEYS
+EOF_XH_TUNE_SCAN
+  fi
   if [ "$t_has_global" -eq 1 ]; then
     _agsbx_xhttp_validate_profile_tuning '' "$xhyfm_norm" || true
   fi
   for prefix in vl xh vx vw vm hy xvd xva; do
-    t_has_prof="$t_has_global"
-    if [ "$t_has_prof" -eq 0 ] && [ "$prefix" = 'hy' ] && agsbx_xhttp_mask_selected "$xhyfm_norm" 'header-dns'; then
-      t_has_prof=1
-    fi
-    if [ "$t_has_prof" -eq 0 ]; then
-      for t_k in $t_keys; do
-        if _agsbx_opt_value_into "${prefix}_${t_k}" t_tmp; then
-          t_has_prof=1
-          break
-        fi
-      done
-    fi
-    if [ "$t_has_prof" -eq 1 ]; then
+    if [ "$t_has_global" -eq 1 ] \
+      || { [ "$prefix" = 'hy' ] && agsbx_xhttp_mask_selected "$xhyfm_norm" 'header-dns'; } \
+      || [[ "$t_dirty_profs" == *" ${prefix} "* ]]; then
       _agsbx_xhttp_validate_profile_tuning "$prefix" "$xhyfm_norm" || true
     fi
   done
