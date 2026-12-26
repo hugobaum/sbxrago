@@ -90,6 +90,24 @@ _b_err() {
   fi
 }
 
+_b_print_entry_banner() {
+  _b_progress_enabled || return 0
+  [ "${AGSBX_UI_BANNER_SHOWN:-0}" != '1' ] || return 0
+  export AGSBX_UI_BANNER_SHOWN=1
+  local c_c='' c_dc='' c_b='' c_g='' c_0=''
+  if _b_tty_color 2; then
+    c_c=$'\033[36m'; c_dc=$'\033[2;36m'; c_b=$'\033[1m'; c_g=$'\033[32m'; c_0=$'\033[0m'
+  fi
+  printf '%s================================================================%s\n' "$c_c" "$c_0" >&2
+  printf '  %sAirGoSBX dev2 引導安裝與部署入口%s\n' "$c_b" "$c_0" >&2
+  printf '%s----------------------------------------------------------------%s\n' "$c_dc" "$c_0" >&2
+  printf '  專案地址：  github.com/%s\n' "${_B_REPO:-hugobaum/sbxrago}" >&2
+  printf '  參考來源：  yonggekkk/argosbx\n' >&2
+  printf '  安裝通道：  %sdev2 官方套件（SHA-256 驗真）%s\n' "$c_g" "$c_0" >&2
+  printf '%s================================================================%s\n' "$c_c" "$c_0" >&2
+  return 0
+}
+
 _b_print_installed_banner() {
   local ver="${1:-v2.0.0}"
   local rel_id="${2:-}"
@@ -149,17 +167,26 @@ _b_run_clean_env() {
 }
 
 _b_check_platform_and_tools() {
-  local os_name missing='' tool
+  local os_name missing='' tool pm='unknown' install_hint=''
   os_name=$(uname -s 2>/dev/null) || os_name='unknown'
   if [ "$os_name" != 'Linux' ]; then
-    _b_err "Airgosbx dev2 requires Linux (detected: ${os_name})"
+    if _b_progress_enabled; then
+      _b_err "安全保護：AirGoSBX dev2 僅用於 Linux VPS（目前系統：${os_name}），已終止。"
+    else
+      _b_err "Airgosbx dev2 requires Linux (detected: ${os_name})"
+    fi
     return 6
   fi
   if [ "$(id -u)" -ne 0 ]; then
-    _b_err "Airgosbx dev2 installation requires root privilege"
+    if _b_progress_enabled; then
+      _b_err "權限不足：部署 AirGoSBX dev2 需要 root 系統權限，請改用 sudo 或 root 執行。"
+    else
+      _b_err "Airgosbx dev2 installation requires root privilege"
+    fi
     return 6
   fi
 
+  _b_step "正在檢查主機系統與必備基礎工具..."
   # D-3: never silently install host packages; report exact missing tools and exit 6
   for tool in bash tar gzip sha256sum awk mktemp flock chmod mv cp mkdir rmdir rm stat; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -170,10 +197,33 @@ _b_check_platform_and_tools() {
     missing="${missing}${missing:+ }curl/wget"
   fi
   if [ -n "$missing" ]; then
-    _b_err "missing required host tools: ${missing}"
-    _b_err "please install them via your distro package manager before running dev2/install.sh"
+    if command -v apt-get >/dev/null 2>&1; then
+      pm='apt'; install_hint="apt-get update && apt-get install -y curl tar gzip coreutils util-linux gawk"
+    elif command -v dnf >/dev/null 2>&1; then
+      pm='dnf'; install_hint="dnf install -y curl tar gzip coreutils util-linux gawk"
+    elif command -v yum >/dev/null 2>&1; then
+      pm='yum'; install_hint="yum install -y curl tar gzip coreutils util-linux gawk"
+    elif command -v apk >/dev/null 2>&1; then
+      pm='apk'; install_hint="apk add --no-cache bash curl tar gzip coreutils util-linux"
+    elif command -v pacman >/dev/null 2>&1; then
+      pm='pacman'; install_hint="pacman -S --noconfirm curl tar gzip coreutils util-linux gawk"
+    elif command -v zypper >/dev/null 2>&1; then
+      pm='zypper'; install_hint="zypper install -y curl tar gzip coreutils util-linux gawk"
+    fi
+    if _b_progress_enabled; then
+      _b_err "缺少必備系統工具：${missing}"
+      if [ -n "$install_hint" ]; then
+        _b_err "請先透過系統套件管理器 (${pm}) 安裝後重試：${install_hint}"
+      else
+        _b_err "請先透過系統套件管理器安裝上述工具後再執行 dev2/install.sh。"
+      fi
+    else
+      _b_err "missing required host tools: ${missing}"
+      _b_err "please install them via your distro package manager before running dev2/install.sh"
+    fi
     return 6
   fi
+  _b_step_ok "主機環境與基礎工具檢查通過（Linux / $(uname -m 2>/dev/null || printf 'unknown') / root）"
   return 0
 }
 
@@ -469,6 +519,7 @@ _b_main() {
   local re_sha='^[0-9a-f]{64}$'
   local selfcheck_out
 
+  _b_print_entry_banner
   _b_check_platform_and_tools || return $?
 
   umask 077
@@ -526,7 +577,7 @@ _b_main() {
       exit
     }
   ')
-  [ -n "$ver_line" ] || ver_line='v2.0.0 (261225.15)'
+  [ -n "$ver_line" ] || ver_line='v2.0.0 (261226)'
 
   # Acquire exclusive operation lock outside removable root before writing host files
   if [ -L "$_B_LOCK_FILE" ] || [ -d "$_B_LOCK_FILE" ]; then
@@ -571,8 +622,13 @@ _b_main() {
 
   target_rel_dir="${_B_ROOT}/app/releases/${_B_RESOLVED_REL_ID}"
   if [ -d "$target_rel_dir" ] && [ ! -L "$target_rel_dir" ] && _b_verify_unpacked_bundle "$target_rel_dir" 2>/dev/null; then
-    _b_info "release ${_B_RESOLVED_REL_ID} already installed and verified"
+    if _b_progress_enabled; then
+      _b_step_note "本機已存在相同且驗真通過的發行套件：${_B_RESOLVED_REL_ID}（直接複用）"
+    else
+      _b_info "release ${_B_RESOLVED_REL_ID} already installed and verified"
+    fi
   else
+    _b_step_note "正在安裝管理程式套件至 ${_B_ROOT}/app 與快捷命令 ${_B_LAUNCHER_DST}..."
     local stage_rel_dir
     stage_rel_dir=$(mktemp -d "${_B_ROOT}/app/releases/.stage-${_B_RESOLVED_REL_ID}.XXXXXX") || return 1
     if ! chmod 0755 -- "$stage_rel_dir" \

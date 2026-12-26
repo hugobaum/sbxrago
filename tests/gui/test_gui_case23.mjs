@@ -1050,15 +1050,32 @@ async function main() {
   assert.ok(api.validateCurrent().some(i => i.severity === 'error' && i.id === 'mieruidle'));
 
   api.resetConfiguration();
+  $('operation').value = 'install';
+  $('sub').checked = true;
+  api.update();
+  assert.equal($('subauth').type, 'checkbox', 'subauth must be rendered as a toggle checkbox');
+  assert.equal($('subauthInherit').closest('[data-field]').hidden, true, 'rep inherit toggle must stay hidden on install');
+  assert.equal($('subpass').closest('[data-field]').hidden, true, 'subpass must be hidden when subauth is off');
+  assert.equal($('subcipher').closest('[data-field]').hidden, true, 'subcipher must be hidden when subauth is off');
+  $('subauth').checked = true;
+  api.update();
+  assert.equal($('subpass').closest('[data-field]').hidden, false, 'subpass must show when subauth is on');
+  assert.equal($('subcipher').closest('[data-field]').hidden, false, 'subcipher must show when subauth is on');
+
+  api.resetConfiguration();
   $('operation').value = 'rep';
   $('select-vxpt').checked = true;
   $('port-vxpt').value = '8080';
   $('cdnEnabled').checked = true;
   $('cdnym').value = 'cdn.example.com';
   $('sub').checked = true;
-  $('subauth').value = 'inherit';
+  $('subauthInherit').checked = true;
   $('subpt').value = '';
   api.update();
+  assert.equal($('subauthInherit').closest('[data-field]').hidden, false, 'rep inherit toggle must appear on rep');
+  assert.equal($('subauth').closest('[data-field]').hidden, true, 'subauth toggle hides while inheriting on rep');
+  assert.equal($('subpass').closest('[data-field]').hidden, true, 'subpass hides while inheriting on rep');
+  assert.equal($('subcipher').closest('[data-field]').hidden, true, 'subcipher hides while inheriting on rep');
   const cdnSubIssues = api.validateCurrent();
   assert.equal(cdnSubIssues.filter(i => i.severity === 'error').length, 0, 'CDN blank subpt must be non-blocking warning');
   assert.ok(cdnSubIssues.some(i => i.severity === 'warning' && i.id === 'subpt' && i.message.includes('复用历史有效 CDN HTTPS')));
@@ -1129,7 +1146,10 @@ async function main() {
   api.restoreSavedCommand();
   assert.equal(api.getState().importError, false, api.getState().importMessage);
   assert.equal($('operation').value, 'rep');
-  assert.equal($('subauth').value, 'inherit');
+  assert.equal($('subauthInherit').checked, true);
+  assert.equal($('subauth').checked, false);
+  assert.equal($('subauthInherit').closest('[data-field]').hidden, false);
+  assert.equal($('subauth').closest('[data-field]').hidden, true);
   assert.equal(api.getState().lastCommand.includes('subauth='), false, 'rep inherit must keep subauth omitted');
 
   // 6. Live bilingual switch to EN & zero CJK residue check
@@ -1188,7 +1208,7 @@ async function main() {
         $('warpEnabled').checked = true; $('warp').value = 'x4';
         $('certMode').value = 'acme'; $('acmeMethod').value = 'dns';
         $('certym').value = 'sub.example.com'; $('certwild').checked = true; $('CF_Token').value = 'cftoken1234567890';
-        $('sub').checked = true; $('subauth').value = 'y'; $('subcipher').value = 'aes-v1';
+        $('sub').checked = true; $('subauth').checked = true; $('subcipher').value = 'aes-v1';
         $('subpt').value = '28443'; $('subid').value = 'token123456789012'; $('subpass').value = 'PassSecret12345678';
         $('showlinks').value = 'n'; $('systune').value = 'net';
         api.update();
@@ -1232,7 +1252,7 @@ async function main() {
         grp.selection.add('vxpt');
         $('securl1').value = 'ss://YWVzLTEyOC1nY206cGFzcw==@198.51.100.5:8388';
         $('secuot1').value = 'on';
-        $('sub').checked = true; $('subauth').value = 'inherit'; $('subpt').value = '';
+        $('sub').checked = true; $('subauthInherit').checked = true; $('subpt').value = '';
         api.update();
       },
       cliEnv: {

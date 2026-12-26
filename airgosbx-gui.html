@@ -7,7 +7,7 @@
     dev2 契约以 contracts/cli-schema.json 与 contracts/protocols.json 为单一真源；
     v1 经典入口永久保留在 main/airgosbx.sh，dev2 引导入口固定为 dev2/install.sh，双代通道严格隔离。
     修改任一契约或参数规则时，须同步核对 PROTOCOLS、XRAY_PROFILES、FIELDS、collect、savedCommandPlan 和 validate。
-    GUI 版本：v2.0.0 (261225.15)。XHTTP_DEFAULTS_VERSION 与 BUILD.presetVersion 仅在默认参数变化时更新。
+    GUI 版本：v2.0.0 (261226)。XHTTP_DEFAULTS_VERSION 与 BUILD.presetVersion 仅在默认参数变化时更新。
     无外部资源、请求、遥测或自动持久化。
     页面只生成文本，不执行命令。选择“对照文件”时只读取用户明确选择的文件。
   -->
@@ -1301,7 +1301,7 @@
       </g>
     </svg><svg class="brand-mark-claude" viewBox="0 0 32 32" focusable="false"><path d="M16 3.5v9M16 19.5v9M3.5 16h9M19.5 16h9M7.2 7.2l6.1 6.1M18.7 18.7l6.1 6.1M24.8 7.2l-6.1 6.1M13.3 18.7l-6.1 6.1" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg><svg class="brand-mark-gemini" viewBox="0 0 32 32" focusable="false"><defs><clipPath id="gemini-star-clip"><path d="M16 2C16 10 22 16 30 16C22 16 16 22 16 30C16 22 10 16 2 16C10 16 16 10 16 2Z"/></clipPath><radialGradient id="g-spark-red" cx="15" cy="3" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#ea4335"/><stop offset="40%" stop-color="#ea4335"/><stop offset="100%" stop-color="#ea4335" stop-opacity="0"/></radialGradient><radialGradient id="g-spark-yellow" cx="3" cy="17" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#fbbc04"/><stop offset="42%" stop-color="#fbbc04"/><stop offset="100%" stop-color="#fbbc04" stop-opacity="0"/></radialGradient><radialGradient id="g-spark-green" cx="17" cy="29" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#34a853"/><stop offset="42%" stop-color="#34a853"/><stop offset="100%" stop-color="#34a853" stop-opacity="0"/></radialGradient><radialGradient id="g-spark-blue" cx="29" cy="15" r="16" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#4285f4"/><stop offset="44%" stop-color="#4285f4"/><stop offset="100%" stop-color="#4285f4" stop-opacity="0"/></radialGradient></defs><g class="gemini-star-fill" clip-path="url(#gemini-star-clip)"><rect width="32" height="32" fill="#4285f4"/><rect width="32" height="32" fill="url(#g-spark-red)"/><rect width="32" height="32" fill="url(#g-spark-yellow)"/><rect width="32" height="32" fill="url(#g-spark-green)"/><rect width="32" height="32" fill="url(#g-spark-blue)"/></g><path class="gemini-star-hc" fill="none" d="M16 2C16 10 22 16 30 16C22 16 16 22 16 30C16 22 10 16 2 16C10 16 16 10 16 2Z"/></svg></div><div><div class="eyebrow">AirGoSBX / Workbench</div><h1>配置工作台</h1><p class="meta">配置连接，生成 VPS 命令。</p></div></div>
     <div class="tools">
-      <span id="build-version" class="meta">v2.0.0 (261225.15) | 离线单文件</span>
+      <span id="build-version" class="meta">v2.0.0 (261226) | 离线单文件</span>
       <div class="ui-preferences">
         <label class="ui-preference" for="ui-style"><span>风格</span><select id="ui-style" autocomplete="off"><option value="claude" data-ui-raw>Claude</option><option value="gpt" data-ui-raw>GPT</option><option value="gemini" data-ui-raw>Gemini</option></select></label>
         <label class="ui-preference" for="ui-language"><span>语言</span><select id="ui-language" autocomplete="off"><option value="zh" data-ui-raw>简体中文</option><option value="en" data-ui-raw>English</option></select></label>
@@ -1370,7 +1370,7 @@
         <div class="reference-body">
           <p class="section-description">契约、脚本与 GUI 的维护对照</p><p class="intro">页面以 dev2 契约（cli-schema.json / protocols.json）与当前工作区实现为依据，同时兼容 v1（main/airgosbx.sh）命令对照与还原；HTML 不会自动读取磁盘或远端代码。</p>
           <div class="table-wrap"><table class="help-table"><thead><tr><th>功能位置</th><th>契约 / 命令入口</th><th>GUI 同步点</th></tr></thead><tbody><tr><td>协议及所属核心</td><td><code>protocols.json / vars</code></td><td>19 协议清单、能力标记、4 核心与 Cloudflared 自动推导</td></tr><tr><td>Xray 扩展</td><td><code>各入口的 extra / mode / fm 变量</code></td><td>41 项 XHTTP Extra、按协议默认方案、FM 组合与独立调参</td></tr><tr><td>XDRIVE 云存储</td><td><code>xdrive / xdriveservice / xdrivefolder / xdriveauthfile / xdriveclientfolder</code></td><td>后端与固定禁用系统目录校验、条件字段、专用 JSON、命令往返</td></tr><tr><td>CDN / Argo</td><td><code>cdnym / argo / agn / agk</code></td><td>接入条件、端口、隧道绑定与 CDN subpt 历史复用说明</td></tr><tr><td>出站</td><td><code>warp / secpN / securlN / secuotN</code></td><td>B1–B16 的目标、独立范围及 WARP 出站互斥；兼容旧版单 B</td></tr><tr><td>订阅与策略</td><td><code>sub / subauth / subpt / subid / subpass / subcipher / showlinks / systune</code></td><td>三态 subauth（rep 支持沿用省略）、v2.0.0 支持套件（plain-v1 / aes-v1）、延后项导入保留提示</td></tr><tr><td>双代入口与契约</td><td><code>dev2/install.sh | main/airgosbx.sh | schema --json</code></td><td>双代网址隔离、不静默回退 v1、cli-schema.json 与 v1 脚本对照</td></tr><tr><td>生命周期与运维</td><td><code>install / rep / cert / list / export / check / doctor / tune / tx / upacme / clear-deploy / del</code></td><td>全量操作与子参数、同来源同 SNI 证书维护、双范围卸载边界</td></tr></tbody></table></div>
-          <p class="note">覆盖范围：dev2（v2.0.0）全部 19 协议、4 核心、独立系统调优、诊断修复、导出与双范围卸载，并保留对 v1 入口（main/airgosbx.sh）的隔离识别。XDNS / XICMP 使用 Xray ≥26.7.28 的专用配置；XDRIVE 要求两端核心包含 2026-09-19 合并的官方实现，v26.9.9 不支持。首版延后项（subcipher=aead-v2、跨来源换证 --switch-source、换 SNI --allow-sni-change）本页不会生成；导入旧命令包含这些项时原样保留文本并提示，不静默降级或丢弃。</p><p class="note">对照功能在本地读取你明确选择的 cli-schema.json（或 VPS 执行 agsbx schema --json 导出的 JSON）或 v1 airgosbx.sh，不执行、不上传。选入 dev2/install.sh 时会提示改选契约 JSON。</p><div class="tools" style="margin-top:14px"><label class="file-label">选择 cli-schema.json 或 airgosbx.sh 对照<input id="source-file" class="visually-hidden" type="file" accept=".json,.sh,application/json,text/plain"></label><button id="clear-compare" type="button" class="text-button">清除对照</button></div><p id="sync-result" class="sync-result" role="status">GUI 版本：v2.0.0 (261225.15)；契约版本：2.0.0；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。</p>
+          <p class="note">覆盖范围：dev2（v2.0.0）全部 19 协议、4 核心、独立系统调优、诊断修复、导出与双范围卸载，并保留对 v1 入口（main/airgosbx.sh）的隔离识别。XDNS / XICMP 使用 Xray ≥26.7.28 的专用配置；XDRIVE 要求两端核心包含 2026-09-19 合并的官方实现，v26.9.9 不支持。首版延后项（subcipher=aead-v2、跨来源换证 --switch-source、换 SNI --allow-sni-change）本页不会生成；导入旧命令包含这些项时原样保留文本并提示，不静默降级或丢弃。</p><p class="note">对照功能在本地读取你明确选择的 cli-schema.json（或 VPS 执行 agsbx schema --json 导出的 JSON）或 v1 airgosbx.sh，不执行、不上传。选入 dev2/install.sh 时会提示改选契约 JSON。</p><div class="tools" style="margin-top:14px"><label class="file-label">选择 cli-schema.json 或 airgosbx.sh 对照<input id="source-file" class="visually-hidden" type="file" accept=".json,.sh,application/json,text/plain"></label><button id="clear-compare" type="button" class="text-button">清除对照</button></div><p id="sync-result" class="sync-result" role="status">GUI 版本：v2.0.0 (261226)；契约版本：2.0.0；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。</p>
         </div>
       </details>
     </main>
@@ -1411,7 +1411,7 @@
 /* 配置清单集中在这里，避免表单、架构图与命令生成各自维护一套名称。 */
 'use strict';
 const BUILD = {
-  version:'v2.0.0 (261225.15)',
+  version:'v2.0.0 (261226)',
   semver:'2.0.0',
   contractVersion:'2.0.0',
   presetVersion:'V26.09.08.1',
@@ -1789,8 +1789,9 @@ const FIELDS = {
   sslcom_eab_hmac:{label:'SSL.com EAB HMAC',type:'password',help:'从 SSL.com 同一凭据页面复制 HMAC Key，与上方 Account/ACME Key 配对；首次注册还需填写邮箱。脚本不会自动领取 SSL.com EAB，Caddy 默认备用也不包含 SSL.com。'},
   certdns:{label:'旧证书变量兼容',options:[['','不额外设置'],['cf','certdns=cf']],help:'仅用于对照旧命令，选择 DNS-01 时不必重复设置。'},
   sub:{label:'启用 HTTPS 订阅',type:'checkbox',help:'必须使用 CA 证书。提供“Clash 订阅地址”（YAML 客户端）、“聚合订阅地址”（TXT 客户端）和“网页查看”（TXT 浏览器复制）三个入口。可另行开启密码保护。'},
-  subauth:{label:'订阅密码保护模式',options:[['n','关闭密码保护（subauth=n）'],['y','开启密码保护（subauth=y）'],['inherit','沿用已有保护模式（仅 rep，省略 subauth）']],value:'n',help:'关闭时，YAML 与 TXT 地址可直接订阅，网页直接显示 TXT 内容。开启后，客户端须用密码解密订阅；网页输入同一密码解锁。rep 时可选“沿用已有保护模式”省略 subauth，由 VPS 持锁读取既有保护状态。'},
-  subcipher:{label:'订阅加密套件',options:[['','自动（按保护模式决定 plain-v1 / aes-v1）'],['plain-v1','plain-v1（明文订阅）'],['aes-v1','aes-v1（AES-CBC 内容加密）']],value:'',help:'v2.0.0 支持 plain-v1 与 aes-v1；subauth=n 时不能同时传非空 subcipher。subcipher=aead-v2 延后至后续版本，界面不会生成。'},
+  subauthInherit:{label:'沿用已有保护模式（仅 rep，省略 subauth）',type:'checkbox',value:false,help:'开启后省略 subauth，由 VPS 持锁读取既有保护状态，不覆写原开关；关闭后按下方开关显式传入 subauth=y 或 subauth=n。'},
+  subauth:{label:'开启订阅密码保护',type:'checkbox',value:false,help:'关闭时，YAML 与 TXT 地址可直接订阅，网页查看入口直接显示 TXT 内容并可一键复制、下载。开启后，客户端须用密码解密订阅；网页先加载 HTTPS 页面，输入同一密码解锁后显示 TXT 内容，无需用户名。'},
+  subcipher:{label:'订阅加密套件',options:[['','自动（默认 aes-v1）'],['plain-v1','plain-v1（明文订阅）'],['aes-v1','aes-v1（AES-128-CBC 内容加密）']],value:'',help:'开启密码保护时 v2.0.0 使用 aes-v1（AES-128-CBC + EVP_BytesToKey MD5）；subcipher=aead-v2 延后至后续版本，界面不会生成。'},
   subpt:{label:'订阅 HTTPS 端口',placeholder:'无 CDN 留空随机；CDN 留空复用历史或自动选端口',help:'启用 CDN 时填写 443、2053、2083、2087、2096 或 8443；留空时 rep 优先复用历史有效 CDN HTTPS 端口，否则自动分配受支持端口，并避开其他 TCP 入口。'},
   subid:{label:'订阅路径 Token',type:'password',placeholder:'留空生成独立随机路径 Token',help:'这是链接路径，不是密码。使用 16–128 位字母、数字、下划线或短横线；换 Token 后旧地址失效。'},
   subpass:{label:'订阅密码',type:'password',maxLength:128,placeholder:'开启保护后，留空由 VPS 独立随机生成',help:'开启密码保护时可填 16–128 位字母、数字或 . _ ~ -，不能与路径 Token 相同。留空时每次安装或 rep 都由 VPS 生成新密码，不复用其他协议密码。'},
@@ -1824,7 +1825,7 @@ for(let id=1;id<=SECONDARY_LIMIT;id++){
 const PRIVATE_KEYS = new Set(['agk','uuid','naivepass','mierupass','securl','CF_Token','CF_Key','zerossl_eab_kid','zerossl_eab_hmac','sslcom_eab_kid','sslcom_eab_hmac','obfs_pass','subid','subpass','fmpass','fmheader',...SECONDARY_KEYS.filter(key=>key.startsWith('securl'))]);
 PRIVATE_KEYS.add('xheaders64');
 for(const profile of Object.values(XRAY_PROFILES))for(const base of profile.keys)if(['fmpass','fmheader','xheaders64'].includes(base))PRIVATE_KEYS.add(profile.prefix+'_'+base);
-const UI_ONLY = new Set(['operation','scriptSource','scriptChannel','scriptPath','scriptURL','target','version','certAction','listMode','listFormat','listRedact','exportFormat','exportOut','exportIncludeStorageSecrets','checkMode','doctorMode','tuneAction','tuneScope','txAction','cdnEnabled','argoEnabled','argoKind','warpEnabled','secondaryEnabled','certMode','acmeMethod']);
+const UI_ONLY = new Set(['operation','scriptSource','scriptChannel','scriptPath','scriptURL','target','version','certAction','listMode','listFormat','listRedact','exportFormat','exportOut','exportIncludeStorageSecrets','checkMode','doctorMode','tuneAction','tuneScope','txAction','cdnEnabled','argoEnabled','argoKind','warpEnabled','secondaryEnabled','certMode','acmeMethod','subauthInherit']);
 let filter='all', secondaryGroups=[], lastCommand='', sourceNames=null, sourceSchema=null, compareRevision=0, filterSnapshot=null, previousFilter='';
 let commandMode='generate',commandDraft='',importMessage='',importError=false,generatedPreview='',commandErrorCount=0,commandHasSecrets=false,sourcePreset='';
 const $=id=>document.getElementById(id);
@@ -2338,8 +2339,7 @@ function initialize(){
   const certOperationLink=node('a','note','当前操作保留证书，查看维护入口');certOperationLink.id='cert-operation-link';certOperationLink.href='#operation';certOperationLink.dataset.issueTarget='operation';certOperationLink.hidden=true;
   $('certMode').closest('[data-field]').append(certOperationLink);
   mount('certificate-specific',['acmeMethod','acmeca','certym','certip','certwild','certcrt','certkey','CF_Token','acmem','zerossl_eab_kid','zerossl_eab_hmac','sslcom_eab_kid','sslcom_eab_hmac']);
-  mount('subscription-fields',['sub']);mount('subscription-specific',['subpt','subid','subauth','subcipher','subpass']);
-  $('subpass').closest('[data-field]').classList.add('wide');
+  mount('subscription-fields',['sub']);mount('subscription-specific',['subpt','subid','subauthInherit','subauth','subpass','subcipher']);
   const subscriptionNotes=node('details','wide');subscriptionNotes.append(node('summary','','订阅密码与客户端说明'));
   subscriptionNotes.append(node('p','note','订阅输出三个入口：“Clash 订阅地址”用于客户端获取 YAML；“聚合订阅地址”用于客户端获取 TXT；“网页查看”用于浏览器显示 TXT，一键复制或下载协议链接。三者共用密码保护开关，默认关闭；关闭时仅凭完整地址即可访问，TXT 网页不显示密码框。开启后，客户端用单独填写的密码解密订阅，无需 HTTP Basic 用户名；TXT 网页先加载 HTTPS 页面，再输入同一密码解锁并显示内容。密码不写入 URL，也不在页面中自动保存。'));
   subscriptionNotes.append(node('p','note','密码保护按 ClashMi 的订阅内容加密格式适配，响应标记 subscription-encryption: true，内容为 Base64 编码的 IV 与 AES-CBC 密文。用户已反馈当前 Shadowrocket 成功读取加密 YAML 订阅；此结果不涵盖其他版本或加密 TXT。其他客户端或版本须支持此格式，不能仅因有密码输入框就认定可用，也不代表普通 Clash Verge 订阅已支持。不支持时可关闭保护，或另行使用兼容的客户端配置。密码留空时，每次安装或 rep 都由 VPS 独立生成新的 64 位十六进制随机密码，不复用旧订阅或其他协议密码。部署后与地址一起输出，可用 agsbx list 查看；rep 后请更新客户端密码。手填密码会写入完整部署命令，默认预览隐藏；页面不自动保存。请分别保存链接与密码。'));
@@ -2505,6 +2505,10 @@ function plannedEgress(p,protocols){
   return match[1]?'WARP IPv'+match[1]+' 出站 / 其余直连':'WARP 出站';
 }
 function setFieldVisibility(key,visible){$(key).closest('[data-field]').hidden=!visible;}
+function effectiveSubAuthMode(){
+  if(value('operation')==='rep'&&!isV1Generation()&&value('subauthInherit'))return 'inherit';
+  return value('subauth')?'y':'n';
+}
 function effectiveCertMode(cert,method){return cert==='acme'?method:cert;}
 function zeroSSLEabApplicable(operation,cert,sub){
   return ['install','rep'].includes(operation)&&(operation!=='rep'||sub)&&(['http','dns','interactive'].includes(cert)||cert==='auto'&&sub);
@@ -2573,19 +2577,24 @@ function updateVisibility(deploy,protocols){
     setFieldVisibility(uotKey,showUot);$(uotKey).disabled=!showUot;
     $(urlKey).closest('[data-field]').classList.toggle('wide',!showUot);
   }
-  const subOn=Boolean(value('sub')),subAuthMode=value('subauth');
+  const subOn=Boolean(value('sub')),canSubInherit=op==='rep'&&!v1;
+  const subInherit=canSubInherit&&Boolean(value('subauthInherit'));
+  const subAuthOn=!subInherit&&Boolean(value('subauth'));
   $('subscription-specific').hidden=!subOn;
-  $('subauth').disabled=!subOn;
-  for(const option of $('subauth').options){
-    if(option.value==='inherit')option.disabled=op!=='rep'||v1;
-  }
-  $('subcipher').disabled=!subOn||subAuthMode==='n'||v1;
+  setFieldVisibility('subauthInherit',subOn&&canSubInherit);
+  $('subauthInherit').disabled=!subOn||!canSubInherit;
+  setFieldVisibility('subauth',subOn&&!subInherit);
+  $('subauth').disabled=!subOn||subInherit;
+  const showSubPass=subOn&&subAuthOn,showSubCipher=showSubPass&&!v1;
+  setFieldVisibility('subpass',showSubPass);
+  $('subpass').disabled=!showSubPass;
+  $('subpass').closest('[data-field]').classList.toggle('wide',!showSubCipher);
+  setFieldVisibility('subcipher',showSubCipher);
+  $('subcipher').disabled=!showSubCipher;
   for(const option of $('subcipher').options){
-    if(option.value==='plain-v1')option.disabled=subAuthMode==='y'||subAuthMode==='n';
-    if(option.value==='aes-v1')option.disabled=subAuthMode==='n';
+    if(option.value==='plain-v1'){option.disabled=true;option.hidden=true;}
+    if(option.value==='aes-v1')option.disabled=!showSubCipher;
   }
-  $('subpass').disabled=!subOn||subAuthMode==='n';
-  text('help-subpass',subOn&&subAuthMode!=='n'?FIELDS.subpass.help:'密码保护已关闭，此项不写入生成命令，也不会在 VPS 生成订阅密码。'+(value('subpass')?' 已填密码仅保留在当前表单；重新开启保护后可编辑并使用。':''));
   for(const key of ['showlinks','systune']){
     setFieldVisibility(key,!v1);
     $(key).disabled=v1;
@@ -2720,10 +2729,10 @@ function collect(deploy,protocols){
       if(value('systune')&&value('systune')!=='off')add('systune',value('systune'));
     }
     if(value('sub')){
-      const subAuthMode=value('subauth');
+      const subAuthMode=effectiveSubAuthMode();
       add('sub','y');add('subpt',value('subpt').trim());add('subid',value('subid'));
       if(subAuthMode==='y'||subAuthMode==='n')add('subauth',subAuthMode);
-      if(subAuthMode!=='n'){
+      if(subAuthMode==='y'){
         if(!v1&&value('subcipher'))add('subcipher',value('subcipher'));
         add('subpass',value('subpass'));
       }
@@ -3045,8 +3054,8 @@ function savedCommandPlan(parsed){
     if(spec.type==='extra'){fields[key]=bool(raw,key)?'y':'n';continue;}
     if(spec.type==='headers'){fields[key]=headersFromBase64(raw);const problem=headersProblem(fields[key]);if(problem)throw new Error(problem);continue;}
     if(key==='subauth'){
-      if(['y','yes','1'].includes(raw))fields.subauth='y';
-      else if(['n','no','0'].includes(raw))fields.subauth='n';
+      if(['y','yes','1'].includes(raw))fields.subauth=true;
+      else if(['n','no','0'].includes(raw))fields.subauth=false;
       else throw new Error('subauth 只接受小写 y / yes / 1 或 n / no / 0，不能留空。');
       continue;
     }
@@ -3114,18 +3123,20 @@ function savedCommandPlan(parsed){
   fields.warpEnabled=pairs.has('warp');
   fields.secondaryEnabled=SECONDARY_KEYS.some(key=>pairs.has(key));
   fields.sub=fields.sub||pairs.has('subpt')||pairs.has('subid')||pairs.has('subauth')||Boolean(pairs.get('subpass'))||Boolean(pairs.get('subcipher'));
+  fields.subauthInherit=false;
   if(!pairs.has('subauth')){
-    if(pairs.get('subpass'))fields.subauth='y';
-    else if(fields.operation==='rep'&&fields.sub&&parsed.generation!=='v1')fields.subauth='inherit';
-    else fields.subauth='n';
+    if(pairs.get('subpass')||pairs.get('subcipher')==='aes-v1')fields.subauth=true;
+    else if(fields.operation==='rep'&&fields.sub&&parsed.generation!=='v1'){fields.subauth=false;fields.subauthInherit=true;}
+    else fields.subauth=false;
   }
-  if(fields.subauth==='n'&&pairs.get('subpass'))throw new Error('subauth=n 不能同时提供非空 subpass；请开启密码保护或移除密码，未还原。');
-  if(fields.subauth==='y'&&fields.subcipher==='plain-v1')throw new Error('subauth=y 不能与 subcipher=plain-v1 并用；未还原。');
-  if(fields.operation==='rep'&&fields.sub&&!pairs.has('subauth')&&!pairs.get('subpass')){
+  if(!fields.subauth&&!fields.subauthInherit&&pairs.get('subpass'))throw new Error('subauth=n 不能同时提供非空 subpass；请开启密码保护或移除密码，未还原。');
+  if(fields.subauth&&fields.subcipher==='plain-v1')throw new Error('subauth=y 不能与 subcipher=plain-v1 并用；未还原。');
+  if(fields.operation==='rep'&&fields.sub&&!pairs.has('subauth')&&!pairs.get('subpass')&&pairs.get('subcipher')!=='aes-v1'){
     if(parsed.generation==='v1')throw new Error('这条 v1 rep 命令会沿用 VPS 已有的密码保护模式，GUI 无法读取该模式。请在原命令中明确补充 subauth=y 或 subauth=n 后再还原，避免无意关闭已有保护。');
     notes.push('rep 命令省略了 subauth，已按 dev2 三态规则还原为“沿用已有保护模式”，重新生成时保留省略，不擅填 subauth=n。');
-  }else if(!pairs.has('subauth')&&fields.subauth==='y')notes.push('旧命令的非空 subpass 已还原为开启订阅密码保护；重新生成时显式传入 subauth=y。');
-  else if(fields.sub&&!pairs.has('subauth'))notes.push('命令未指定 subauth 或非空 subpass，已还原为关闭密码保护；重新生成时显式传入 subauth=n。');
+  }else if(!pairs.has('subauth')&&fields.subauth){
+    notes.push(pairs.get('subpass')?'旧命令的非空 subpass 已还原为开启订阅密码保护；重新生成时显式传入 subauth=y。':'命令指定了 subcipher=aes-v1，已还原为开启订阅密码保护；重新生成时显式传入 subauth=y。');
+  }else if(fields.sub&&!pairs.has('subauth'))notes.push('命令未指定 subauth 或非空 subpass，已还原为关闭密码保护；重新生成时显式传入 subauth=n。');
   if(pairs.has('cert')){
     const c=pairs.get('cert');
     if(!['auto','http','alpn','dns','ip','external','interactive'].includes(c))throw new Error('无法还原此 cert 模式：'+c+'。');
@@ -3962,9 +3973,7 @@ function validate(deploy,protocols,pairs){
   if(op==='rep'&&!value('sub')&&value('certMode')!=='auto')warn('未开启订阅的 rep 保留证书，不会传入此表单的证书申请参数。','operation');
   if(!['keep','restore'].includes(value('ipv')))warn('ipv 会修改 VPS 系统网络策略；所需平台条件由脚本在 VPS 检查。','ipv');
   if(value('sub')){
-    const subAuthMode=value('subauth');
-    if(op!=='rep'&&subAuthMode==='inherit')error('仅 rep 操作支持省略 subauth 沿用已有保护模式；install 请明确选择开启或关闭。','subauth');
-    if(subAuthMode==='n'&&value('subcipher'))error('subauth=n 不能与非空 subcipher 共存。','subcipher');
+    const subAuthMode=effectiveSubAuthMode();
     if(subAuthMode==='y'&&value('subcipher')==='plain-v1')error('subauth=y 不能与 subcipher=plain-v1 共存。','subcipher');
     const subPortRaw=value('subpt').trim();
     if(subPortRaw){
@@ -3979,9 +3988,10 @@ function validate(deploy,protocols,pairs){
       warn('启用 CDN 且留空 subpt 时，rep 会优先复用历史有效 CDN HTTPS 订阅端口，否则由脚本从 Cloudflare HTTPS 端口（2087、2053、2083、2096、8443、443）自动选择；如需固定端口请显式填写。','subpt');
     }
     if(value('subid')&&!/^[A-Za-z0-9_-]{16,128}$/.test(value('subid')))error('订阅 Token 使用 16 至 128 位字母、数字、下划线或短横线。','subid');
-    if(subAuthMode!=='n'&&value('subpass')&&!/^[A-Za-z0-9._~-]{16,128}$/.test(value('subpass')))error('订阅密码使用 16 至 128 位字母、数字、点、下划线、波浪线或短横线，不含空格。','subpass');
-    if(subAuthMode!=='n'&&value('subpass')&&value('subid')&&value('subpass')===value('subid'))error('订阅密码必须与路径 Token 不同。','subpass');
+    if(subAuthMode==='y'&&value('subpass')&&!/^[A-Za-z0-9._~-]{16,128}$/.test(value('subpass')))error('订阅密码使用 16 至 128 位字母、数字、点、下划线、波浪线或短横线，不含空格。','subpass');
+    if(subAuthMode==='y'&&value('subpass')&&value('subid')&&value('subpass')===value('subid'))error('订阅密码必须与路径 Token 不同。','subpass');
     if(subAuthMode==='n'&&value('subpass'))warn('密码保护已关闭，已填密码仅保留在当前表单，不写入本次命令；持有订阅 URL 即可访问。','subauth');
+    if(subAuthMode==='inherit'&&value('subpass'))warn('已开启沿用已有保护模式，已填密码仅保留在当前表单，不写入本次命令。','subauthInherit');
   }
   const certRaw=value('certMode'),cert=effectiveCertMode(certRaw,value('acmeMethod'));
   const acmeCA=certRaw==='acme'?value('acmeca'):'auto';
@@ -4129,10 +4139,10 @@ function onFormEdit(event){
       const selected=$('select-'+value('argo'));selected.checked=true;selected.closest('.core-group').open=true;
     }else $('select-xvargopt').checked=false;
   }
-  if(target.id==='operation'&&value('operation')!=='rep'&&value('subauth')==='inherit')$('subauth').value='n';
+  if(['operation','scriptSource','scriptChannel','scriptPath'].includes(target.id)&&(value('operation')!=='rep'||isV1Generation()))$('subauthInherit').checked=false;
   if(target.id==='subauth'){
-    if(value('subauth')==='n')$('subcipher').value='';
-    else if(value('subauth')==='y'&&value('subcipher')==='plain-v1')$('subcipher').value='';
+    if(!value('subauth'))$('subcipher').value='';
+    else if(value('subcipher')==='plain-v1')$('subcipher').value='';
   }
   if(target.dataset.protocol==='xvcdnpt'&&target.checked)$('cdnEnabled').checked=true;
   if(['xhmode','vxmode','xvcdnmode'].includes(target.id))target.dataset.edited='true';
@@ -4230,7 +4240,7 @@ const UI_EN_TEXT=Object.freeze({
   "Airgosbx - 本地配置工作台": "Airgosbx - Local Configuration Workbench",
   "配置工作台": "Configuration Workbench",
   "配置连接，生成 VPS 命令。": "Configure connections and generate VPS commands.",
-  "v2.0.0 (261225.15) | 离线单文件": "v2.0.0 (261225.15) | Offline, single file",
+  "v2.0.0 (261226) | 离线单文件": "v2.0.0 (261226) | Offline, single file",
   "重置表单": "Reset form",
   "此页面需要浏览器 JavaScript 才能生成命令。所有逻辑都在当前 HTML 内，不加载外部资源。": "This page requires browser JavaScript to generate commands. All logic is contained in this HTML file; no external resources are loaded.",
   "连接概览": "Connection overview",
@@ -5409,7 +5419,7 @@ const UI_EN_TEXT=Object.freeze({
   "覆盖范围：dev2（v2.0.0）全部 19 协议、4 核心、独立系统调优、诊断修复、导出与双范围卸载，并保留对 v1 入口（main/airgosbx.sh）的隔离识别。XDNS / XICMP 使用 Xray ≥26.7.28 的专用配置；XDRIVE 要求两端核心包含 2026-09-19 合并的官方实现，v26.9.9 不支持。首版延后项（subcipher=aead-v2、跨来源换证 --switch-source、换 SNI --allow-sni-change）本页不会生成；导入旧命令包含这些项时原样保留文本并提示，不静默降级或丢弃。": "Coverage: all 19 dev2 (v2.0.0) protocols, 4 cores, standalone system tuning, diagnostics & repair, client export, and dual-scope uninstall, plus isolated recognition of the v1 entry point (main/airgosbx.sh). XDNS / XICMP use dedicated configurations for Xray ≥26.7.28; XDRIVE requires both cores to include the official implementation merged on 2026-09-19 (v26.9.9 is not supported). Post-v2.0.0 deferred items (subcipher=aead-v2, cross-source --switch-source, SNI change --allow-sni-change) are never generated by this page; when imported in saved commands, the original text is preserved verbatim with an explicit notice, without silent downgrade or drop.",
   "对照功能在本地读取你明确选择的 cli-schema.json（或 VPS 执行 agsbx schema --json 导出的 JSON）或 v1 airgosbx.sh，不执行、不上传。选入 dev2/install.sh 时会提示改选契约 JSON。": "Comparison reads only the local cli-schema.json (or JSON exported by agsbx schema --json on the VPS) or v1 airgosbx.sh file you explicitly choose, without executing or uploading it. Selecting dev2/install.sh prompts you to pick the contract JSON instead.",
   "选择 cli-schema.json 或 airgosbx.sh 对照": "Select cli-schema.json or airgosbx.sh to compare",
-  "GUI 版本：v2.0.0 (261225.15)；契约版本：2.0.0；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。": "GUI version: v2.0.0 (261225.15); contract version: 2.0.0; XHTTP default parameter version: V26.09.08.1. No other files have been read.",
+  "GUI 版本：v2.0.0 (261226)；契约版本：2.0.0；XHTTP 默认参数版本：V26.09.08.1。尚未读取其他文件。": "GUI version: v2.0.0 (261226); contract version: 2.0.0; XHTTP default parameter version: V26.09.08.1. No other files have been read.",
   "配套配置工作台 | airgosbx-gui.html | 对齐 Airgosbx dev2 契约（cli-schema.json / protocols.json）并隔离兼容 v1（main/airgosbx.sh）。页面仅生成、还原与复制命令文本。": "Companion configuration workbench | airgosbx-gui.html | Aligned with Airgosbx dev2 contracts (cli-schema.json / protocols.json) with isolated v1 (main/airgosbx.sh) compatibility. This page only generates, restores, and copies command text.",
   "契约基线：v2.0.0（contract 2.0.0）；Xray v26.3.27；XDNS/XICMP：v26.7.28；XDRIVE：须包含 2026-09-19 合并的官方实现，v26.9.9 不支持": "Contract baseline: v2.0.0 (contract 2.0.0); Xray v26.3.27; XDNS/XICMP: v26.7.28; XDRIVE: must include the official implementation merged on 2026-09-19; v26.9.9 is not supported",
   "安装 / 创建节点（install）": "Install / create nodes (install)",
@@ -5500,12 +5510,18 @@ const UI_EN_TEXT=Object.freeze({
   "关闭密码保护（subauth=n）": "Disable password protection (subauth=n)",
   "开启密码保护（subauth=y）": "Enable password protection (subauth=y)",
   "沿用已有保护模式（仅 rep，省略 subauth）": "Inherit existing protection mode (rep only, omit subauth)",
+  "开启后省略 subauth，由 VPS 持锁读取既有保护状态，不覆写原开关；关闭后按下方开关显式传入 subauth=y 或 subauth=n。": "When on, omits subauth so the VPS reads existing protection state under lock without overwriting the current toggle; when off, explicitly passes subauth=y or subauth=n using the toggle below.",
   "关闭时，YAML 与 TXT 地址可直接订阅，网页直接显示 TXT 内容。开启后，客户端须用密码解密订阅；网页输入同一密码解锁。rep 时可选“沿用已有保护模式”省略 subauth，由 VPS 持锁读取既有保护状态。": "When off, YAML and TXT URLs can be subscribed directly and the web page displays TXT directly. When on, clients decrypt subscriptions with the password and the web page requires the same password to unlock. On rep, choosing “Inherit existing protection mode” omits subauth so the VPS reads existing protection state under lock.",
   "订阅加密套件": "Subscription cipher suite",
+  "自动（默认 aes-v1）": "Auto (default aes-v1)",
   "自动（按保护模式决定 plain-v1 / aes-v1）": "Auto (selects plain-v1 / aes-v1 by protection mode)",
   "plain-v1（明文订阅）": "plain-v1 (plaintext subscription)",
+  "aes-v1（AES-128-CBC 内容加密）": "aes-v1 (AES-128-CBC content encryption)",
   "aes-v1（AES-CBC 内容加密）": "aes-v1 (AES-CBC content encryption)",
+  "开启密码保护时 v2.0.0 使用 aes-v1（AES-128-CBC + EVP_BytesToKey MD5）；subcipher=aead-v2 延后至后续版本，界面不会生成。": "With password protection enabled, v2.0.0 uses aes-v1 (AES-128-CBC + EVP_BytesToKey MD5). subcipher=aead-v2 is deferred to a later release and never generated here.",
   "v2.0.0 支持 plain-v1 与 aes-v1；subauth=n 时不能同时传非空 subcipher。subcipher=aead-v2 延后至后续版本，界面不会生成。": "v2.0.0 supports plain-v1 and aes-v1. subauth=n cannot be combined with a nonempty subcipher. subcipher=aead-v2 is deferred to a later release and never generated here.",
+  "命令指定了 subcipher=aes-v1，已还原为开启订阅密码保护；重新生成时显式传入 subauth=y。": "The command specifies subcipher=aes-v1 and has been restored with subscription password protection enabled; regenerated commands explicitly pass subauth=y.",
+  "已开启沿用已有保护模式，已填密码仅保留在当前表单，不写入本次命令。": "Inherit existing protection mode is enabled; the entered password is kept in this form only and omitted from the generated command.",
   "无 CDN 留空随机；CDN 留空复用历史或自动选端口": "Blank for random without CDN; with CDN, reuses historical port or auto-selects",
   "启用 CDN 时填写 443、2053、2083、2087、2096 或 8443；留空时 rep 优先复用历史有效 CDN HTTPS 端口，否则自动分配受支持端口，并避开其他 TCP 入口。": "With CDN enabled, enter 443, 2053, 2083, 2087, 2096, or 8443. When left blank, rep prefers reusing a valid historical CDN HTTPS port; otherwise a supported port is auto-selected while avoiding other TCP inbounds.",
   "留空采用当前通道默认来源": "Leave blank to use the active channel's default source",

@@ -209,7 +209,7 @@ agsbx_install_json_write() {
   _agsbx_json_escape_into "${AGSBX_INSTALL_FORMAT:-AIRGOSBX_INSTALL_V2}" e_fmt || return 1
   _agsbx_json_escape_into "${AGSBX_CONTRACT_VERSION:-2.0.0}" e_cver || return 1
   _agsbx_json_escape_into "${AGSBX_IMPLEMENTATION:-dev2-shell}" e_impl || return 1
-  _agsbx_json_escape_into "${AGSBX_VERSION:-v2.0.0 (261225.15)}" e_aver || return 1
+  _agsbx_json_escape_into "${AGSBX_VERSION:-v2.0.0 (261226)}" e_aver || return 1
   _agsbx_json_escape_into "${AGSBX_ROOT:?}" e_root || return 1
   _agsbx_json_escape_into "$created_at" e_cat || return 1
   _agsbx_json_escape_into "$now_utc" e_uat || return 1
@@ -1490,7 +1490,9 @@ agsbx_tx_abort() {
   fi
 
   # Cutover already started: execute complete reverse rollback
-  agsbx_log_warn "rolling back transaction ${tx_id} (${reason})..."
+  agsbx_log_warn_dual \
+    "切換階段發生異常（${reason}），正在反向回滾交易 ${tx_id} 以恢復原狀..." \
+    "rolling back transaction ${tx_id} (${reason})..."
   _agsbx_tx_rollback_dir "$tx_id" "$tx_dir" || rb_rc=$?
   agsbx_lock_clear_operation || true
   agsbx_tx_clear_signal_traps
@@ -1498,6 +1500,7 @@ agsbx_tx_abort() {
 
   if [ "$rb_rc" -eq 0 ]; then
     _agsbx_tx_finish_rollback "$tx_dir" "$operation" || return 5
+    agsbx_ui_step_ok "交易 ${tx_id} 已完整回滾，主機已恢復至操作前狀態"
     if [ "$sig_rc" -ne 0 ]; then
       return "$sig_rc"
     fi
@@ -1625,6 +1628,7 @@ agsbx_tx_recover_all() {
     fi
   fi
 
+  agsbx_ui_step '正在掃描並恢復未結部署交易...'
   leftovers=$(agsbx_tx_scan_leftovers) || tx_rc=$?
   if [ "$tx_rc" -eq 0 ]; then
     if declare -F agsbx_sub_is_pending >/dev/null 2>&1 && agsbx_sub_is_pending; then
@@ -1632,7 +1636,9 @@ agsbx_tx_recover_all() {
       agsbx_log_err "orphan subscription pending record; inspect transaction and authorization evidence before reopening"
       return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
     fi
-    agsbx_log_info "no leftover transactions to recover"
+    agsbx_log_info_dual \
+      '未發現未結部署交易，主機交易狀態潔淨。' \
+      'no leftover transactions to recover'
     return 0
   fi
 
@@ -1728,12 +1734,16 @@ agsbx_tx_recover_all() {
       continue
     fi
 
-    agsbx_log_warn "recovering uncommitted transaction ${base} via reverse WAL rollback..."
+    agsbx_log_warn_dual \
+      "正在對未提交交易 ${base} 執行反向 WAL 回滾..." \
+      "recovering uncommitted transaction ${base} via reverse WAL rollback..."
     rb_rc=0
     _agsbx_tx_rollback_dir "$base" "$tx_dir" || rb_rc=$?
     if [ "$rb_rc" -eq 0 ]; then
       _agsbx_tx_finish_rollback "$tx_dir" "$man_op" || { overall_rc=5; continue; }
-      agsbx_log_ok "transaction ${base} rolled back completely and cleaned up"
+      agsbx_log_ok_dual \
+        "未結交易 ${base} 已完整回滾並清理完成" \
+        "transaction ${base} rolled back completely and cleaned up"
     else
       overall_rc="${AGSBX_EXIT_TX_ROLLBACK_PARTIAL:-5}"
     fi

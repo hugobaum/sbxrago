@@ -6,7 +6,7 @@
 _AGSBX_MOD_CLI_ROUTER_LOADED=1
 
 _agsbx_cli_print_spec_issues() {
-  local line code field msg
+  local line code field msg has_proto_err=0
   if [ -n "${AGSBX_SPEC_ERRORS:-}" ]; then
     while IFS= read -r line; do
       [ -n "$line" ] || continue
@@ -14,10 +14,14 @@ _agsbx_cli_print_spec_issues() {
       line="${line#*|}"
       field="${line%%|*}"
       msg="${line#*|}"
+      [ "$field" != 'protocols' ] || has_proto_err=1
       agsbx_log_err "[${field}] ${msg} (exit ${code})"
     done <<EOF_SPEC_ERRS
 $AGSBX_SPEC_ERRORS
 EOF_SPEC_ERRS
+    if [ "$has_proto_err" -eq 1 ]; then
+      agsbx_ui_step_note '提示：部署／重建至少須啟用一個協議，例如 vlpt=443 agsbx install；或直接執行 agsbx 進入互動選單，執行 agsbx vars 查看全部協議變數。'
+    fi
   fi
   if [ -n "${AGSBX_SPEC_WARNINGS:-}" ]; then
     while IFS= read -r line; do
@@ -132,7 +136,7 @@ _agsbx_cli_has_existing_ca_cert() {
 
 _agsbx_cli_interactive_cert_wizard() {
   local sub_required="${1:-no}"
-  local choice='' dom='' ca_in='' em_in='' wild_in='' cf_tok='' cf_key='' cf_em=''
+  local choice='' dom='' ca_in='' em_in='' wild_in='' cf_tok='' cf_key='' cf_em='' cf_acc='' cf_zone=''
   local eab_kid='' eab_hmac='' ip_in='' ip_hint='' crt_in='' key_in='' sni_in=''
 
   agsbx_ui_step 'TLS 憑證設定（終端互動補全）'
@@ -175,8 +179,8 @@ _agsbx_cli_interactive_cert_wizard() {
         ;;
       1)
         _agsbx_cli_tty_read_line '請輸入已解析至本機的域名 (certym)' dom || return 2
-        if [ -z "$dom" ]; then
-          agsbx_log_warn '域名不可為空，請重試。'
+        if [ -z "$dom" ] || ! agsbx_valid_domain "$dom"; then
+          agsbx_log_warn '域名無效或為空（例如 proxy.example.com），請重試。'
           continue
         fi
         _agsbx_cli_tty_read_line 'ACME 簽發機構 [Enter=auto / letsencrypt / zerossl / sslcom]' ca_in || return 2
@@ -186,7 +190,8 @@ _agsbx_cli_interactive_cert_wizard() {
         [ -z "$ca_in" ] || agsbx_opt_set 'acmeca' "$ca_in"
         [ -z "$em_in" ] || agsbx_opt_set 'acmem' "$em_in"
         if [ "$ca_in" = 'zerossl' ] || [ "$ca_in" = 'sslcom' ]; then
-          _agsbx_cli_tty_read_line "${ca_in} EAB Key ID（已保存可留空）" eab_kid 'yes' || return 2
+          agsbx_ui_step_note '提示：ZeroSSL 留空 EAB 時可嘗試以郵箱自動註冊；SSL.com 須提供 EAB Key ID 與 HMAC。'
+          _agsbx_cli_tty_read_line "${ca_in} EAB Key ID（已保存或留空自動處理）" eab_kid 'yes' || return 2
           if [ -n "$eab_kid" ]; then
             _agsbx_cli_tty_read_line "${ca_in} EAB HMAC Key" eab_hmac 'yes' || return 2
             agsbx_opt_set "${ca_in}_eab_kid" "$eab_kid"
@@ -197,8 +202,8 @@ _agsbx_cli_interactive_cert_wizard() {
         ;;
       2)
         _agsbx_cli_tty_read_line '請輸入已解析至本機的域名 (certym)' dom || return 2
-        if [ -z "$dom" ]; then
-          agsbx_log_warn '域名不可為空，請重試。'
+        if [ -z "$dom" ] || ! agsbx_valid_domain "$dom"; then
+          agsbx_log_warn '域名無效或為空（例如 proxy.example.com），請重試。'
           continue
         fi
         _agsbx_cli_tty_read_line '聯絡郵箱 acmem（可留空）' em_in || return 2
@@ -210,13 +215,17 @@ _agsbx_cli_interactive_cert_wizard() {
         ;;
       3)
         _agsbx_cli_tty_read_line '請輸入主域名 (certym，如 example.com)' dom || return 2
-        if [ -z "$dom" ]; then
-          agsbx_log_warn '域名不可為空，請重試。'
+        if [ -z "$dom" ] || ! agsbx_valid_domain "$dom"; then
+          agsbx_log_warn '域名無效或為空（例如 example.com），請重試。'
           continue
         fi
         _agsbx_cli_tty_read_line "是否同時申請泛域名 *.${dom}？[y/N]" wild_in || return 2
+        agsbx_ui_step_note '推薦使用最小權限 API Token（權限：Zone:DNS:Edit）；留空則切換為 Global API Key。'
         _agsbx_cli_tty_read_line 'Cloudflare API Token (CF_Token，留空改填 Global Key)' cf_tok 'yes' || return 2
-        if [ -z "$cf_tok" ]; then
+        if [ -n "$cf_tok" ]; then
+          _agsbx_cli_tty_read_line 'Cloudflare Account ID（選填，直接按 Enter 自動查詢）' cf_acc || return 2
+          _agsbx_cli_tty_read_line 'Cloudflare Zone ID（選填，直接按 Enter 自動查詢）' cf_zone || return 2
+        else
           _agsbx_cli_tty_read_line 'Cloudflare Global API Key (CF_Key)' cf_key 'yes' || return 2
           _agsbx_cli_tty_read_line 'Cloudflare 帳號郵箱 (CF_Email)' cf_em || return 2
         fi
@@ -230,6 +239,8 @@ _agsbx_cli_interactive_cert_wizard() {
         esac
         if [ -n "$cf_tok" ]; then
           agsbx_opt_set 'CF_Token' "$cf_tok"
+          [ -z "$cf_acc" ]  || agsbx_opt_set 'CF_Account_ID' "$cf_acc"
+          [ -z "$cf_zone" ] || agsbx_opt_set 'CF_Zone_ID' "$cf_zone"
         else
           [ -z "$cf_key" ] || agsbx_opt_set 'CF_Key' "$cf_key"
           [ -z "$cf_em" ]  || agsbx_opt_set 'CF_Email' "$cf_em"
@@ -237,7 +248,8 @@ _agsbx_cli_interactive_cert_wizard() {
         [ -z "$ca_in" ] || agsbx_opt_set 'acmeca' "$ca_in"
         [ -z "$em_in" ] || agsbx_opt_set 'acmem' "$em_in"
         if [ "$ca_in" = 'zerossl' ] || [ "$ca_in" = 'sslcom' ]; then
-          _agsbx_cli_tty_read_line "${ca_in} EAB Key ID（已保存可留空）" eab_kid 'yes' || return 2
+          agsbx_ui_step_note '提示：ZeroSSL 留空 EAB 時可嘗試以郵箱自動註冊；SSL.com 須提供 EAB Key ID 與 HMAC。'
+          _agsbx_cli_tty_read_line "${ca_in} EAB Key ID（已保存或留空自動處理）" eab_kid 'yes' || return 2
           if [ -n "$eab_kid" ]; then
             _agsbx_cli_tty_read_line "${ca_in} EAB HMAC Key" eab_hmac 'yes' || return 2
             agsbx_opt_set "${ca_in}_eab_kid" "$eab_kid"
@@ -288,6 +300,109 @@ _agsbx_cli_interactive_cert_wizard() {
   done
 }
 
+# Prompt ONLY for missing required sub-fields when an explicit cert mode (http/alpn/dns/ip/external) was supplied.
+_agsbx_cli_interactive_fill_cert_missing() {
+  local cert_req="${1:-}"
+  local val='' ans='' ip_hint='' cf_tok='' cf_key='' cf_em='' cf_acc='' cf_zone=''
+  local crt_in='' key_in='' sni_in=''
+
+  case "$cert_req" in
+    http|alpn)
+      if ! _agsbx_opt_value_into 'certym' val; then
+        agsbx_ui_step "TLS 憑證參數補全（${cert_req} 模式）"
+        while :; do
+          _agsbx_cli_tty_read_line '請輸入已解析至本機的域名 (certym，q 取消)' ans || return 2
+          case "$ans" in q|Q) agsbx_log_warn '已取消部署。'; return 2 ;; esac
+          if [ -n "$ans" ] && agsbx_valid_domain "$ans"; then
+            agsbx_opt_set 'certym' "$ans"
+            break
+          fi
+          agsbx_log_warn '域名無效或為空，請重新輸入。'
+        done
+      fi
+      ;;
+    dns)
+      local need_dom='no' need_cf='no'
+      _agsbx_opt_value_into 'certym' val || need_dom='yes'
+      if ! _agsbx_opt_value_into 'CF_Token' val && ! _agsbx_opt_value_into 'CF_Key' val; then
+        need_cf='yes'
+      fi
+      if [ "$need_dom" = 'yes' ] || [ "$need_cf" = 'yes' ]; then
+        agsbx_ui_step 'Cloudflare DNS-01 憑證參數補全'
+      fi
+      if [ "$need_dom" = 'yes' ]; then
+        while :; do
+          _agsbx_cli_tty_read_line '請輸入主域名 (certym，q 取消)' ans || return 2
+          case "$ans" in q|Q) agsbx_log_warn '已取消部署。'; return 2 ;; esac
+          if [ -n "$ans" ] && agsbx_valid_domain "$ans"; then
+            agsbx_opt_set 'certym' "$ans"
+            break
+          fi
+          agsbx_log_warn '域名無效或為空，請重新輸入。'
+        done
+      fi
+      if [ "$need_cf" = 'yes' ]; then
+        agsbx_ui_step_note '若本機已保存 Cloudflare 憑證可直接留空按 Enter 嘗試複用。'
+        _agsbx_cli_tty_read_line 'Cloudflare API Token (CF_Token，留空改填 Global Key 或複用)' cf_tok 'yes' || return 2
+        if [ -n "$cf_tok" ]; then
+          agsbx_opt_set 'CF_Token' "$cf_tok"
+          if ! _agsbx_opt_value_into 'CF_Account_ID' val; then
+            _agsbx_cli_tty_read_line 'Cloudflare Account ID（選填，Enter 自動查詢）' cf_acc || return 2
+            [ -z "$cf_acc" ] || agsbx_opt_set 'CF_Account_ID' "$cf_acc"
+          fi
+          if ! _agsbx_opt_value_into 'CF_Zone_ID' val; then
+            _agsbx_cli_tty_read_line 'Cloudflare Zone ID（選填，Enter 自動查詢）' cf_zone || return 2
+            [ -z "$cf_zone" ] || agsbx_opt_set 'CF_Zone_ID' "$cf_zone"
+          fi
+        else
+          _agsbx_cli_tty_read_line 'Cloudflare Global API Key (CF_Key，留空跳過)' cf_key 'yes' || return 2
+          if [ -n "$cf_key" ]; then
+            agsbx_opt_set 'CF_Key' "$cf_key"
+            if ! _agsbx_opt_value_into 'CF_Email' val; then
+              _agsbx_cli_tty_read_line 'Cloudflare 帳號郵箱 (CF_Email)' cf_em || return 2
+              [ -z "$cf_em" ] || agsbx_opt_set 'CF_Email' "$cf_em"
+            fi
+          fi
+        fi
+      fi
+      ;;
+    ip)
+      if ! _agsbx_opt_value_into 'certip' val; then
+        agsbx_ui_step 'ACME IP 憑證參數補全'
+        if declare -F _agsbx_deploy_detect_host_ips >/dev/null 2>&1 \
+          && _agsbx_deploy_detect_host_ips CLI_CERT_IP 2>/dev/null; then
+          _agsbx_kv_get_into CLI_CERT_IP 'ipv4' ip_hint || ip_hint=''
+          [ -n "$ip_hint" ] || _agsbx_kv_get_into CLI_CERT_IP 'ipv6' ip_hint || ip_hint=''
+        fi
+        _agsbx_cli_tty_read_line "請輸入公網 IP（1-2 個，逗號分隔${ip_hint:+，Enter 預設 ${ip_hint}}）" ans || return 2
+        [ -n "$ans" ] || ans="$ip_hint"
+        [ -z "$ans" ] || agsbx_opt_set 'certip' "$ans"
+      fi
+      ;;
+    external)
+      local miss_crt='no' miss_key='no'
+      _agsbx_opt_value_into 'certcrt' val || miss_crt='yes'
+      _agsbx_opt_value_into 'certkey' val || miss_key='yes'
+      if [ "$miss_crt" = 'yes' ] || [ "$miss_key" = 'yes' ]; then
+        agsbx_ui_step '外部憑證檔案路徑補全'
+        if [ "$miss_crt" = 'yes' ]; then
+          _agsbx_cli_tty_read_line '憑證檔案絕對路徑 (certcrt)' crt_in || return 2
+          [ -z "$crt_in" ] || agsbx_opt_set 'certcrt' "$crt_in"
+        fi
+        if [ "$miss_key" = 'yes' ]; then
+          _agsbx_cli_tty_read_line '私鑰檔案絕對路徑 (certkey)' key_in || return 2
+          [ -z "$key_in" ] || agsbx_opt_set 'certkey' "$key_in"
+        fi
+        if ! _agsbx_opt_value_into 'certym' val; then
+          _agsbx_cli_tty_read_line '憑證對應域名或 IP (certym，可留空)' sni_in || return 2
+          [ -z "$sni_in" ] || agsbx_opt_set 'certym' "$sni_in"
+        fi
+      fi
+      ;;
+  esac
+  return 0
+}
+
 # Interactive TTY fallback for unspecified GUI/CLI deploy options (aligned with main v1).
 # Complete no-op in non-TTY / CI / Bats / TUI executions.
 _agsbx_cli_interactive_fill_deploy_opts() {
@@ -298,28 +413,56 @@ _agsbx_cli_interactive_fill_deploy_opts() {
 
   _agsbx_cli_can_prompt || return 0
 
-  # 1. NaiveProxy: missing domain or build mode
+  # 1. NaiveProxy: missing domain, optional decoy/credentials, or build mode
   _agsbx_opt_state_into 'naive' st || st='unset'
   if [ "$st" != 'unset' ]; then
     _agsbx_opt_get_into 'naive' val || val=''
     if [ "$val" != 'n' ]; then
+      local naive_prompted='no'
       if [ -z "$val" ] || [ "$val" = 'y' ]; then
-        agsbx_ui_step 'NaiveProxy 互動補全'
-        _agsbx_cli_tty_read_line '請輸入已解析至本機的 NaiveProxy 域名 (naive)' ans || return 2
-        [ -z "$ans" ] || { agsbx_opt_set 'naive' "$ans"; val="$ans"; }
+        naive_prompted='yes'
+        agsbx_ui_step 'NaiveProxy (Caddy) 互動補全'
+        agsbx_ui_step_note 'NaiveProxy 將佔用 443 埠並透過 Caddy 自動申請憑證（請先將域名解析至本機 IP）。'
+        while :; do
+          _agsbx_cli_tty_read_line '請輸入已解析至本機的 NaiveProxy 域名 (naive，q 取消)' ans || return 2
+          case "$ans" in
+            q|Q) agsbx_log_warn '已取消部署。'; return 2 ;;
+          esac
+          if [ -n "$ans" ] && agsbx_valid_domain "$ans"; then
+            agsbx_opt_set 'naive' "$ans"
+            val="$ans"
+            break
+          fi
+          agsbx_log_warn '域名無效或為空（例如 naive.example.com），請重新輸入。'
+        done
+        if [ "$(agsbx_opt_state 'naivesite' 2>/dev/null || printf 'unset')" = 'unset' ]; then
+          _agsbx_cli_tty_read_line '偽裝反代網站 naivesite [Enter=預設 mirror.us.leaseweb.net]' ans || return 2
+          [ -z "$ans" ] || agsbx_opt_set 'naivesite' "$ans"
+        fi
+        if [ "$(agsbx_opt_state 'naiveuser' 2>/dev/null || printf 'unset')" = 'unset' ]; then
+          _agsbx_cli_tty_read_line 'NaiveProxy 帳號 naiveuser [Enter=自動隨機產生]' ans || return 2
+          [ -z "$ans" ] || agsbx_opt_set 'naiveuser' "$ans"
+        fi
+        if [ "$(agsbx_opt_state 'naivepass' 2>/dev/null || printf 'unset')" = 'unset' ]; then
+          _agsbx_cli_tty_read_line 'NaiveProxy 密碼 naivepass [Enter=自動隨機產生]' ans 'yes' || return 2
+          [ -z "$ans" ] || agsbx_opt_set 'naivepass' "$ans"
+        fi
       fi
       [ -z "$val" ] || [ "$val" = 'y' ] || has_naive_dom='yes'
       if [ "$(agsbx_opt_state 'naivebuild' 2>/dev/null || printf 'unset')" = 'unset' ]; then
+        [ "$naive_prompted" = 'yes' ] || agsbx_ui_step 'NaiveProxy (Caddy) 安裝方式選擇'
         arch=$(agsbx_sys_detect_arch 2>/dev/null) || arch='amd64'
         if [ "$arch" = 'arm64' ]; then
-          agsbx_ui_step_note '偵測到 arm64 架構：預編譯 Caddy 僅提供 amd64，需本地編譯。'
+          agsbx_ui_step_note '偵測到 arm64 架構：預編譯 Caddy 僅提供 amd64，須使用本機 go + xcaddy 編譯。'
           _agsbx_cli_tty_read_line '是否啟用本地編譯 (naivebuild=build)？[Y/n]' ans || return 2
           case "$ans" in
             n|N|no|NO) agsbx_log_warn '已取消部署。'; return 2 ;;
             *) agsbx_opt_set 'naivebuild' 'build' ;;
           esac
         else
-          _agsbx_cli_tty_read_line 'Caddy 安裝方式 [Enter=dl 下載預編譯 / build 本地編譯]' ans || return 2
+          printf '    [1] 下載預編譯二進位（預設，快速安裝，僅 amd64）\n' >&2
+          printf '    [2] 本機 go + xcaddy 原始碼編譯（耗時數分鐘，需已預裝 go 與 xcaddy）\n' >&2
+          _agsbx_cli_tty_read_line '請選擇 Caddy 安裝方式 [Enter=1 下載預編譯 / 2 本地編譯]' ans || return 2
           case "$ans" in
             build|2) agsbx_opt_set 'naivebuild' 'build' ;;
             *)       agsbx_opt_set 'naivebuild' 'dl' ;;
@@ -329,7 +472,22 @@ _agsbx_cli_interactive_fill_deploy_opts() {
     fi
   fi
 
-  # 2. TLS certificate wizard (cert=interactive, sub=y without public CA cert, or fresh install shared-TLS)
+  # 1b. xvcdnpt enabled without cdnym
+  if agsbx_opt_is_set 'xvcdnpt' && ! _agsbx_opt_value_into 'cdnym' val; then
+    agsbx_ui_step 'Xray VLESS+XHTTP+CDN 域名補全'
+    agsbx_ui_step_note '啟用 xvcdnpt 時須提供已完成 CDN 代理（小黃雲）的域名。'
+    while :; do
+      _agsbx_cli_tty_read_line '請輸入 CDN 域名 (cdnym，q 取消)' ans || return 2
+      case "$ans" in q|Q) agsbx_log_warn '已取消部署。'; return 2 ;; esac
+      if [ -n "$ans" ] && agsbx_valid_domain "$ans"; then
+        agsbx_opt_set 'cdnym' "$ans"
+        break
+      fi
+      agsbx_log_warn '域名無效或為空，請重新輸入。'
+    done
+  fi
+
+  # 2. TLS certificate wizard (cert=interactive, missing sub-fields, sub=y without CA cert, or fresh install shared-TLS)
   if _agsbx_opt_value_into 'sub' val; then
     case "$val" in y|Y|yes|true|1) sub_on='yes' ;; esac
   fi
@@ -356,9 +514,11 @@ _agsbx_cli_interactive_fill_deploy_opts() {
 
   if [ "$cert_req" = 'interactive' ]; then
     _agsbx_cli_interactive_cert_wizard "$sub_on" || return $?
-  elif [ "$sub_on" = 'yes' ] && [ "$has_explicit_cert" = 'no' ] && [ "$has_naive_dom" = 'no' ] && [ "$has_live_ca" = 'no' ]; then
+  elif [ "$has_explicit_cert" = 'yes' ]; then
+    _agsbx_cli_interactive_fill_cert_missing "$cert_req" || return $?
+  elif [ "$sub_on" = 'yes' ] && [ "$has_naive_dom" = 'no' ] && [ "$has_live_ca" = 'no' ]; then
     _agsbx_cli_interactive_cert_wizard 'yes' || return $?
-  elif [ "$op" = 'install' ] && [ "$has_shared_tls" = 'yes' ] && [ "$has_explicit_cert" = 'no' ] && [ "$has_naive_dom" = 'no' ] \
+  elif [ "$op" = 'install' ] && [ "$has_shared_tls" = 'yes' ] && [ "$has_naive_dom" = 'no' ] \
     && [ ! -f "${AGSBX_FILE_CERT_ACTIVE:-}" ]; then
     _agsbx_cli_interactive_cert_wizard 'no' || return $?
   fi
@@ -380,6 +540,7 @@ _agsbx_cli_interactive_fill_deploy_opts() {
   # 4. Secondary proxy missing upstream URL (secp / secp1..16)
   if _agsbx_opt_value_into 'secp' val && ! _agsbx_opt_value_into 'securl' ans; then
     agsbx_ui_step '二級代理上游連結補全'
+    agsbx_ui_step_note '支援協議：vless://、vmess://、trojan://、ss://、hy2://、tuic://、socks5://、http:// 等。'
     _agsbx_cli_tty_read_line "請輸入二級代理 (入站: ${val}) 上游節點連結 (securl)" ans 'yes' || return 2
     [ -z "$ans" ] || agsbx_opt_set 'securl' "$ans"
   fi
@@ -387,6 +548,7 @@ _agsbx_cli_interactive_fill_deploy_opts() {
   while [ "$idx" -le 16 ]; do
     if _agsbx_opt_value_into "secp${idx}" val && ! _agsbx_opt_value_into "securl${idx}" ans; then
       agsbx_ui_step "二級代理 B${idx} 上游連結補全"
+      agsbx_ui_step_note '支援協議：vless://、vmess://、trojan://、ss://、hy2://、tuic://、socks5://、http:// 等。'
       _agsbx_cli_tty_read_line "請輸入 B${idx} (入站: ${val}) 上游節點連結 (securl${idx})" ans 'yes' || return 2
       [ -z "$ans" ] || agsbx_opt_set "securl${idx}" "$ans"
     fi
@@ -571,6 +733,7 @@ agsbx_cli_dispatch() {
   # Bare `agsbx` without positional subcommand
   if [ -z "$cmd" ]; then
     if agsbx_opt_has_deploy_intent; then
+      agsbx_ui_print_cli_banner
       # Standalone `ipv=` restore ONLY when ipv is the sole deploy-intent key
       if [ "$(agsbx_opt_state 'ipv')" = 'empty' ]; then
         local _rk _other_deploy=0
@@ -590,7 +753,9 @@ EOF_IPV_ONLY_CHECK
       fi
       # Do not silently treat bare deploy syntax on an existing deployment as reset (§5.3)
       if _agsbx_cli_is_deployed; then
-        agsbx_log_err "proxy deployment already exists; use 'agsbx rep' to modify configuration"
+        agsbx_log_err_dual \
+          "已存在受管代理部署；修改配置請執行 agsbx rep（或加上 rep 參數），無須重新安裝。" \
+          "proxy deployment already exists; use 'agsbx rep' to modify configuration"
         return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       fi
       _agsbx_cli_handle_deploy_op 'install'
@@ -635,52 +800,71 @@ EOF_IPV_ONLY_CHECK
       agsbx_cli_schema_json "$@"
       ;;
     install)
+      agsbx_ui_print_cli_banner
       if _agsbx_cli_is_deployed; then
-        agsbx_log_err "proxy deployment already exists; use 'agsbx rep' to modify or 'agsbx clear-deploy' first"
+        agsbx_log_err_dual \
+          "已存在受管代理部署；請使用 agsbx rep 修改配置，或先執行 agsbx clear-deploy 清空代理。" \
+          "proxy deployment already exists; use 'agsbx rep' to modify or 'agsbx clear-deploy' first"
         return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
       fi
       _agsbx_cli_handle_deploy_op 'install' "$@"
       ;;
     rep)
+      agsbx_ui_print_cli_banner
       _agsbx_cli_handle_deploy_op 'rep' "$@"
       ;;
     restore-ip)
+      agsbx_ui_print_cli_banner
       [ "$#" -eq 0 ] || { agsbx_log_err "unexpected arguments for restore-ip"; return "${AGSBX_EXIT_INPUT_ERR:-2}"; }
       _agsbx_cli_invoke_handler 'restore-ip' 'agsbx_engine_restore_ip'
       ;;
     cert)
+      agsbx_ui_print_cli_banner
       _agsbx_cli_handle_cert_op "$@"
       ;;
     tune)
+      agsbx_ui_print_cli_banner
       _agsbx_cli_handle_tune_op "$@"
       ;;
     start|stop|restart|reload)
+      agsbx_ui_print_cli_banner
       _agsbx_cli_handle_core_ctl "$cmd" "$@"
       ;;
     res)
+      agsbx_ui_print_cli_banner
       [ "$#" -eq 0 ] || { agsbx_log_err "unexpected arguments for res"; return "${AGSBX_EXIT_INPUT_ERR:-2}"; }
       _agsbx_cli_invoke_handler 'res' 'agsbx_engine_res'
       ;;
     upx|ups|upm|downx|downs)
+      agsbx_ui_print_cli_banner
       _agsbx_cli_handle_core_ver_op "$cmd" "$@"
       ;;
     update)
+      agsbx_ui_print_cli_banner
       _agsbx_cli_invoke_handler 'update' 'agsbx_engine_update_app' "$@"
       ;;
     upacme)
+      agsbx_ui_print_cli_banner
       _agsbx_cli_invoke_handler 'upacme' 'agsbx_engine_upacme' "$@"
       ;;
     status)
+      agsbx_ui_print_cli_banner
       [ "$#" -eq 0 ] || { agsbx_log_err "unexpected arguments for status"; return "${AGSBX_EXIT_INPUT_ERR:-2}"; }
       _agsbx_cli_invoke_handler 'status' 'agsbx_diag_status_run'
       ;;
     list)
+      local _la _list_json=0
+      for _la in "$@"; do
+        case "$_la" in --format=json|--json|json) _list_json=1; break ;; esac
+      done
+      [ "$_list_json" -eq 1 ] || agsbx_ui_print_cli_banner
       _agsbx_cli_invoke_handler 'list' 'agsbx_export_list_run' "$@"
       ;;
     export)
       _agsbx_cli_invoke_handler 'export' 'agsbx_export_files_run' "$@"
       ;;
     check)
+      agsbx_ui_print_cli_banner
       local chk_mode="${1:-local}"
       [ "$#" -le 1 ] || { agsbx_log_err "usage: agsbx check [basic|local|full]"; return "${AGSBX_EXIT_INPUT_ERR:-2}"; }
       case "$chk_mode" in
@@ -689,6 +873,7 @@ EOF_IPV_ONLY_CHECK
       esac
       ;;
     doctor)
+      agsbx_ui_print_cli_banner
       local doc_mode="${1:-local}"
       [ "$#" -le 1 ] || { agsbx_log_err "usage: agsbx doctor [local|full]"; return "${AGSBX_EXIT_INPUT_ERR:-2}"; }
       case "$doc_mode" in
@@ -697,14 +882,17 @@ EOF_IPV_ONLY_CHECK
       esac
       ;;
     clear-deploy)
+      agsbx_ui_print_cli_banner
       [ "$#" -eq 0 ] || { agsbx_log_err "unexpected arguments for clear-deploy"; return "${AGSBX_EXIT_INPUT_ERR:-2}"; }
       _agsbx_cli_invoke_handler 'clear-deploy' 'agsbx_engine_uninstall_run' 'clear-deploy'
       ;;
     del)
+      agsbx_ui_print_cli_banner
       [ "$#" -eq 0 ] || { agsbx_log_err "unexpected arguments for del"; return "${AGSBX_EXIT_INPUT_ERR:-2}"; }
       _agsbx_cli_invoke_handler 'del' 'agsbx_engine_uninstall_run' 'full'
       ;;
     tx)
+      agsbx_ui_print_cli_banner
       local tx_act="${1:-status}"
       [ "$#" -le 1 ] || { agsbx_log_err "usage: agsbx tx <status|recover>"; return "${AGSBX_EXIT_INPUT_ERR:-2}"; }
       case "$tx_act" in

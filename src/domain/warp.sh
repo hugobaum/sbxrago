@@ -144,7 +144,12 @@ agsbx_warp_register() {
   tmp_resp=$(mktemp "${TMPDIR:-/tmp}/.agsbx-warp-reg.XXXXXX") || return 1
   chmod 0600 -- "$tmp_resp" || { rm -f -- "$tmp_resp"; return 1; }
 
-  agsbx_http_post_json "$AGSBX_WARP_API_URL" "$payload" "$tmp_resp" "$AGSBX_WARP_API_HOST" 20 'okhttp/3.12.1' || post_rc=$?
+  if agsbx_ui_progress_enabled; then
+    agsbx_ui_run_with_wait '正在向 Cloudflare WARP 官方 API 註冊網路身份（完成立即退出）' 0 /dev/null \
+      agsbx_http_post_json "$AGSBX_WARP_API_URL" "$payload" "$tmp_resp" "$AGSBX_WARP_API_HOST" 20 'okhttp/3.12.1' || post_rc=$?
+  else
+    agsbx_http_post_json "$AGSBX_WARP_API_URL" "$payload" "$tmp_resp" "$AGSBX_WARP_API_HOST" 20 'okhttp/3.12.1' || post_rc=$?
+  fi
   if [ "$post_rc" -ne 0 ]; then
     rm -f -- "$tmp_resp"
     agsbx_log_err "Cloudflare WARP API registration failed (rc=${post_rc}; response redacted per R3-22); refusing direct fallback"
@@ -204,6 +209,7 @@ EOF_WARP_FLAT
   agsbx_kv_set "$out_ns" 'v4' "$v4" || return 1
   agsbx_kv_set "$out_ns" 'v6' "$v6" || return 1
   agsbx_kv_set "$out_ns" 'reserved' "$reserved" || return 1
+  agsbx_ui_step_ok 'Cloudflare WARP 網路身份與金鑰對已就緒'
   return 0
 }
 
@@ -236,6 +242,7 @@ agsbx_warp_prepare_kv() {
   [ -n "$dest_kv" ] || return "${AGSBX_EXIT_INPUT_ERR:-2}"
   if [ -n "$existing_kv" ] && [ -f "$existing_kv" ] && [ ! -L "$existing_kv" ]; then
     if agsbx_warp_load_kv "$existing_kv" WARP_PREP_EXIST 2>/dev/null; then
+      agsbx_ui_step_note '複用本機已保存的 Cloudflare WARP 網路憑據'
       agsbx_kv_write "$dest_kv" WARP_PREP_EXIST 'warp_credentials' 1 0600
       return $?
     fi

@@ -519,6 +519,7 @@ EOF_PREV_CONF
 agsbx_engine_deploy_run() {
   local IFS=$' \t\n'
   local op="${1:-install}"
+  local _deploy_t0="${SECONDS:-0}"
   local we_acquired_lock='no'
   local rc=0 lock_rc=0 takeover_st='' be=''
   local managed_map='' plan_rc=0 line p core resolved idx=1
@@ -685,6 +686,22 @@ agsbx_engine_deploy_run() {
   fi
   agsbx_kv_set HOST 'host.has_ipv4' "$has_v4" || { _agsbx_deploy_fail_abort 'host_kv_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
   agsbx_kv_set HOST 'host.has_ipv6' "$has_v6" || { _agsbx_deploy_fail_abort 'host_kv_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+
+  if agsbx_ui_progress_enabled; then
+    local _h_os='' _h_arch='' _h_net=''
+    _agsbx_kv_get_into HOST 'host.os_id' _h_os || _h_os='linux'
+    _agsbx_kv_get_into HOST 'host.arch' _h_arch || _h_arch=$(agsbx_sys_detect_arch 2>/dev/null || printf 'unknown')
+    if [ -n "$server_v4" ] && [ -n "$server_v6" ]; then
+      _h_net="IPv4 ${server_v4} / IPv6 ${server_v6}"
+    elif [ -n "$server_v4" ]; then
+      _h_net="IPv4 ${server_v4}（純 IPv4）"
+    elif [ -n "$server_v6" ]; then
+      _h_net="IPv6 ${server_v6}（純 IPv6）"
+    else
+      _h_net='未檢出公網路由 IP'
+    fi
+    agsbx_ui_step_note "系統環境：${_h_os} (${_h_arch}) | 服務管理：${be} | 網路：${_h_net} | 必備工具就緒"
+  fi
 
   if [ "$op" = 'rep' ]; then
     _agsbx_deploy_load_prev_ports || {
@@ -1080,6 +1097,21 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   # === STAGE 2: Offline Preparation (Zero Live Service Interruption) ===
+  if agsbx_ui_progress_enabled; then
+    local _ps_line='' _ps_p='' _ps_v=''
+    for _ps_p in $protos; do
+      _ps_v=$(agsbx_kv_get PLAN "port.${_ps_p}" 2>/dev/null) || _ps_v=''
+      [ -n "$_ps_v" ] || [ "$_ps_p" != 'mieru' ] || _ps_v=$(agsbx_kv_get PLAN 'range.mieru' 2>/dev/null) || _ps_v=''
+      if [ "$_ps_p" = 'shypt' ] && [ -n "$hop_shy_r" ]; then
+        _ps_v="${_ps_v}(跳躍 ${hop_shy_r})"
+      elif [ "$_ps_p" = 'xhypt' ] && [ -n "$hop_xhy_r" ]; then
+        _ps_v="${_ps_v}(跳躍 ${hop_xhy_r})"
+      fi
+      [ -z "$_ps_v" ] || _ps_line="${_ps_line}${_ps_line:+  }${_ps_p}:${_ps_v}"
+    done
+    [ "$sub_en" != 'yes' ] || _ps_line="${_ps_line}${_ps_line:+  }sub:${sub_port}"
+    [ -z "$_ps_line" ] || agsbx_ui_step_note "埠號規劃：${_ps_line}"
+  fi
   agsbx_ui_step_ok "環境與埠號規劃通過 (位址: ${server_addr} | 節點: ${node_name})"
   agsbx_ui_step "[2/6] 準備核心程式、憑據、TLS 憑證與離線設定校驗"
   agsbx_tx_advance_stage 'STAGE_2_PREPARE' || {
@@ -1098,6 +1130,7 @@ EOF_DEPLOY_CONFLICTS
 
   # 2.0 Secondary proxy planning (may dynamically add `singbox` for bridge/sidecar!)
   if [ "$has_secondary" = 'yes' ]; then
+    agsbx_ui_step_note '正在規劃二級代理分組與本地橋接拓撲...'
     agsbx_sec_plan_and_stage "$stage_sec_state" "$stage_sec" "${AGSBX_DIR_SECRETS}" || {
       rc=$?
       _agsbx_deploy_fail_abort 'secondary_plan_failed' "$rc" "$we_acquired_lock" '' || rc=$?
@@ -1124,10 +1157,23 @@ EOF_DEPLOY_CONFLICTS
         sec_any_bridge='yes'
       fi
     fi
+    agsbx_ui_step_ok "二級代理規劃完成（分組: ${sec_groups:-B1}）"
+  fi
+
+  local _xr_protos='' _sb_protos='' _cp_p='' _cp_c=''
+  if agsbx_ui_progress_enabled; then
+    for _cp_p in $protos; do
+      _cp_c=$(agsbx_proto_resolve_core "$_cp_p" "$protos" 2>/dev/null) || _cp_c=''
+      case "$_cp_c" in
+        xray)    _xr_protos="${_xr_protos}${_xr_protos:+ }${_cp_p}" ;;
+        singbox) _sb_protos="${_sb_protos}${_sb_protos:+ }${_cp_p}" ;;
+      esac
+    done
   fi
 
   # 2.1 Resolve core binaries & system packages
   if [ "$need_xray" = 'yes' ]; then
+    agsbx_ui_step_section "啟用 Xray 核心${_xr_protos:+（協議: ${_xr_protos}）}"
     need_install_xr='yes'
     if [ "${AGSBX_FORCE_DOWNLOAD:-0}" != '1' ] \
       && [ -x "${AGSBX_DIR_BIN}/xray" ] && [ ! -L "${AGSBX_DIR_BIN}/xray" ]; then
@@ -1144,6 +1190,7 @@ EOF_DEPLOY_CONFLICTS
     if [ "$need_install_xr" = 'yes' ]; then
       local sc_xr_dir="${AGSBX_TX_STAGING_DIR}/sc-xray"
       agsbx_fs_ensure_dir "$sc_xr_dir" 0700 "${AGSBX_ROOT}" || { _agsbx_deploy_fail_abort 'sc_dir_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      agsbx_ui_step_note '正在下載並校驗 Xray 核心...'
       sc_rc=0
       agsbx_sc_stage_candidate 'xray' 'latest' "$sc_xr_dir" 'install' '' || sc_rc=$?
       if [ "$sc_rc" -ne 0 ]; then
@@ -1153,10 +1200,12 @@ EOF_DEPLOY_CONFLICTS
       agsbx_kv_load "${sc_xr_dir}/candidate.kv" DEPLOY_SC_XRAY 'sc_candidate' 1 || { _agsbx_deploy_fail_abort 'candidate_kv_load_failed' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       _agsbx_kv_get_into DEPLOY_SC_XRAY 'candidate_path' cand_xray_bin || { _agsbx_deploy_fail_abort 'candidate_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       xray_ver=$(agsbx_core_xray_binary_version "$cand_xray_bin" 2>/dev/null) || { xray_ver=$(agsbx_kv_get DEPLOY_SC_XRAY 'version' 2>/dev/null) || xray_ver=''; }
+      agsbx_ui_step_ok "Xray v${xray_ver:-latest} 已下載並通過供應鏈校驗"
     fi
   fi
 
   if [ "$need_singbox" = 'yes' ]; then
+    agsbx_ui_step_section "啟用 Sing-box 核心（${_sb_protos:-二級代理橋接}）"
     need_install_sb='yes'
     if [ "${AGSBX_FORCE_DOWNLOAD:-0}" != '1' ] \
       && [ -x "${AGSBX_DIR_BIN}/sing-box" ] && [ ! -L "${AGSBX_DIR_BIN}/sing-box" ]; then
@@ -1173,6 +1222,7 @@ EOF_DEPLOY_CONFLICTS
     if [ "$need_install_sb" = 'yes' ]; then
       local sc_sb_dir="${AGSBX_TX_STAGING_DIR}/sc-singbox"
       agsbx_fs_ensure_dir "$sc_sb_dir" 0700 "${AGSBX_ROOT}" || { _agsbx_deploy_fail_abort 'sc_sb_dir_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      agsbx_ui_step_note '正在下載並校驗 Sing-box 核心...'
       sc_rc=0
       agsbx_sc_stage_candidate 'singbox' 'latest' "$sc_sb_dir" 'install' '' || sc_rc=$?
       if [ "$sc_rc" -ne 0 ]; then
@@ -1182,10 +1232,12 @@ EOF_DEPLOY_CONFLICTS
       agsbx_kv_load "${sc_sb_dir}/candidate.kv" DEPLOY_SC_SB 'sc_candidate' 1 || { _agsbx_deploy_fail_abort 'sb_candidate_kv_load_failed' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       _agsbx_kv_get_into DEPLOY_SC_SB 'candidate_path' cand_sb_bin || { _agsbx_deploy_fail_abort 'sb_candidate_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       sb_ver=$(agsbx_core_singbox_binary_version "$cand_sb_bin" 2>/dev/null) || { sb_ver=$(agsbx_kv_get DEPLOY_SC_SB 'version' 2>/dev/null) || sb_ver=''; }
+      agsbx_ui_step_ok "Sing-box v${sb_ver:-latest} 已下載並通過供應鏈校驗"
     fi
   fi
 
   if [ "$need_caddy" = 'yes' ]; then
+    agsbx_ui_step_section "啟用 Caddy (NaiveProxy) 核心（域名: ${naive_domain}）"
     local caddy_mode='dl'
     if [ "$naive_build_explicit" = 'yes' ]; then
       caddy_mode="$naive_build_req"
@@ -1211,6 +1263,7 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   if [ "$need_mita" = 'yes' ]; then
+    agsbx_ui_step_section "啟用 Mita (Mieru) 核心（${mieru_proto} ${mieru_range:-$mieru_port}）"
     if [ "$op" = 'rep' ] && [ "${AGSBX_FORCE_DOWNLOAD:-0}" != '1' ] \
       && agsbx_core_mita_is_managed 2>/dev/null && agsbx_core_mita_pkg_installed "$mita_pkg_fmt" 2>/dev/null; then
       need_install_mita='no'
@@ -1220,6 +1273,7 @@ EOF_DEPLOY_CONFLICTS
       need_install_mita='yes'
       local sc_mt_dir="${AGSBX_TX_STAGING_DIR}/sc-mita"
       agsbx_fs_ensure_dir "$sc_mt_dir" 0700 "${AGSBX_ROOT}" || { _agsbx_deploy_fail_abort 'sc_mita_dir_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      agsbx_ui_step_note "正在下載並校驗 Mita (${mita_pkg_fmt}) 系統套件..."
       sc_rc=0
       agsbx_sc_stage_candidate 'mita' 'latest' "$sc_mt_dir" 'install' '' '' "$mita_pkg_fmt" || sc_rc=$?
       if [ "$sc_rc" -ne 0 ]; then
@@ -1229,10 +1283,12 @@ EOF_DEPLOY_CONFLICTS
       agsbx_kv_load "${sc_mt_dir}/candidate.kv" DEPLOY_SC_MITA 'sc_candidate' 1 || { _agsbx_deploy_fail_abort 'mita_cand_kv_failed' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       _agsbx_kv_get_into DEPLOY_SC_MITA 'candidate_path' cand_mita_pkg || { _agsbx_deploy_fail_abort 'mita_cand_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       _agsbx_kv_get_into DEPLOY_SC_MITA 'version' mita_ver || mita_ver=''
+      agsbx_ui_step_ok "Mita v${mita_ver:-latest} (${mita_pkg_fmt}) 套件已下載並校驗完成"
     fi
   fi
 
   if [ "$need_argo" = 'yes' ]; then
+    agsbx_ui_step_section "啟用 Cloudflared (Argo) 核心（模式: ${argo_mode}，目標: ${argo_target}）"
     need_install_cf='yes'
     if [ "${AGSBX_FORCE_DOWNLOAD:-0}" != '1' ] \
       && [ -x "${AGSBX_DIR_BIN}/cloudflared" ] && [ ! -L "${AGSBX_DIR_BIN}/cloudflared" ]; then
@@ -1246,6 +1302,7 @@ EOF_DEPLOY_CONFLICTS
     if [ "$need_install_cf" = 'yes' ]; then
       local sc_cf_dir="${AGSBX_TX_STAGING_DIR}/sc-cloudflared"
       agsbx_fs_ensure_dir "$sc_cf_dir" 0700 "${AGSBX_ROOT}" || { _agsbx_deploy_fail_abort 'sc_cf_dir_failed' 1 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
+      agsbx_ui_step_note '正在下載並校驗 Cloudflared (Argo) 核心...'
       sc_rc=0
       agsbx_sc_stage_candidate 'cloudflared' 'latest' "$sc_cf_dir" 'install' '' || sc_rc=$?
       if [ "$sc_rc" -ne 0 ]; then
@@ -1255,6 +1312,7 @@ EOF_DEPLOY_CONFLICTS
       agsbx_kv_load "${sc_cf_dir}/candidate.kv" DEPLOY_SC_CF 'sc_candidate' 1 || { _agsbx_deploy_fail_abort 'cf_cand_kv_failed' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       _agsbx_kv_get_into DEPLOY_SC_CF 'candidate_path' cand_cf_bin || { _agsbx_deploy_fail_abort 'cf_cand_path_missing' 3 "$we_acquired_lock" '' || rc=$?; return "$rc"; }
       cf_ver=$(agsbx_argo_binary_version "$cand_cf_bin" 2>/dev/null) || { cf_ver=$(agsbx_kv_get DEPLOY_SC_CF 'version' 2>/dev/null) || cf_ver=''; }
+      agsbx_ui_step_ok "Cloudflared v${cf_ver:-latest} 已下載並通過供應鏈校驗"
     fi
     if [ "$argo_mode" = 'fixed' ]; then
       agsbx_argo_require_token_file_support "$cand_cf_bin" || {
@@ -1375,10 +1433,13 @@ EOF_DEPLOY_CONFLICTS
     caddy_health=$(agsbx_core_get_hook 'caddy' 'health') || { _agsbx_deploy_fail_abort 'missing_caddy_health_hook' 6 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
     "$caddy_render" "${AGSBX_TX_STAGING_DIR}/Caddyfile" "$stage_sec" "$stage_sec_state" || { rc=$?; _agsbx_deploy_fail_abort 'render_caddy_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
     "$caddy_validate" "${AGSBX_TX_STAGING_DIR}/Caddyfile" "$cand_caddy_bin" || { rc=$?; _agsbx_deploy_fail_abort 'validate_caddy_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?; return "$rc"; }
+    agsbx_ui_step_ok 'Caddyfile 設定離線校驗通過'
     if [ "$op" = 'rep' ] && agsbx_core_caddy_can_preserve "${AGSBX_TX_STAGING_DIR}/Caddyfile" "$naive_build_explicit"; then
       caddy_preserved='yes'
       need_install_caddy='no'
-      agsbx_log_info "rep mode: preserving running managed Caddy with zero downtime (Caddyfile unchanged)"
+      agsbx_log_info_dual \
+        'rep 重建：Caddyfile 未變更，保留受管 Caddy 持續在線（零停機）' \
+        'rep mode: preserving running managed Caddy with zero downtime (Caddyfile unchanged)'
     fi
   fi
 
@@ -1405,6 +1466,7 @@ EOF_DEPLOY_CONFLICTS
       _agsbx_deploy_fail_abort 'validate_xray_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
       return "$rc"
     }
+    agsbx_ui_step_ok 'Xray 設定離線校驗通過'
   fi
 
   if [ "$need_singbox" = 'yes' ]; then
@@ -1424,6 +1486,7 @@ EOF_DEPLOY_CONFLICTS
       _agsbx_deploy_fail_abort 'validate_singbox_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
       return "$rc"
     }
+    agsbx_ui_step_ok 'Sing-box 設定離線校驗通過'
   fi
 
   if [ "$need_mita" = 'yes' ]; then
@@ -1440,6 +1503,7 @@ EOF_DEPLOY_CONFLICTS
       _agsbx_deploy_fail_abort 'validate_mita_failed' "$rc" "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
       return "$rc"
     }
+    agsbx_ui_step_ok 'Mita (Mieru) 設定離線校驗通過'
   fi
 
   # 2.4 Stage persisted KV state files & export files
@@ -1553,6 +1617,7 @@ EOF_DEPLOY_CONFLICTS
     fi
     if [ "$sub_en" = 'yes' ]; then
       # Step 1 of 4-Step Subscription State Machine: private candidate staging & isolated auth check (old sub stays online!)
+      agsbx_ui_step_note "正在預生成並離線校驗 HTTPS 訂閱候選檔案（格式: ${sub_format}）..."
       sub_cand_dir="${AGSBX_TX_STAGING_DIR}/sub_cand"
       agsbx_sub_stage_and_verify_candidate "$sub_cand_dir" DEPLOY_SUB_PLAN "${AGSBX_TX_STAGING_DIR}/jh.txt" "$stage_clmi" \
         "$sub_port" "$sub_be_port" "$cert_sni" "$sub_tls_core" || {
@@ -1561,6 +1626,7 @@ EOF_DEPLOY_CONFLICTS
         return "$rc"
       }
       sub_staged='yes'
+      agsbx_ui_step_ok 'HTTPS 訂閱候選檔案與鑑權校驗通過'
     fi
   fi
 
@@ -1790,6 +1856,7 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   _agsbx_deploy_abort_if_signaled "$we_acquired_lock" "$created_cert_gen_dir" || return $?
+  agsbx_ui_step_ok '交易切換快照建立完成'
 
   # === STAGE 4: Dependency-Ordered Cutover (INTENT -> ACT -> DONE) ===
   agsbx_ui_step "[4/6] 切換設定、安裝系統套件並啟動服務"
@@ -1866,6 +1933,16 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   # Stop retired cores before starting new ones (NEVER stops preserved Caddy!)
+  if [ "$cut_ok" -eq 1 ]; then
+    local _ret_lbl=''
+    [ "$retire_argo" != 'yes' ]    || _ret_lbl="${_ret_lbl}${_ret_lbl:+ }cloudflared"
+    [ "$retire_sub" != 'yes' ]     || _ret_lbl="${_ret_lbl}${_ret_lbl:+ }sub_httpd"
+    [ "$retire_xray" != 'yes' ]    || _ret_lbl="${_ret_lbl}${_ret_lbl:+ }xray"
+    [ "$retire_singbox" != 'yes' ] || _ret_lbl="${_ret_lbl}${_ret_lbl:+ }singbox"
+    [ "$retire_caddy" != 'yes' ]   || _ret_lbl="${_ret_lbl}${_ret_lbl:+ }caddy"
+    [ "$retire_mita" != 'yes' ]    || _ret_lbl="${_ret_lbl}${_ret_lbl:+ }mita"
+    [ -z "$_ret_lbl" ] || agsbx_ui_step_note "正在停止並清理已停用的舊服務：${_ret_lbl}..."
+  fi
   if [ "$cut_ok" -eq 1 ] && [ "$retire_argo" = 'yes' ]; then
     agsbx_tx_apply_service_action 'svc_argo' 'cloudflared' 'stop' \
       && agsbx_tx_apply_service_action 'svc_argo' 'cloudflared' 'disable' || cut_ok=0
@@ -1899,12 +1976,15 @@ EOF_DEPLOY_CONFLICTS
 
   # Apply host IP policy BEFORE starting services (#06)
   if [ "$cut_ok" -eq 1 ] && [ "$ipv_act" = 'apply' ]; then
+    agsbx_ui_step_note "正在套用本機 IP 出站偏好策略（ipv=${ipv_val}）..."
     agsbx_tx_apply_custom 'ip_policy' 'ip_policy' "$ipv_val" || cut_ok=0
+    [ "$cut_ok" -ne 1 ] || agsbx_ui_step_ok "本機 IP 策略（ipv=${ipv_val}）已套用"
   fi
 
   # Step 4A: Start Sing-box FIRST if any bridge/sidecar is needed (and not deferred by Class B/Caddy cert)
   local sb_started_early='no'
   if [ "$cut_ok" -eq 1 ] && [ "$sec_any_bridge" = 'yes' ] && [ "$dummy_active" = 'no' ]; then
+    agsbx_ui_step_note '正在優先啟動 Sing-box 本地橋接核心...'
     agsbx_tx_apply_file 'cfg_singbox' "${AGSBX_TX_STAGING_DIR}/sing-box.json" "${AGSBX_DIR_CONFIG}/sing-box.json" 0600 \
       && agsbx_tx_apply_service_unit 'unit_singbox' 'singbox' 'Airgosbx Sing-box Core Service' \
         "${AGSBX_DIR_BIN}/sing-box run -c ${AGSBX_DIR_CONFIG}/sing-box.json" '' '' \
@@ -1914,12 +1994,14 @@ EOF_DEPLOY_CONFLICTS
     if [ "$cut_ok" -eq 1 ]; then
       agsbx_sec_wait_bridge_ready any "${AGSBX_DIR_SECONDARY}" "${AGSBX_DIR_SECRETS}" || cut_ok=0
       sb_started_early='yes'
+      [ "$cut_ok" -ne 1 ] || agsbx_ui_step_ok 'Sing-box 核心與本地橋接埠已就緒'
     fi
   fi
 
   # Step 4B: Start Caddy (if enabled and NOT preserved) — runs BEFORE dependent TLS cores when cert_deferred_caddy=yes!
   local caddy_extra_u='' caddy_extra_s=''
   if [ "$cut_ok" -eq 1 ] && [ "$need_caddy" = 'yes' ] && [ "$caddy_preserved" != 'yes' ]; then
+    agsbx_ui_step_note "正在套用 Caddyfile 並啟動 Caddy (NaiveProxy) 服務..."
     if [ "$sec_naive_sidecar" = 'yes' ]; then
       caddy_extra_u=$(printf 'Wants=agsbx-singbox.service\nAfter=agsbx-singbox.service')
     fi
@@ -1932,6 +2014,7 @@ EOF_DEPLOY_CONFLICTS
       && agsbx_svc_daemon_reload_if_needed 'no' \
       && agsbx_tx_apply_service_action 'svc_caddy' 'caddy' 'enable' \
       && agsbx_tx_apply_service_action 'svc_caddy' 'caddy' "$caddy_svc_act" || cut_ok=0
+    [ "$cut_ok" -ne 1 ] || agsbx_ui_step_ok 'Caddy (NaiveProxy) 服務已啟動'
   fi
 
   # Deferred Caddy shared cert import: wait for Caddy to issue cert, import immutable generation, re-render dependent cores
@@ -2022,6 +2105,7 @@ EOF_DEPLOY_CONFLICTS
     if [ "$cut_ok" -eq 1 ] && [ "$sec_any_bridge" = 'yes' ]; then
       agsbx_sec_wait_bridge_ready any "${AGSBX_DIR_SECONDARY}" "${AGSBX_DIR_SECRETS}" || cut_ok=0
     fi
+    [ "$cut_ok" -ne 1 ] || agsbx_ui_step_ok 'Sing-box 服務已啟動'
   fi
 
   if [ "$cut_ok" -eq 1 ] && [ "$need_xray" = 'yes' ]; then
@@ -2036,6 +2120,7 @@ EOF_DEPLOY_CONFLICTS
       && agsbx_svc_daemon_reload_if_needed 'no' \
       && agsbx_tx_apply_service_action 'svc_xray' 'xray' 'enable' \
       && agsbx_tx_apply_service_action 'svc_xray' 'xray' "$xr_svc_act" || cut_ok=0
+    [ "$cut_ok" -ne 1 ] || agsbx_ui_step_ok 'Xray 服務已啟動'
   fi
 
   if [ "$cut_ok" -eq 1 ] && [ "$need_mita" = 'yes' ]; then
@@ -2094,12 +2179,23 @@ EOF_DEPLOY_CONFLICTS
         && agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/mita.kv" DEPLOY_STG_MITA 'mita_state' 1 0600 \
         && agsbx_tx_apply_file 'state_mita' "${AGSBX_TX_STAGING_DIR}/mita.kv" "${AGSBX_FILE_STATE_MITA}" 0600 || cut_ok=0
     fi
+    if [ "$cut_ok" -eq 1 ]; then
+      agsbx_ui_step_ok 'Mita (Mieru) 服務與 UFW 防火牆規則已生效'
+      if agsbx_ui_progress_enabled && command -v timedatectl >/dev/null 2>&1; then
+        local _ntp_sync=''
+        _ntp_sync=$(LC_ALL=C timedatectl show -p NTPSynchronized --value 2>/dev/null) || _ntp_sync=''
+        if [ "$_ntp_sync" = 'no' ]; then
+          agsbx_ui_step_warn '本機 NTP 時間尚未同步：Mieru 協議對時間偏差敏感（建議誤差 < 30 秒），請確認系統時間正確。'
+        fi
+      fi
+    fi
   elif [ "$cut_ok" -eq 1 ] && [ "$retire_mita" = 'yes' ]; then
     agsbx_tx_apply_custom 'ufw_mieru' 'ufw_slot' 'mieru' '' 'Airgosbx-Mieru' || cut_ok=0
   fi
 
   # Step 4E: Start Cloudflared (Argo) AFTER origin core is active; wait for temp domain if temporary (R3-19)
   if [ "$cut_ok" -eq 1 ] && [ "$need_argo" = 'yes' ]; then
+    agsbx_ui_step_note "正在啟動 Cloudflared (Argo ${argo_mode} 隧道)..."
     local argo_exec='' argo_extra_u=''
     argo_exec=$(agsbx_argo_build_exec_start "$argo_mode" "$argo_origin_port" "${AGSBX_DIR_BIN}/cloudflared" "${AGSBX_FILE_SECRET_ARGO_TOKEN}") || cut_ok=0
     if [ "$argo_origin_core" = 'xray' ]; then
@@ -2116,14 +2212,14 @@ EOF_DEPLOY_CONFLICTS
         && agsbx_tx_apply_service_action 'svc_argo' 'cloudflared' "$argo_svc_act" || cut_ok=0
     fi
     if [ "$cut_ok" -eq 1 ] && [ "$argo_mode" = 'temporary' ]; then
-      agsbx_ui_step_note "正在等待 Cloudflare Argo 臨時隧道分配域名..."
       argo_domain=$(agsbx_argo_wait_temp_domain "${AGSBX_DIR_LOGS}/cloudflared.log") || cut_ok=0
       if [ "$cut_ok" -eq 1 ]; then
-        agsbx_ui_step_ok "Argo 臨時域名已就緒：${argo_domain}"
         agsbx_argo_write_state "${AGSBX_TX_STAGING_DIR}/argo.kv" 'temporary' "$argo_target" "$argo_origin_core" "$argo_origin_port" "$argo_domain" \
           && agsbx_kv_set DEPLOY_STG_DEP 'argo_domain' "$argo_domain" \
           && agsbx_kv_write "${AGSBX_TX_STAGING_DIR}/deployment.kv" DEPLOY_STG_DEP 'deployment' 1 0600 || cut_ok=0
       fi
+    elif [ "$cut_ok" -eq 1 ]; then
+      agsbx_ui_step_ok "Cloudflared (Argo 固定隧道) 服務已啟動（${argo_domain}）"
     fi
     if [ "$cut_ok" -eq 1 ]; then
       agsbx_tx_apply_file 'state_argo' "${AGSBX_TX_STAGING_DIR}/argo.kv" "${AGSBX_FILE_STATE_ARGO}" 0600 || cut_ok=0
@@ -2218,7 +2314,15 @@ EOF_DEPLOY_CONFLICTS
   fi
 
   if [ "$cut_ok" -eq 1 ] && [ "$need_fw_hops" = 'yes' ]; then
+    agsbx_ui_step_note '正在套用／同步 Hysteria2 UDP 埠跳躍防火牆規則...'
     agsbx_tx_apply_custom 'fw_hops' 'firewall_hop' "$hop_specs" "$has_v6" || cut_ok=0
+    if [ "$cut_ok" -eq 1 ]; then
+      if [ -n "$hop_specs" ]; then
+        agsbx_ui_step_ok 'Hysteria2 UDP 埠跳躍 NAT 規則已套用'
+      else
+        agsbx_ui_step_ok '舊有 UDP 埠跳躍規則已清理'
+      fi
+    fi
   fi
   if [ "$cut_ok" -eq 1 ] && [ "$cert_need_cron" = 'yes' ]; then
     agsbx_tx_apply_cron_upsert 'cron_managed' 'cert_renew' '30 */6 * * *' \
@@ -2254,6 +2358,8 @@ EOF_DEPLOY_CONFLICTS
 
   [[ "$max_retries" =~ $re_pos ]] || max_retries=5
   [[ "$retry_interval" =~ $re_pos ]] || retry_interval=1
+  local _h_wait_max=$(( max_retries * retry_interval ))
+  agsbx_ui_wait_start '正在驗證多核心進程、監聽埠與 TLS 指紋（通過後立即退出）' "$_h_wait_max"
   retries=0
   while [ "$retries" -lt "$max_retries" ]; do
     retries=$(( retries + 1 ))
@@ -2287,11 +2393,21 @@ EOF_DEPLOY_CONFLICTS
       health_ok='yes'
       break
     fi
-    _agsbx_deploy_abort_if_signaled "$we_acquired_lock" "$created_cert_gen_dir" || return $?
+    if agsbx_tx_signal_caught >/dev/null; then
+      agsbx_ui_wait_end fail '收到中斷信號，準備回滾交易'
+      _agsbx_deploy_abort_if_signaled "$we_acquired_lock" "$created_cert_gen_dir" || return $?
+    fi
     if [ "$retries" -lt "$max_retries" ]; then
+      agsbx_ui_wait_tick "$_h_wait_max"
       sleep "$retry_interval" 2>/dev/null || true
     fi
   done
+
+  if [ "$health_ok" = 'yes' ]; then
+    agsbx_ui_wait_end ok '多核心健康檢查、監聽埠與憑證驗證通過'
+  else
+    agsbx_ui_wait_end fail '健康檢查未通過，準備回滾交易'
+  fi
 
   local exp_ok='yes'
   if [ "$has_sub_uri" = 'yes' ]; then
@@ -2314,16 +2430,17 @@ EOF_DEPLOY_CONFLICTS
 
   # Apply optional opt-in standalone host tuning ONLY after core health passes (#31, D-2)
   if [ "$systune_policy" != 'off' ]; then
+    agsbx_ui_step_note "正在套用系統網路／日誌調優（模式: ${systune_policy}）..."
     tune_rc=0
     agsbx_sys_tuning_apply "$systune_policy" || tune_rc=$?
     if [ "$tune_rc" -ne 0 ]; then
       _agsbx_deploy_fail_abort 'stage5_systune_apply_failed' 4 "$we_acquired_lock" "$created_cert_gen_dir" || rc=$?
       return "$rc"
     fi
+    agsbx_ui_step_ok "系統調優（${systune_policy}）已套用"
   fi
 
   # === STAGE 6: Sole Commit Point & Post-Commit Finalization ===
-  agsbx_ui_step_ok "多核心健康檢查與監聽埠驗證通過"
   agsbx_ui_step "[6/6] 提交部署交易並完成收尾"
   _agsbx_deploy_abort_if_signaled "$we_acquired_lock" "$created_cert_gen_dir" || return $?
   agsbx_tx_commit || {
@@ -2348,8 +2465,10 @@ EOF_DEPLOY_CONFLICTS
     return "$rc"
   fi
 
-  agsbx_ui_step_ok "部署交易已正式提交，正在輸出摘要與節點資訊"
-  agsbx_summary_print_deploy_result "$showlinks_policy" "$op" || true
+  local _deploy_elapsed=$(( ${SECONDS:-0} - _deploy_t0 ))
+  [ "$_deploy_elapsed" -ge 0 ] || _deploy_elapsed=0
+  agsbx_ui_step_ok "部署交易已正式提交（耗時 ${_deploy_elapsed} 秒），正在輸出摘要與節點資訊"
+  _AGSBX_DEPLOY_ELAPSED_SEC="$_deploy_elapsed" agsbx_summary_print_deploy_result "$showlinks_policy" "$op" || true
 
   [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
   return 0
@@ -2435,8 +2554,27 @@ agsbx_engine_service_ctl() {
   fi
   [ -n "$ordered" ] || ordered="$targets"
 
+  local _act_zh="$action" _core_zh=''
+  case "$action" in
+    start)   _act_zh='啟動' ;;
+    stop)    _act_zh='停止' ;;
+    restart) _act_zh='重啟' ;;
+    reload)  _act_zh='重載配置' ;;
+  esac
+  agsbx_ui_step "正在${_act_zh}服務（目標: ${ordered}）"
+
   for core in $ordered; do
     act_rc=0
+    case "$core" in
+      xray)        _core_zh='Xray 核心' ;;
+      singbox)     _core_zh='Sing-box 核心' ;;
+      caddy)       _core_zh='Caddy (NaiveProxy)' ;;
+      mita)        _core_zh='Mita (Mieru)' ;;
+      cloudflared) _core_zh='Cloudflared (Argo)' ;;
+      sub_httpd)   _core_zh='HTTPS 訂閱本地服務' ;;
+      *)           _core_zh="$core" ;;
+    esac
+    agsbx_ui_step_note "正在${_act_zh} ${_core_zh}..."
 
     # #36 fail-closed bridge dependency check before starting/restarting dependent cores
     if [ "$action" = 'start' ] || [ "$action" = 'restart' ]; then
@@ -2534,6 +2672,17 @@ agsbx_engine_service_ctl() {
     if [ "$act_rc" -ne 0 ]; then
       fail_rc="$act_rc"
       agsbx_log_err "service ${action} failed for ${core} (rc=${act_rc})"
+    else
+      if [ "$action" = 'reload' ]; then
+        case "$core" in
+          caddy)       agsbx_ui_step_ok "${_core_zh}：配置校驗通過，已熱重載（現有連線不中斷）" ;;
+          mita)        agsbx_ui_step_ok "${_core_zh}：配置差異檢查通過，已安全熱重載" ;;
+          xray|singbox) agsbx_ui_step_ok "${_core_zh}：不支援熱重載，已離線校驗並平滑重啟" ;;
+          *)           agsbx_ui_step_ok "${_core_zh}：已平滑重啟" ;;
+        esac
+      else
+        agsbx_ui_step_ok "${_core_zh}：已${_act_zh}"
+      fi
     fi
   done
 
@@ -2545,20 +2694,25 @@ agsbx_engine_service_ctl() {
       && agsbx_kv_load "${AGSBX_FILE_STATE_ARGO}" SVC_ARGO_POST 'argo_state' 1 2>/dev/null; then
       _agsbx_kv_get_into SVC_ARGO_POST 'mode' argo_sync_mode || argo_sync_mode=''
     fi
+    [ "$argo_sync_mode" != 'temporary' ] || agsbx_ui_step_note '正在同步 Cloudflare Argo 臨時隧道最新域名與節點...'
     agsbx_argo_sync_temp_domain || sync_rc=$?
     if [ "$sync_rc" -ne 0 ]; then
       agsbx_log_err "temporary Argo domain sync failed after ${action} (rc=${sync_rc}) (R3-19)"
       [ "$fail_rc" -ne 0 ] || fail_rc="$sync_rc"
     elif [ "$argo_sync_mode" = 'temporary' ]; then
       exports_refreshed='yes'
+      agsbx_ui_step_ok 'Argo 臨時域名與匯出節點已同步更新'
     fi
   fi
   if [ "$mita_reloaded" = 'yes' ] && [ "$exports_refreshed" != 'yes' ] && declare -F agsbx_export_refresh_committed >/dev/null 2>&1; then
+    agsbx_ui_step_note '正在同步 Mita 熱重載後的節點與訂閱檔案...'
     local mita_ref_rc=0
     agsbx_export_refresh_committed 'refresh' || mita_ref_rc=$?
     if [ "$mita_ref_rc" -ne 0 ]; then
       agsbx_log_err "export/subscription refresh failed after Mita hot reload (rc=${mita_ref_rc}) (S5.2)"
       [ "$fail_rc" -ne 0 ] || fail_rc="$mita_ref_rc"
+    else
+      agsbx_ui_step_ok '節點與訂閱匯出檔案已同步更新'
     fi
   fi
 

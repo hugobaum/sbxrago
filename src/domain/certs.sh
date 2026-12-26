@@ -933,6 +933,7 @@ _agsbx_cert_apply_generation_tx() {
   }
 
   # Stage 1 -> Stage 2: Render & offline-validate candidate configs referencing new immutable generation
+  agsbx_ui_step_note "正在重新渲染並離線校驗核心設定（目標憑證世代: ${new_gen}）..."
   agsbx_tx_advance_stage 'STAGE_1_PREFLIGHT' && agsbx_tx_advance_stage 'STAGE_2_PREPARE' || {
     rc=$?
     agsbx_tx_abort 'cert_tx_stage_advance_failed' "$rc" || rc=$?
@@ -1049,6 +1050,7 @@ _agsbx_cert_apply_generation_tx() {
   fi
 
   # Stage 4: Atomic cutover & reload/restart affected cores
+  agsbx_ui_step_note '正在原子切換憑證並重啟受影響核心...'
   agsbx_tx_advance_stage 'STAGE_4_CUTOVER' || {
     rc=$?
     agsbx_tx_abort 'cert_stage4_failed' "$rc" || rc=$?
@@ -1097,6 +1099,8 @@ _agsbx_cert_apply_generation_tx() {
   retry_interval="${AGSBX_HEALTH_RETRY_INTERVAL:-1}"
   [[ "$max_retries" =~ $re_pos ]] || max_retries=5
   [[ "$retry_interval" =~ $re_pos ]] || retry_interval=1
+  local _c_wait_max=$(( max_retries * retry_interval ))
+  agsbx_ui_wait_start '正在驗證核心健康與實際呈現的 TLS 指紋（通過後立即退出）' "$_c_wait_max"
   retries=0
   while [ "$retries" -lt "$max_retries" ]; do
     retries=$(( retries + 1 ))
@@ -1118,11 +1122,15 @@ _agsbx_cert_apply_generation_tx() {
       break
     fi
     if [ "$retries" -lt "$max_retries" ]; then
+      agsbx_ui_wait_tick "$_c_wait_max"
       sleep "$retry_interval" 2>/dev/null || true
     fi
   done
 
-  if [ "$health_ok" != 'yes' ]; then
+  if [ "$health_ok" = 'yes' ]; then
+    agsbx_ui_wait_end ok '核心健康與實際呈現的 TLS 指紋驗證通過'
+  else
+    agsbx_ui_wait_end fail '新憑證驗證失敗，準備自動回滾至原憑證'
     agsbx_log_err "certificate verification failed for generation ${new_gen}; rolling back to previous generation"
     rc=4
     agsbx_tx_abort 'cert_verify_failed' 4 || rc=$?
@@ -1298,6 +1306,7 @@ agsbx_engine_cert_run() {
 
   case "$action" in
     reload)
+      agsbx_ui_step "正在重載並校驗現行 TLS 憑證（${cur_gen} | SNI: ${cur_sni}）"
       if ! agsbx_cert_configs_match_paths "$cores" "$cur_cert" "$cur_key"; then
         agsbx_log_err "live core configs do not match active certificate generation ${cur_gen}; run 'agsbx cert rotate' or 'agsbx rep'"
         [ "$we_lock" = 'yes' ] && agsbx_lock_release
@@ -1308,21 +1317,26 @@ agsbx_engine_cert_run() {
       for core_i in $cores; do
         case "$core_i" in
           xray|singbox)
+            agsbx_ui_step_note "正在平滑重啟 ${core_i} 以載入憑證..."
             agsbx_svc_restart "$core_i" || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 1; }
             ;;
         esac
       done
+      agsbx_ui_step_note '正在驗證服務實際呈現的 TLS SHA-256 指紋...'
       if ! agsbx_cert_verify_presented "$protos" PLAN "$cur_sha" "$cur_sni"; then
         [ "$we_lock" = 'yes' ] && agsbx_lock_release
         return 1
       fi
-      agsbx_log_ok "reloaded active certificate generation ${cur_gen} (${cur_src}, sni=${cur_sni})"
+      agsbx_log_ok_dual \
+        "已重載並驗證現行 TLS 憑證（世代: ${cur_gen} | 來源: ${cur_src} | SNI: ${cur_sni}）" \
+        "reloaded active certificate generation ${cur_gen} (${cur_src}, sni=${cur_sni})"
       agsbx_summary_print_redacted 'cert reload' || true
       [ "$we_lock" = 'yes' ] && agsbx_lock_release
       return 0
       ;;
 
     rotate)
+      agsbx_ui_step "正在檢查並輪替 TLS 憑證（來源: ${cur_src} | SNI: ${cur_sni}）"
       # Enforce v2.0.0 SAME-SOURCE, SAME-SNI gate BEFORE touching anything (exit 6)
       local opt_cert='' opt_ym='' opt_ip='' opt_crt='' opt_key='' opt_dns='' want_src="$cur_src" want_sni=''
       [ "$(agsbx_opt_state 'cert' 2>/dev/null || printf 'unset')" = 'value' ]    && opt_cert=$(agsbx_opt_get 'cert') || true
@@ -1373,9 +1387,11 @@ agsbx_engine_cert_run() {
       local ext_c='' ext_k='' cand_rc=0 new_sha='' new_gen=''
       case "$cur_src" in
         selfsigned)
+          agsbx_ui_step_note "正在重新產生自簽 EC P-384 憑證（SNI: ${cur_sni}）..."
           agsbx_cert_generate_selfsigned "${AGSBX_DIR_CERTS}" CERT_CAND "$cur_sni" "$cur_gen" || cand_rc=$?
           ;;
         external)
+          agsbx_ui_step_note '正在讀取並驗證外部憑證檔案...'
           if [ -n "$opt_crt" ] || [ -n "$opt_key" ]; then
             if [ -z "$opt_crt" ] || [ -z "$opt_key" ]; then
               agsbx_log_err "external cert rotation with explicit path requires both certcrt and certkey"
@@ -1410,6 +1426,7 @@ agsbx_engine_cert_run() {
           agsbx_acme_renew "$cur_src" "$cur_sni" "$cur_idents" "${AGSBX_DIR_CERTS}" CERT_CAND "$cur_gen" 'no' || cand_rc=$?
           ;;
         caddy)
+          agsbx_ui_step_note "正在從 Caddy 受管儲存目錄檢查並匯入 ${cur_sni} 最新憑證..."
           agsbx_cert_import_from_caddy "${AGSBX_DIR_CERT_CADDY}" "$cur_sni" "${AGSBX_DIR_CERTS}" CERT_CAND "$cur_gen" || cand_rc=$?
           if [ "$cand_rc" -eq 1 ]; then
             agsbx_log_err "no valid Caddy certificate found under ${AGSBX_DIR_CERT_CADDY} for ${cur_sni}"
@@ -1430,7 +1447,9 @@ agsbx_engine_cert_run() {
       if [ "$new_sha" = "$cur_sha" ] \
         && agsbx_cert_configs_match_paths "$cores" "$cur_cert" "$cur_key" 2>/dev/null; then
         agsbx_cert_cleanup_generation "${AGSBX_DIR_CERT_RELEASES}/${new_gen}"
-        agsbx_log_ok "certificate fingerprint unchanged (${cur_gen}, source=${cur_src}, sni=${cur_sni}); skipped reload"
+        agsbx_log_ok_dual \
+          "TLS 憑證指紋未變更（${cur_gen} | 來源: ${cur_src} | SNI: ${cur_sni}），無須重載" \
+          "certificate fingerprint unchanged (${cur_gen}, source=${cur_src}, sni=${cur_sni}); skipped reload"
         agsbx_summary_print_redacted 'cert rotate' || true
         [ "$we_lock" = 'yes' ] && agsbx_lock_release
         return 0
@@ -1438,7 +1457,9 @@ agsbx_engine_cert_run() {
 
       _agsbx_cert_apply_generation_tx 'cert_rotate' CERT_CAND CERT_DEP CERT_PORTS "$ext_c" "$ext_k" || rc=$?
       if [ "$rc" -eq 0 ]; then
-        agsbx_log_ok "rotated certificate generation ${cur_gen} -> ${new_gen} (${cur_src}, sni=${cur_sni})"
+        agsbx_log_ok_dual \
+          "TLS 憑證輪替完成：${cur_gen} -> ${new_gen}（來源: ${cur_src} | SNI: ${cur_sni}）" \
+          "rotated certificate generation ${cur_gen} -> ${new_gen} (${cur_src}, sni=${cur_sni})"
         agsbx_summary_print_redacted 'cert rotate' || true
       fi
       [ "$we_lock" = 'yes' ] && agsbx_lock_release
@@ -1446,6 +1467,7 @@ agsbx_engine_cert_run() {
       ;;
 
     rollback)
+      agsbx_ui_step "正在將 TLS 憑證回滾至上一世代（${cur_gen} -> ${cur_prev:-無}）"
       if [ -z "$cur_prev" ]; then
         agsbx_log_err "no previous_generation recorded in ${AGSBX_FILE_CERT_ACTIVE}; cannot roll back"
         [ "$we_lock" = 'yes' ] && agsbx_lock_release
@@ -1471,7 +1493,9 @@ agsbx_engine_cert_run() {
 
       _agsbx_cert_apply_generation_tx 'cert_rollback' CERT_PREV_CAND CERT_DEP CERT_PORTS '' '' || rc=$?
       if [ "$rc" -eq 0 ]; then
-        agsbx_log_ok "rolled back certificate generation ${cur_gen} -> ${cur_prev} (${cur_src}, sni=${cur_sni})"
+        agsbx_log_ok_dual \
+          "TLS 憑證已回滾至上一世代：${cur_gen} -> ${cur_prev}（來源: ${cur_src} | SNI: ${cur_sni}）" \
+          "rolled back certificate generation ${cur_gen} -> ${cur_prev} (${cur_src}, sni=${cur_sni})"
         agsbx_summary_print_redacted 'cert rollback' || true
       fi
       [ "$we_lock" = 'yes' ] && agsbx_lock_release

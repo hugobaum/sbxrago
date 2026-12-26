@@ -644,7 +644,9 @@ agsbx_engine_update_app() {
 
   # Already on target release: idempotent no-op
   if [ "$new_rel_id" = "$cur_rel_id" ]; then
-    agsbx_log_ok "Airgosbx management program is already up to date (${cur_rel_id})"
+    agsbx_log_ok_dual \
+      "AirGoSBX 管理程式已是最新版本（${cur_rel_id}），無須更新" \
+      "Airgosbx management program is already up to date (${cur_rel_id})"
     rm -rf -- "$stage_dir"
     agsbx_summary_print_redacted 'update' || true
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
@@ -780,6 +782,7 @@ agsbx_engine_update_app() {
   fi
 
   # Run isolated child process `main.sh __selfcheck` with FD 8 & 9 closed (zero deadlock!)
+  agsbx_ui_step_note "正在切換至新版本 ${new_rel_id} 並執行隔離啟動自檢..."
   new_ver=$(_agsbx_up_run_isolated_selfcheck "$new_rel_dir") || sc_rc=$?
   if [ "$sc_rc" -ne 0 ]; then
     agsbx_log_warn "candidate release ${new_rel_id} failed isolated __selfcheck; rolling back app/current.kv to ${cur_rel_id}"
@@ -821,8 +824,12 @@ agsbx_engine_update_app() {
 
   _agsbx_up_prune_old_releases "$new_rel_id" "$cur_rel_id"
 
-  agsbx_log_ok "Airgosbx management program updated: ${cur_rel_id} -> ${new_rel_id} (${new_ver})"
-  agsbx_log_info "previous release ${cur_rel_id} retained for rollback; proxy deployment & secrets untouched"
+  agsbx_log_ok_dual \
+    "AirGoSBX 管理程式更新完成：${cur_rel_id} -> ${new_rel_id} (${new_ver})" \
+    "Airgosbx management program updated: ${cur_rel_id} -> ${new_rel_id} (${new_ver})"
+  agsbx_log_info_dual \
+    "已保留上一版本 ${cur_rel_id} 供異常回滾；現有代理部署與憑據未受影響" \
+    "previous release ${cur_rel_id} retained for rollback; proxy deployment & secrets untouched"
   agsbx_summary_print_redacted 'update' || true
 
   [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
@@ -964,7 +971,9 @@ agsbx_engine_upgrade_core() {
     agsbx_sc_check_direction "$op_dir" "$installed_ver" "$req_ver" || dir_rc=$?
     if [ "$dir_rc" -eq 3 ]; then
       if [ "$op_dir" = 'upgrade' ]; then
-        agsbx_log_ok "${core} is already at target version ${installed_ver} (no changes made)"
+        agsbx_log_ok_dual \
+          "${core} 已為目標版本 v${installed_ver}（未做變更）" \
+          "${core} is already at target version ${installed_ver} (no changes made)"
         agsbx_summary_print_redacted "$cmd" || true
         [ "$we_lock" = 'yes' ] && agsbx_lock_release
         return 0
@@ -992,7 +1001,9 @@ agsbx_engine_upgrade_core() {
   if [ "$sc_rc" -ne 0 ]; then
     rm -rf -- "$sc_dir"
     if [ "$op_dir" = 'upgrade' ] && [ "${AGSBX_SC_ALREADY_CURRENT:-no}" = 'yes' ]; then
-      agsbx_log_ok "${core} is already at the latest version (${installed_ver}); no changes made"
+      agsbx_log_ok_dual \
+        "${core} 已是最新版本 v${installed_ver}，無須升級" \
+        "${core} is already at the latest version (${installed_ver}); no changes made"
       agsbx_summary_print_redacted "$cmd" || true
       [ "$we_lock" = 'yes' ] && agsbx_lock_release
       return 0
@@ -1031,6 +1042,8 @@ agsbx_engine_upgrade_core() {
   fi
 
   # Hydrate SPEC + PLAN from persisted state and validate live config with NEW candidate binary BEFORE stopping service!
+  agsbx_ui_step_ok "已下載並通過校驗：${core} v${cand_ver}"
+  agsbx_ui_step_note "正在以候選核心 ${core} v${cand_ver} 離線校驗既有設定檔相容性..."
   _agsbx_cert_hydrate_spec_and_plan UPCORE_DEP UPCORE_PORTS || {
     rm -rf -- "$sc_dir"
     [ "$we_lock" = 'yes' ] && agsbx_lock_release
@@ -1048,6 +1061,7 @@ agsbx_engine_upgrade_core() {
     [ "$we_lock" = 'yes' ] && agsbx_lock_release
     return "$rc"
   fi
+  agsbx_ui_step_ok '既有設定檔相容性校驗通過，開始原子切換'
 
   # Execute Stage 0-6 transactional binary + version + service switch
   agsbx_tx_begin "$cmd" || {
@@ -1104,6 +1118,7 @@ agsbx_engine_upgrade_core() {
   fi
 
   # Stage 4: Atomic binary + version cutover & conditional service restart
+  agsbx_ui_step_note "正在切換 ${core} 核心檔案並平滑重啟服務..."
   agsbx_tx_advance_stage 'STAGE_4_CUTOVER' || {
     rc=$?
     agsbx_tx_abort 'upcore_stage4_failed' "$rc" || rc=$?
@@ -1139,6 +1154,8 @@ agsbx_engine_upgrade_core() {
     retry_interval="${AGSBX_HEALTH_RETRY_INTERVAL:-1}"
     [[ "$max_retries" =~ $re_pos ]] || max_retries=5
     [[ "$retry_interval" =~ $re_pos ]] || retry_interval=1
+    local _uc_wait_max=$(( max_retries * retry_interval ))
+    agsbx_ui_wait_start "正在驗證新版 ${core} v${cand_ver} 進程與監聽埠（通過後立即退出）" "$_uc_wait_max"
     retries=0
     while [ "$retries" -lt "$max_retries" ]; do
       retries=$(( retries + 1 ))
@@ -1149,10 +1166,14 @@ agsbx_engine_upgrade_core() {
         break
       fi
       if [ "$retries" -lt "$max_retries" ]; then
+        agsbx_ui_wait_tick "$_uc_wait_max"
         sleep "$retry_interval" 2>/dev/null || true
       fi
     done
-    if [ "$health_ok" != 'yes' ]; then
+    if [ "$health_ok" = 'yes' ]; then
+      agsbx_ui_wait_end ok "${core} v${cand_ver} 啟動與健康檢查通過"
+    else
+      agsbx_ui_wait_end fail "${core} v${cand_ver} 健康檢查未通過，準備回滾至 v${installed_ver}"
       agsbx_log_err "${core} health check failed after ${cmd} (${installed_ver} -> ${cand_ver}); rolling back"
       rc=4
       agsbx_tx_abort 'upcore_health_failed' 4 || rc=$?
@@ -1177,7 +1198,9 @@ agsbx_engine_upgrade_core() {
     return "$rc"
   }
 
-  agsbx_log_ok "${cmd} succeeded: ${core} ${installed_ver} -> ${cand_ver}"
+  agsbx_log_ok_dual \
+    "${core} 版本變更完成（${cmd}）：v${installed_ver} -> v${cand_ver}" \
+    "${cmd} succeeded: ${core} ${installed_ver} -> ${cand_ver}"
   agsbx_summary_print_redacted "$cmd" || true
   [ "$we_lock" = 'yes' ] && agsbx_lock_release
   return 0
@@ -1249,7 +1272,9 @@ agsbx_engine_upgrade_mita() {
     dir_rc=0
     agsbx_sc_check_direction 'upgrade' "$installed_ver" "$req_ver" || dir_rc=$?
     if [ "$dir_rc" -eq 3 ]; then
-      agsbx_log_ok "Mita is already at target version ${installed_ver} (no changes made)"
+      agsbx_log_ok_dual \
+        "Mita 已為目標版本 v${installed_ver}（未做變更）" \
+        "Mita is already at target version ${installed_ver} (no changes made)"
       agsbx_summary_print_redacted 'upm' || true
       [ "$we_lock" = 'yes' ] && agsbx_lock_release
       return 0
@@ -1262,6 +1287,7 @@ agsbx_engine_upgrade_mita() {
   # Boundary #12: Ensure verified rollback package for currently installed version exists BEFORE cutover
   rb_pkg=$(agsbx_core_mita_find_verified_cached_pkg "$installed_ver" "$fmt" 2>/dev/null) || rb_pkg=''
   if [ -z "$rb_pkg" ]; then
+    agsbx_ui_step_note "正在下載並快取目前版本 Mita v${installed_ver} (${fmt}) 作為安全回滾套件..."
     agsbx_sys_require_tools '@download' || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return "${AGSBX_EXIT_PLATFORM_ERR:-6}"; }
     rb_stage_dir=$(mktemp -d "${TMPDIR:-/tmp}/.agsbx-upm-rb.XXXXXX") || { [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 1; }
     chmod 0700 -- "$rb_stage_dir" || { rm -rf -- "$rb_stage_dir"; [ "$we_lock" = 'yes' ] && agsbx_lock_release; return 1; }
@@ -1283,6 +1309,7 @@ agsbx_engine_upgrade_mita() {
       return 1
     }
     rm -rf -- "$rb_stage_dir"
+    agsbx_ui_step_ok "回滾套件 Mita v${installed_ver} 已驗證並快取"
   fi
 
   # Stage candidate Mita package via L2 supply_chain (enforces R3-12 + 2-digest cross-check)
@@ -1295,7 +1322,9 @@ agsbx_engine_upgrade_mita() {
   agsbx_sc_stage_candidate 'mita' "$req_ver" "$sc_dir" 'upgrade' "$installed_ver" "$arch" "$fmt" || sc_rc=$?
   if [ "$sc_rc" -eq 2 ] && [ "${AGSBX_SC_ALREADY_CURRENT:-no}" = 'yes' ]; then
     rm -rf -- "$sc_dir"
-    agsbx_log_ok "Mita is already at latest version ${installed_ver} (no changes made)"
+    agsbx_log_ok_dual \
+      "Mita 已是最新版本 v${installed_ver}，無須升級" \
+      "Mita is already at latest version ${installed_ver} (no changes made)"
     agsbx_summary_print_redacted 'upm' || true
     [ "$we_lock" = 'yes' ] && agsbx_lock_release
     return 0
@@ -1412,6 +1441,8 @@ agsbx_engine_upgrade_mita() {
     retry_interval="${AGSBX_HEALTH_RETRY_INTERVAL:-1}"
     [[ "$max_retries" =~ $re_pos ]] || max_retries=5
     [[ "$retry_interval" =~ $re_pos ]] || retry_interval=1
+    local _um_wait_max=$(( max_retries * retry_interval ))
+    agsbx_ui_wait_start "正在驗證新版 Mita v${cand_ver} 監聽埠與 RPC 狀態（通過後立即退出）" "$_um_wait_max"
     retries=0
     while [ "$retries" -lt "$max_retries" ]; do
       retries=$(( retries + 1 ))
@@ -1421,9 +1452,15 @@ agsbx_engine_upgrade_mita() {
         health_ok='yes'
         break
       fi
-      [ "$retries" -lt "$max_retries" ] && { sleep "$retry_interval" 2>/dev/null || true; }
+      if [ "$retries" -lt "$max_retries" ]; then
+        agsbx_ui_wait_tick "$_um_wait_max"
+        sleep "$retry_interval" 2>/dev/null || true
+      fi
     done
-    if [ "$health_ok" != 'yes' ]; then
+    if [ "$health_ok" = 'yes' ]; then
+      agsbx_ui_wait_end ok "Mita v${cand_ver} 啟動與健康檢查通過"
+    else
+      agsbx_ui_wait_end fail "Mita v${cand_ver} 健康檢查未通過，準備自動回滾至 v${installed_ver}"
       agsbx_log_err "Mita health check failed after upm (${installed_ver} -> ${cand_ver}); rolling back to ${installed_ver}"
       rc=4
       agsbx_tx_abort 'upm_health_failed' 4 || rc=$?
@@ -1449,7 +1486,9 @@ agsbx_engine_upgrade_mita() {
     return "$rc"
   }
 
-  agsbx_log_ok "upm succeeded: Mita ${installed_ver} -> ${cand_ver}"
+  agsbx_log_ok_dual \
+    "Mita 系統套件升級完成：v${installed_ver} -> v${cand_ver}" \
+    "upm succeeded: Mita ${installed_ver} -> ${cand_ver}"
   agsbx_summary_print_redacted 'upm' || true
   [ "$we_lock" = 'yes' ] && agsbx_lock_release
   return 0
@@ -1482,6 +1521,7 @@ agsbx_engine_upacme() {
     return "${AGSBX_EXIT_PREFLIGHT_ERR:-3}"
   fi
 
+  agsbx_ui_step '正在檢查並更新受管 acme.sh 憑證客戶端...'
   agsbx_acme_install_or_update_client 'upgrade' 'no' '' "${AGSBX_DIR_CERT_ACME}" UPACME_OUT || rc=$?
   if [ "$rc" -ne 0 ]; then
     [ "$we_lock" = 'yes' ] && agsbx_lock_release
@@ -1494,9 +1534,13 @@ agsbx_engine_upacme() {
   sha_short="${sha_short:0:12}"
 
   if [ "${AGSBX_ACME_ALREADY_CURRENT:-no}" = 'yes' ]; then
-    agsbx_log_ok "pinned official acme.sh is already up to date (${ref}, sha256=${sha_short}...)"
+    agsbx_log_ok_dual \
+      "本機受管 acme.sh 已是最新版本（${ref} | sha256=${sha_short}...）" \
+      "pinned official acme.sh is already up to date (${ref}, sha256=${sha_short}...)"
   else
-    agsbx_log_ok "updated pinned official acme.sh to ${ref} (version=${ver}, sha256=${sha_short}...)"
+    agsbx_log_ok_dual \
+      "受管 acme.sh 已更新至 ${ref}（版本 ${ver} | sha256=${sha_short}...）" \
+      "updated pinned official acme.sh to ${ref} (version=${ver}, sha256=${sha_short}...)"
   fi
   agsbx_summary_print_redacted 'upacme' || true
   [ "$we_lock" = 'yes' ] && agsbx_lock_release

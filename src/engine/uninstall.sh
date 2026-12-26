@@ -139,6 +139,7 @@ _agsbx_uninst_teardown_services_and_cron() {
     case "$own_rc" in
       0)
         any_managed_unit=1
+        agsbx_ui_step_note "正在停止並移除受管服務：${comp}..."
         st_rc=0
         st_out=$(agsbx_svc_status "$comp" 2>/dev/null) || st_rc=$?
         if [ "$st_rc" -eq 0 ] && [ "$st_out" = 'active' ]; then
@@ -158,6 +159,8 @@ _agsbx_uninst_teardown_services_and_cron() {
         if ! agsbx_svc_remove_unit "$comp"; then
           agsbx_log_err "uninstall: failed removing managed unit ${unit_path}"
           fail_cnt=$(( fail_cnt + 1 ))
+        else
+          agsbx_ui_step_ok "已停止並移除受管服務：${comp}"
         fi
         ;;
       3)
@@ -173,6 +176,7 @@ _agsbx_uninst_teardown_services_and_cron() {
   done
 
   if [ "$any_managed_unit" -eq 1 ]; then
+    agsbx_ui_step_note '正在重新載入服務管理器單元清單...'
     if ! agsbx_svc_daemon_reload_if_needed 'no'; then
       agsbx_log_err "uninstall: systemctl daemon-reload failed after unit removal"
       fail_cnt=$(( fail_cnt + 1 ))
@@ -181,10 +185,13 @@ _agsbx_uninst_teardown_services_and_cron() {
 
   # Remove only Airgosbx-managed crontab lines (#07), preserving all external user entries
   if command -v crontab >/dev/null 2>&1; then
+    agsbx_ui_step_note '正在清理 AirGoSBX 受管定時任務 (crontab)...'
     agsbx_cron_remove 'all' || cron_rc=$?
     if [ "$cron_rc" -ne 0 ]; then
       agsbx_log_err "uninstall: failed cleaning managed crontab lines (rc=${cron_rc})"
       fail_cnt=$(( fail_cnt + 1 ))
+    else
+      agsbx_ui_step_ok '受管定時任務已清理完成'
     fi
   fi
 
@@ -347,6 +354,14 @@ agsbx_engine_uninstall_run() {
   _AGSBX_UNINST_PRESERVED_UNKNOWN=''
   _AGSBX_UNINST_FAIL_COUNT=0
 
+  local _u_total='4'
+  [ "$scope" != 'full' ] || _u_total='5'
+  if [ "$scope" = 'clear-deploy' ]; then
+    agsbx_ui_step "[1/${_u_total}] 正在清空 AirGoSBX 代理部署：停止受管服務與排程任務..."
+  else
+    agsbx_ui_step "[1/${_u_total}] 正在執行 AirGoSBX 完整卸載：停止受管服務與排程任務..."
+  fi
+
   # Step 1: Teardown all managed proxy services (incl. Caddy) and managed cron lines
   if ! _agsbx_uninst_teardown_services_and_cron; then
     agsbx_log_err "service/cron teardown encountered ${_AGSBX_UNINST_FAIL_COUNT} error(s); preserving meta/install.json, app/ and launcher for idempotent retry"
@@ -368,7 +383,7 @@ agsbx_engine_uninstall_run() {
   fi
 
   # Step 1.5: Clean managed firewall hop/UFW rules (R3-21) & restore deployment IP policy (R3-14)
-  agsbx_ui_step "正在回收防火牆規則、還原 IP 策略並清理受管檔案..."
+  agsbx_ui_step "[2/${_u_total}] 正在回收防火牆規則與還原部署 IP 策略..."
   local fw_rc=0 ip_rc=0
   if declare -F agsbx_fw_hop_cleanup >/dev/null 2>&1; then
     agsbx_fw_hop_cleanup 'clean' || fw_rc=$?
@@ -397,6 +412,9 @@ agsbx_engine_uninstall_run() {
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
     return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
   fi
+  agsbx_ui_step_ok '防火牆規則與 IP 策略已回收還原'
+
+  agsbx_ui_step "[3/${_u_total}] 正在依受管清單清理代理設定、核心二進位、憑據與匯出檔案..."
 
   # Verify the docroot against this deployment before removing its private metadata.
   if [ -f "${AGSBX_FILE_SUB_CONFIG:-}" ] && declare -F agsbx_sub_uninstall_websbx >/dev/null 2>&1; then
@@ -440,15 +458,25 @@ agsbx_engine_uninstall_run() {
       [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
       return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
     fi
-    agsbx_log_ok "proxy deployment cleared (removed ${_AGSBX_UNINST_REMOVED_COUNT} managed item(s))"
-    agsbx_log_info "preserved management app (${AGSBX_DIR_APP}), launcher (${AGSBX_LAUNCHER_PATH}), and sys-tuning (${AGSBX_DIR_SYS_TUNING})"
+    agsbx_ui_step_ok "[4/${_u_total}] 代理部署清理完成"
+    agsbx_log_ok_dual \
+      "代理部署已清空（共移除 ${_AGSBX_UNINST_REMOVED_COUNT} 個受管項目）" \
+      "proxy deployment cleared (removed ${_AGSBX_UNINST_REMOVED_COUNT} managed item(s))"
+    agsbx_log_info_dual \
+      "已保留管理程式 (${AGSBX_DIR_APP})、快捷命令 (${AGSBX_LAUNCHER_PATH}) 與獨立系統調優 (${AGSBX_DIR_SYS_TUNING})" \
+      "preserved management app (${AGSBX_DIR_APP}), launcher (${AGSBX_LAUNCHER_PATH}), and sys-tuning (${AGSBX_DIR_SYS_TUNING})"
     if [ -n "$_AGSBX_UNINST_PRESERVED_UNKNOWN" ]; then
-      agsbx_log_warn "preserved unmanaged/unknown path(s) under ${AGSBX_ROOT}:"
+      agsbx_log_warn_dual \
+        "已完整保留 ${AGSBX_ROOT} 下的未受管／外部路徑：" \
+        "preserved unmanaged/unknown path(s) under ${AGSBX_ROOT}:"
       while IFS= read -r line; do
         [ -n "$line" ] && agsbx_log_warn "  - ${line}"
       done <<EOF_CLR_UNK
 $_AGSBX_UNINST_PRESERVED_UNKNOWN
 EOF_CLR_UNK
+    fi
+    if agsbx_ui_is_human && [ "${AGSBX_INVOKED_VIA:-}" != 'tui' ]; then
+      agsbx_ui_note '後續可直接執行 agsbx 進入互動選單重新部署，或以協議變數執行（例如 vlpt=443 agsbx install）。'
     fi
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
     return 0
@@ -462,8 +490,8 @@ EOF_CLR_UNK
   fi
 
   # Step 3: Restore untouched independent host tuning BEFORE removing state/sys-tuning/ (§6.2 / Boundary #10)
+  agsbx_ui_step "[4/${_u_total}] 正在檢查並還原未修改的獨立系統調優..."
   if [ -e "${AGSBX_FILE_SYS_TUNING_STATE}" ] || [ -L "${AGSBX_FILE_SYS_TUNING_STATE}" ]; then
-    agsbx_ui_step "正在還原未修改的獨立系統調優並移除管理程式..."
     if declare -F agsbx_sys_tuning_restore_untouched >/dev/null 2>&1; then
       agsbx_sys_tuning_restore_untouched || tune_rc=$?
       if [ "$tune_rc" -ne 0 ]; then
@@ -471,11 +499,14 @@ EOF_CLR_UNK
         [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
         return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
       fi
+      agsbx_ui_step_ok '獨立系統調優還原完成'
     else
       agsbx_log_err "host tuning state exists (${AGSBX_FILE_SYS_TUNING_STATE}) but tuning restore module is not loaded in P2; preserving state/sys-tuning/, app/ and launcher"
       [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
       return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
     fi
+  else
+    agsbx_ui_step_note '無須還原獨立系統調優（未套用）'
   fi
 
   # Remove managed tuning dir & now-empty state/ dir (preserves unknown files)
@@ -492,6 +523,7 @@ EOF_CLR_UNK
   fi
 
   # Step 4: Remove managed app/ tree (preserving any unknown user files) and empty $AGSBX_ROOT via rmdir --
+  agsbx_ui_step "[5/${_u_total}] 正在移除 AirGoSBX 管理程式與 agsbx 快捷命令..."
   _agsbx_uninst_sweep_root_subset 'app_only' || true
   if [ -d "${AGSBX_ROOT}" ] && [ ! -L "${AGSBX_ROOT}" ] \
     && [ -z "$(ls -A -- "${AGSBX_ROOT}" 2>/dev/null)" ]; then
@@ -518,15 +550,20 @@ EOF_CLR_UNK
     fi
   fi
 
-  agsbx_log_ok "Airgosbx full uninstall complete (removed ${_AGSBX_UNINST_REMOVED_COUNT} managed item(s))"
+  agsbx_log_ok_dual \
+    "AirGoSBX 完整卸載完成（共移除 ${_AGSBX_UNINST_REMOVED_COUNT} 個受管項目）" \
+    "Airgosbx full uninstall complete (removed ${_AGSBX_UNINST_REMOVED_COUNT} managed item(s))"
   if [ -n "$_AGSBX_UNINST_PRESERVED_UNKNOWN" ]; then
-    agsbx_log_warn "preserved unmanaged/unknown path(s) (root directory kept intact where non-empty):"
+    agsbx_log_warn_dual \
+      "已保留以下未受管／外部路徑（非空目錄不強制刪除）：" \
+      "preserved unmanaged/unknown path(s) (root directory kept intact where non-empty):"
     while IFS= read -r line; do
       [ -n "$line" ] && agsbx_log_warn "  - ${line}"
     done <<EOF_FULL_UNK
 $_AGSBX_UNINST_PRESERVED_UNKNOWN
 EOF_FULL_UNK
   fi
+  agsbx_ui_print_shortcuts 'uninstalled'
 
   [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
   return 0

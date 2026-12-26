@@ -32,14 +32,25 @@ agsbx_summary_should_show_links() {
 
 _agsbx_summary_human_op_label() {
   case "${1:-status}" in
-    status)        printf '即時狀態總覽' ;;
-    install)       printf '初次部署完成' ;;
-    rep)           printf '配置重建完成' ;;
-    'cert reload') printf '憑證重載完成' ;;
-    'cert rotate') printf '憑證輪替完成' ;;
+    status)          printf '即時狀態總覽' ;;
+    install)         printf '初次部署完成' ;;
+    rep)             printf '配置重建完成' ;;
+    'cert reload')   printf '憑證重載完成' ;;
+    'cert rotate')   printf '憑證輪替完成' ;;
     'cert rollback') printf '憑證回切完成' ;;
-    check:*)       printf '環境檢查 (%s)' "${1#check:}" ;;
-    *)             printf '%s' "${1:-status}" ;;
+    upx)             printf 'Xray 核心升級完成' ;;
+    downx)           printf 'Xray 核心降級完成' ;;
+    ups)             printf 'Sing-box 核心升級完成' ;;
+    downs)           printf 'Sing-box 核心降級完成' ;;
+    upm)             printf 'Mita 核心升級完成' ;;
+    update)          printf '管理程式更新完成' ;;
+    upacme)          printf 'acme.sh 客戶端更新完成' ;;
+    start:*)         printf '服務啟動完成 (%s)' "${1#start:}" ;;
+    stop:*)          printf '服務停止完成 (%s)' "${1#stop:}" ;;
+    restart:*)       printf '服務重啟完成 (%s)' "${1#restart:}" ;;
+    reload:*)        printf '配置重載完成 (%s)' "${1#reload:}" ;;
+    check:*)         printf '環境檢查 (%s)' "${1#check:}" ;;
+    *)               printf '%s' "${1:-status}" ;;
   esac
 }
 
@@ -89,13 +100,13 @@ agsbx_summary_print_redacted() {
   fi
 
   if [ "$human" -eq 1 ]; then
-    agsbx_ui_section "AirGoSBX $(_agsbx_summary_human_op_label "$op_label")" "${AGSBX_VERSION:-v2.0.0 (261225.15)}"
+    agsbx_ui_section "AirGoSBX $(_agsbx_summary_human_op_label "$op_label")" "${AGSBX_VERSION:-v2.0.0 (261226)}"
     agsbx_ui_subsection '主機與部署概覽'
     agsbx_ui_kv_row '部署狀態：' "$(_agsbx_summary_human_takeover_badge "$takeover_st")" 14
     agsbx_ui_kv_row '系統環境：' "${os_name} / ${arch} / ${init_be}" 14
     agsbx_ui_kv_row '管理程式：' "$([ "$app_st" = 'installed' ] && printf '%s已安裝%s' "$c_g" "$c_0" || printf '%s開發樹%s' "$c_d" "$c_0") (${AGSBX_ACTIVE_RELEASE_ID:-source_tree})  |  獨立調優：$([ "$tuning_st" = 'present' ] && printf '%s已套用%s' "$c_c" "$c_0" || printf '%s未啟用%s' "$c_d" "$c_0")" 14
   else
-    printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261225.15)}" "$takeover_st" "$op_label"
+    printf 'Airgosbx %s  [%s]  op=%s\n' "${AGSBX_VERSION:-v2.0.0 (261226)}" "$takeover_st" "$op_label"
     printf 'Host: os=%s arch=%s init=%s  |  App: %s (%s)  |  Sys-Tuning: %s\n' \
       "$os_name" "$arch" "$init_be" "$app_st" "${AGSBX_ACTIVE_RELEASE_ID:-source_tree}" "$tuning_st"
   fi
@@ -426,9 +437,13 @@ agsbx_summary_print_deploy_result() {
   local rc=0
 
   agsbx_summary_print_redacted "$op_label" || true
+  if agsbx_ui_is_human && declare -F agsbx_diag_pqc_report_cores >/dev/null 2>&1; then
+    printf '\n'
+    agsbx_diag_pqc_report_cores || true
+  fi
   if agsbx_summary_should_show_links "$showlinks_policy"; then
     printf '\n'
-    agsbx_export_list_run basic || rc=$?
+    _AGSBX_IN_DEPLOY_RESULT=1 agsbx_export_list_run basic || rc=$?
     if [ "$rc" -ne 0 ]; then
       agsbx_log_warn "unable to render node links after ${op_label} (rc=${rc}); deployment remains committed"
     fi
@@ -439,6 +454,22 @@ agsbx_summary_print_deploy_result() {
     else
       agsbx_log_info "node links hidden (showlinks=${showlinks_policy}); run 'agsbx list' or 'agsbx export' to view"
     fi
+  fi
+
+  if agsbx_ui_is_human; then
+    local _el="${_AGSBX_DEPLOY_ELAPSED_SEC:-}"
+    local _el_txt=''
+    case "$_el" in
+      ''|*[!0-9]*) _el_txt='' ;;
+      *) _el_txt="（耗時 ${_el} 秒）" ;;
+    esac
+    printf '\n'
+    if agsbx_tty_supports_color 1; then
+      printf '  \033[1;32m✓ AirGoSBX 部署與本地啟動檢查通過%s；實際外網連通性請以客戶端實測為準。\033[0m\n' "$_el_txt"
+    else
+      printf '  ✓ AirGoSBX 部署與本地啟動檢查通過%s；實際外網連通性請以客戶端實測為準。\n' "$_el_txt"
+    fi
+    agsbx_ui_print_shortcuts 'deployed'
   fi
   return 0
 }

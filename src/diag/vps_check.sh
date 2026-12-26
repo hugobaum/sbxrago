@@ -201,12 +201,14 @@ _agsbx_diag_probe_external_net() {
   work_dir=$(mktemp -d "${TMPDIR:-/tmp}/.agsbx-diag-net.XXXXXX") || return 1
   chmod 0700 -- "$work_dir" || { rm -rf -- "$work_dir"; return 1; }
 
+  agsbx_ui_wait_start '正在並發探測公網 IPv4／IPv6 位址（完成立即退出）' "${AGSBX_DIAG_PROBE_TIMEOUT:-5}"
   ( _agsbx_diag_https_get 4 "${AGSBX_DIAG_IP4_URL}" "${work_dir}/ip4.txt" ) </dev/null 3>&- 8>&- 9>&- &
   pid4=$!
   ( _agsbx_diag_https_get 6 "${AGSBX_DIAG_IP6_URL}" "${work_dir}/ip6.txt" ) </dev/null 3>&- 8>&- 9>&- &
   pid6=$!
   pids=( "$pid4" "$pid6" )
   agsbx_proc_wait_pids "${pids[@]}"
+  agsbx_ui_wait_end clear
 
   if [ -s "${work_dir}/ip4.txt" ]; then
     raw=$(LC_ALL=C tr -d ' \t\r\n' < "${work_dir}/ip4.txt")
@@ -230,7 +232,9 @@ _agsbx_diag_probe_external_net() {
       pids+=( "$pid_g6" )
     fi
     if [ "${#pids[@]}" -gt 0 ]; then
+      agsbx_ui_wait_start '正在查詢公網 IP 歸屬地與 ASN 資訊（完成立即退出）' "${AGSBX_DIAG_PROBE_TIMEOUT:-5}"
       agsbx_proc_wait_pids "${pids[@]}"
+      agsbx_ui_wait_end clear
     fi
 
     if [ -s "${work_dir}/geo4.json" ]; then

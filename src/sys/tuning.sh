@@ -319,6 +319,7 @@ _agsbx_tune_apply_net() {
 
   prof=$(_agsbx_tune_mem_profile)
   IFS=' ' read -r tier mem_mb tcp_max udp_max def_buf <<< "$prof"
+  agsbx_ui_step_note "正在套用網路 sysctl 參數調優（檔位: ${tier} / ${mem_mb} MiB）..."
 
   avail_cc=$(_agsbx_tune_sysctl_read 'net.ipv4.tcp_available_congestion_control' 2>/dev/null) || avail_cc=''
   case " ${avail_cc} " in
@@ -431,6 +432,7 @@ _agsbx_tune_apply_net() {
   agsbx_kv_set TUNE_APP_ST 'net.tier' "$tier" || return 1
   agsbx_kv_set TUNE_APP_ST 'net.mem_mb' "$mem_mb" || return 1
   agsbx_kv_set TUNE_APP_ST 'net.bbr' "$bbr_avail" || return 1
+  agsbx_ui_step_ok "網路 sysctl 調優已生效（檔位: ${tier} | BBR: ${bbr_avail}）"
 
   for k in $written_keys; do
     if ! agsbx_kv_has TUNE_APP_ST "orig.${k}"; then
@@ -487,6 +489,7 @@ _agsbx_tune_apply_journald() {
 
   [ "$did_write" = 'yes' ] || return 0
 
+  agsbx_ui_step_note '正在寫入 systemd-journald 日誌上限配置並平滑重載...'
   agsbx_fs_ensure_dir "$jrn_dir" 0755 "$jrn_dir" || return 1
   _agsbx_fs_atomic_write_str "$jrn_f" 0644 "$body" || {
     agsbx_log_err "failed writing ${jrn_f}"
@@ -496,6 +499,7 @@ _agsbx_tune_apply_journald() {
   agsbx_svc_reload_system_unit 'systemd-journald' || {
     agsbx_log_warn "systemd-journald reload reported non-zero after writing ${jrn_f}"
   }
+  agsbx_ui_step_ok 'systemd-journald 日誌容量上限已套用'
 
   agsbx_kv_set TUNE_APP_ST 'journald.managed' 'yes' || return 1
   if [ "$ext_use" = 'no' ]; then
@@ -806,6 +810,7 @@ agsbx_sys_tuning_preview() {
 
   prof=$(_agsbx_tune_mem_profile)
   IFS=' ' read -r tier mem_mb tcp_max udp_max def_buf <<< "$prof"
+  agsbx_ui_step_note "正在套用網路 sysctl 參數調優（檔位: ${tier} / ${mem_mb} MiB）..."
 
   if command -v sysctl >/dev/null 2>&1; then
     avail_cc=$(_agsbx_tune_sysctl_read 'net.ipv4.tcp_available_congestion_control' 2>/dev/null) || avail_cc=''
@@ -1003,14 +1008,20 @@ agsbx_sys_tuning_cli() {
   fi
 
   if [ "$action" = 'apply' ]; then
+    agsbx_ui_step "正在套用獨立系統調優（範圍: ${scope}）..."
     agsbx_sys_tuning_apply "$scope" || rc=$?
     if [ "$rc" -eq 0 ]; then
-      agsbx_log_ok "system tuning applied cleanly (scope=${scope})"
+      agsbx_log_ok_dual \
+        "獨立系統調優已套用完成（範圍: ${scope}）" \
+        "system tuning applied cleanly (scope=${scope})"
     fi
   else
+    agsbx_ui_step "正在還原未修改的獨立系統調優（範圍: ${scope}）..."
     agsbx_sys_tuning_restore "$scope" || rc=$?
     if [ "$rc" -eq 0 ]; then
-      agsbx_log_ok "system tuning restore completed (scope=${scope})"
+      agsbx_log_ok_dual \
+        "獨立系統調優還原完成（範圍: ${scope}）" \
+        "system tuning restore completed (scope=${scope})"
     fi
   fi
 

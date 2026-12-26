@@ -168,15 +168,19 @@ _agsbx_mita_wait_daemon() {
   local sleep_sec="${AGSBX_MITA_POLL_SLEEP:-0.25}"
   local i=0 st='' rc=0
 
+  agsbx_ui_wait_start '正在等待 Mita 系統背景服務就緒（就緒後立即退出）' 0
   while [ "$i" -lt "$max_tries" ]; do
     rc=0
     st=$(agsbx_core_mita_rpc_status) || rc=$?
     if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; then
+      agsbx_ui_wait_end ok 'Mita 系統背景服務已就緒'
       return 0
     fi
     i=$(( i + 1 ))
+    agsbx_ui_wait_tick 0
     sleep "$sleep_sec" 2>/dev/null || sleep 1
   done
+  agsbx_ui_wait_end fail '等待 Mita 背景服務就緒逾時'
   return 1
 }
 
@@ -185,15 +189,19 @@ _agsbx_mita_wait_running() {
   local sleep_sec="${AGSBX_MITA_POLL_SLEEP:-0.25}"
   local i=0 st='' rc=0
 
+  agsbx_ui_wait_start '正在等待 Mieru 代理進入 RUNNING 狀態（啟動後立即退出）' 0
   while [ "$i" -lt "$max_tries" ]; do
     rc=0
     st=$(agsbx_core_mita_rpc_status) || rc=$?
     if [ "$rc" -eq 0 ] && [ "$st" = 'RUNNING' ]; then
+      agsbx_ui_wait_end ok 'Mieru 代理已進入 RUNNING 狀態'
       return 0
     fi
     i=$(( i + 1 ))
+    agsbx_ui_wait_tick 0
     sleep "$sleep_sec" 2>/dev/null || sleep 1
   done
+  agsbx_ui_wait_end fail '等待 Mieru 代理進入 RUNNING 狀態逾時'
   return 1
 }
 
@@ -258,7 +266,8 @@ _agsbx_mita_run_pkg_cmd() {
   tmp_out=$(mktemp "${TMPDIR:-/tmp}/.agsbx-mita-pkg.XXXXXX") || return 1
   chmod 0600 -- "$tmp_out" || { rm -f -- "$tmp_out"; return 1; }
 
-  agsbx_http_run_clean_env "$@" >"$tmp_out" 2>&1 8>&- 9>&- || rc=$?
+  agsbx_ui_run_with_wait "正在執行 Mita 系統套件操作 (${label})，請稍候" 0 "$tmp_out" \
+    agsbx_http_run_clean_env "$@" || rc=$?
   {
     printf '=== [%s] %s (rc=%s) ===\n' "$(LC_ALL=C date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || printf 'utc')" "$label" "$rc"
     cat -- "$tmp_out"
@@ -268,6 +277,8 @@ _agsbx_mita_run_pkg_cmd() {
 
   if [ "$rc" -ne 0 ]; then
     agsbx_log_err "Mita package command '${label}' failed (rc=${rc}); full output logged to ${log_file}"
+  else
+    agsbx_ui_step_ok "Mita 系統套件操作完成 (${label})"
   fi
   rm -f -- "$tmp_out"
   return "$rc"
@@ -1248,6 +1259,7 @@ agsbx_core_mita_uninstall() {
   [ -n "$fmt" ] || fmt=$(agsbx_core_mita_detect_pkg_fmt 2>/dev/null) || fmt=''
 
   # Clean managed UFW slot & secondary drop-in first
+  agsbx_ui_step_note '正在清理 Mita 防火牆規則與服務依賴並停止代理...'
   if declare -F agsbx_fw_ufw_cleanup_rule >/dev/null 2>&1; then
     agsbx_fw_ufw_cleanup_rule 'mieru' 'clean' || return 1
   fi
@@ -1281,6 +1293,7 @@ agsbx_core_mita_uninstall() {
   fi
 
   # VPS-02: Remove stopped runtime residue & empty dirs, and remove user/group ONLY if created by us
+  agsbx_ui_step_note '正在清理 Mita 運行殘留檔案與託管帳號...'
   _agsbx_mita_cleanup_runtime_residue || {
     agsbx_kv_set MITA_UNINST 'cleanup_pending' 'yes' || true
     agsbx_kv_write "$state_file" MITA_UNINST 'mita_state' 1 0600 || true
@@ -1296,6 +1309,7 @@ agsbx_core_mita_uninstall() {
 
   agsbx_svc_daemon_reload_if_needed 'force' || true
   agsbx_fs_safe_remove_file "$state_file" || return 1
+  agsbx_ui_step_ok 'Mita 系統套件與殘留檔案已清理完成'
   return 0
 }
 

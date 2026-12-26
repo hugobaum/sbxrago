@@ -212,6 +212,7 @@ agsbx_acme_install_or_update_client() {
 
   api_url="https://api.github.com/repos/${repo}/releases/latest"
   api_json="${stage_dir}/release.json"
+  agsbx_ui_step_note '正在查詢 acme.sh 官方最新發行版本...'
   agsbx_http_fetch_json "$api_url" "$api_json" "$allow_hosts" 30 || {
     rc=$?
     rm -rf -- "$stage_dir"
@@ -281,6 +282,7 @@ EOF_ACME_REL
   if [ "$need_dns_cf" = 'yes' ]; then
     dns_url="https://raw.githubusercontent.com/${repo}/${tag}/dnsapi/dns_cf.sh"
     new_dns="${stage_dir}/dns_cf.sh"
+    agsbx_ui_step_note "正在下載 Cloudflare DNS-01 外掛 dns_cf.sh (${tag})..."
     agsbx_http_fetch_file "$dns_url" "$new_dns" "$allow_hosts" 60 || {
       rc=$?
       rm -rf -- "$stage_dir"
@@ -328,6 +330,7 @@ EOF_ACME_REL
     return 1
   fi
   rm -rf -- "$stage_dir"
+  agsbx_ui_step_ok "acme.sh (${tag}) 已完成完整性與語法校驗"
 
   agsbx_acme_verify_local_client "$need_dns_cf" "$mode" "$acme_dir" "$out_ns"
 }
@@ -670,7 +673,6 @@ agsbx_acme_issue() {
     fi
 
     # 1. Register account with timeout and closed lock FDs
-    agsbx_ui_step_note "正在向 ${ca} 註冊帳戶並透過 ${mode} 申請憑證：${identifiers_space}..."
     reg_args=( 'bash' "$acme_script" '--home' "$acme_home" '--register-account' '--server' "$ca" )
     [ -z "$acmem" ] || reg_args+=( '-m' "$acmem" )
     [ "$ca" != 'sslcom' ] || reg_args+=( '--ecc' )
@@ -679,7 +681,8 @@ agsbx_acme_issue() {
     chmod 0600 -- "$attempt_log" || { rm -f -- "$attempt_log"; return 1; }
 
     ca_rc=0
-    agsbx_proc_run_timeout "$register_timeout" "${reg_args[@]}" > "$attempt_log" 2>&1 8>&- 9>&- || ca_rc=$?
+    agsbx_ui_run_with_wait "正在向 ${ca} 註冊 ACME 帳戶（完成立即退出）" \
+      "$register_timeout" "$attempt_log" "${reg_args[@]}" || ca_rc=$?
     cat -- "$attempt_log" >> "$acme_log" 2>/dev/null || true
     chmod 0600 -- "$acme_log" 2>/dev/null || true
     [ ! -f "${acme_home}/account.conf" ] || chmod 0600 -- "${acme_home}/account.conf" 2>/dev/null || true
@@ -717,10 +720,12 @@ agsbx_acme_issue() {
         [ -z "$cf_zone" ]  || export CF_Zone_ID="$cf_zone"
         [ -z "$cf_key" ]   || export CF_Key="$cf_key"
         [ -z "$cf_email" ] || export CF_Email="$cf_email"
-        agsbx_proc_run_timeout "$ca_timeout" "${issue_args[@]}"
-      ) > "$attempt_log" 2>&1 8>&- 9>&- || ca_rc=$?
+        agsbx_ui_run_with_wait "正在透過 ${ca} (Cloudflare DNS-01) 申請憑證：${primary_id}（完成立即退出）" \
+          "$ca_timeout" "$attempt_log" "${issue_args[@]}"
+      ) || ca_rc=$?
     else
-      agsbx_proc_run_timeout "$ca_timeout" "${issue_args[@]}" > "$attempt_log" 2>&1 8>&- 9>&- || ca_rc=$?
+      agsbx_ui_run_with_wait "正在透過 ${ca} (${mode}) 申請憑證：${primary_id}（完成立即退出）" \
+        "$ca_timeout" "$attempt_log" "${issue_args[@]}" || ca_rc=$?
     fi
 
     cat -- "$attempt_log" >> "$acme_log" 2>/dev/null || true
@@ -853,7 +858,8 @@ EOF_FLOOR
   chmod 0600 -- "$attempt_log" || { rm -f -- "$attempt_log"; return 1; }
 
   ren_rc=0
-  agsbx_proc_run_timeout 600 "${renew_args[@]}" > "$attempt_log" 2>&1 8>&- 9>&- || ren_rc=$?
+  agsbx_ui_run_with_wait "正在透過 ${ca} (${mode}) 續簽憑證：${primary_id}（完成立即退出）" \
+    600 "$attempt_log" "${renew_args[@]}" || ren_rc=$?
   cat -- "$attempt_log" >> "$acme_log" 2>/dev/null || true
   chmod 0600 -- "$acme_log" 2>/dev/null || true
 

@@ -11,6 +11,83 @@ agsbx_export_redact_uri() {
   agsbx_redact_url "$uri"
 }
 
+_agsbx_export_proto_human_name() {
+  case "${1:-}" in
+    vlpt)     printf 'VLESS+Reality+Vision' ;;
+    xhpt)     printf 'VLESS+XHTTP+Reality' ;;
+    xhypt)    printf 'Hysteria2 (Xray)' ;;
+    vxpt)     printf 'VLESS+XHTTP' ;;
+    vwpt)     printf 'VLESS+WS' ;;
+    xvcdnpt)  printf 'VLESS+XHTTP+CDN' ;;
+    xvargopt) printf 'VLESS+XHTTP+Argo' ;;
+    xdns)     printf 'VLESS+XDNS' ;;
+    xicmp)    printf 'VLESS+XICMP' ;;
+    xdrive)   printf 'VLESS+XDrive' ;;
+    shypt)    printf 'Hysteria2 (Sing-box)' ;;
+    tupt)     printf 'TUIC v5' ;;
+    anpt)     printf 'AnyTLS' ;;
+    arpt)     printf 'AnyReality' ;;
+    sspt)     printf 'Shadowsocks-2022' ;;
+    vmpt)     printf 'VMess+WS' ;;
+    sopt)     printf 'SOCKS5' ;;
+    naive)    printf 'NaiveProxy' ;;
+    mieru)    printf 'Mieru' ;;
+    *)        printf '%s' "${1:-unknown}" ;;
+  esac
+}
+
+# Resolve human-readable outbound routing badge for a protocol (read-only, TTY only).
+# Expects EXP_LIST_SEC (if has_sec='yes') and EXP_LIST_WARP_R (if has_warp='yes') preloaded.
+_agsbx_export_outbound_badge() {
+  local proto="${1:-}"
+  local core="${2:-}"
+  local has_sec="${3:-no}"
+  local has_warp="${4:-no}"
+  local sec_grps='' g='' gp='' gsch=''
+
+  if [ "$has_sec" = 'yes' ]; then
+    _agsbx_kv_get_into EXP_LIST_SEC 'groups' sec_grps || sec_grps=''
+    for g in $sec_grps; do
+      _agsbx_kv_get_into EXP_LIST_SEC "${g}.protos" gp || gp=''
+      case " ${gp} " in
+        *" ${proto} "*)
+          _agsbx_kv_get_into EXP_LIST_SEC "${g}.scheme" gsch || gsch=''
+          printf '出站：二級代理 B%s%s' "${g#b}" "${gsch:+ (${gsch})}"
+          return 0
+          ;;
+      esac
+    done
+  fi
+
+  if [ "$has_warp" = 'yes' ]; then
+    local used='no' fb='direct' cidr=''
+    if [ "$core" = 'xray' ]; then
+      _agsbx_kv_get_into EXP_LIST_WARP_R 'xr_used' used || used='no'
+      _agsbx_kv_get_into EXP_LIST_WARP_R 'xr_fallback' fb || fb='direct'
+      _agsbx_kv_get_into EXP_LIST_WARP_R 'xr_cidr_json' cidr || cidr=''
+    elif [ "$core" = 'singbox' ]; then
+      _agsbx_kv_get_into EXP_LIST_WARP_R 'sb_used' used || used='no'
+      _agsbx_kv_get_into EXP_LIST_WARP_R 'sb_fallback' fb || fb='direct'
+      _agsbx_kv_get_into EXP_LIST_WARP_R 'sb_cidr_json' cidr || cidr=''
+    fi
+    if [ "$used" = 'yes' ]; then
+      if [ "$fb" = 'warp-out' ]; then
+        printf '出站：WARP (雙棧)'
+      elif [ "$cidr" = '"0.0.0.0/0"' ]; then
+        printf '出站：WARP(v4)／直連(v6)'
+      elif [ "$cidr" = '"::/0"' ]; then
+        printf '出站：WARP(v6)／直連(v4)'
+      else
+        printf '出站：WARP'
+      fi
+      return 0
+    fi
+  fi
+
+  printf '出站：直連'
+  return 0
+}
+
 # Returns 0 if space-separated protocol list has >=1 subscription-eligible URI protocol
 agsbx_export_has_subscription_protos() {
   local IFS=$' \t\n'
@@ -617,7 +694,44 @@ EOF_JSON_NODES
         agsbx_ui_hr
       fi
 
-      local node_printed=0
+      local _has_sec='no' _has_warp='no' _warp_r='' _hop_shy='' _hop_xhy='' _cert_mode=''
+      local _naive_site='' _naive_u='' _naive_p='' _socks_u='' _socks_p=''
+      local _m_proto='' _m_mtu='' _m_mux='' _m_hs=''
+      _agsbx_kv_get_into EXP_LIST_DEPLOY 'warp_rule' _warp_r || _warp_r=''
+      _agsbx_kv_get_into EXP_LIST_DEPLOY 'hop_shypt' _hop_shy || _hop_shy=''
+      _agsbx_kv_get_into EXP_LIST_DEPLOY 'hop_xhypt' _hop_xhy || _hop_xhy=''
+      if [ -n "$_warp_r" ] && declare -F agsbx_warp_resolve_rule >/dev/null 2>&1 \
+        && agsbx_warp_resolve_rule "$_warp_r" EXP_LIST_WARP_R 2>/dev/null; then
+        _has_warp='yes'
+      fi
+      if [ -f "${AGSBX_DIR_SECONDARY:-}/index.kv" ] && [ ! -L "${AGSBX_DIR_SECONDARY:-}/index.kv" ] \
+        && agsbx_kv_load "${AGSBX_DIR_SECONDARY}/index.kv" EXP_LIST_SEC 'secondary_index' 1 2>/dev/null; then
+        _has_sec='yes'
+      fi
+      if [ -f "${AGSBX_FILE_CERT_ACTIVE:-}" ] && [ ! -L "${AGSBX_FILE_CERT_ACTIVE:-}" ] \
+        && agsbx_kv_load "${AGSBX_FILE_CERT_ACTIVE}" EXP_LIST_CM 'cert_active' 1 2>/dev/null; then
+        _agsbx_kv_get_into EXP_LIST_CM 'mode' _cert_mode || _cert_mode=''
+      fi
+      if [ -f "${AGSBX_FILE_SECRET_NAIVE:-}" ] && [ ! -L "${AGSBX_FILE_SECRET_NAIVE:-}" ] \
+        && agsbx_kv_load "${AGSBX_FILE_SECRET_NAIVE}" EXP_LIST_NV 'naive_credentials' 1 2>/dev/null; then
+        _agsbx_kv_get_into EXP_LIST_NV 'site' _naive_site || _naive_site=''
+        _agsbx_kv_get_into EXP_LIST_NV 'username' _naive_u || _naive_u=''
+        _agsbx_kv_get_into EXP_LIST_NV 'password' _naive_p || _naive_p=''
+      fi
+      if [ -f "${AGSBX_DIR_SECRETS:-}/socks.kv" ] && [ ! -L "${AGSBX_DIR_SECRETS:-}/socks.kv" ] \
+        && agsbx_kv_load "${AGSBX_DIR_SECRETS}/socks.kv" EXP_LIST_SO 'socks_cred' 1 2>/dev/null; then
+        _agsbx_kv_get_into EXP_LIST_SO 'username' _socks_u || _socks_u=''
+        _agsbx_kv_get_into EXP_LIST_SO 'password' _socks_p || _socks_p=''
+      fi
+      if [ -f "${AGSBX_FILE_STATE_MITA:-}" ] && [ ! -L "${AGSBX_FILE_STATE_MITA:-}" ] \
+        && agsbx_kv_load "${AGSBX_FILE_STATE_MITA}" EXP_LIST_MT 'mita_state' 1 2>/dev/null; then
+        _agsbx_kv_get_into EXP_LIST_MT 'protocol' _m_proto || _m_proto=''
+        _agsbx_kv_get_into EXP_LIST_MT 'mtu' _m_mtu || _m_mtu=''
+        _agsbx_kv_get_into EXP_LIST_MT 'mux' _m_mux || _m_mux=''
+        _agsbx_kv_get_into EXP_LIST_MT 'handshake' _m_hs || _m_hs=''
+      fi
+
+      local node_printed=0 _prev_p='' _pname='' _ob_badge='' _naive_meta_shown=0
       while IFS=$'\t' read -r p core port label uri; do
         [ -n "$p" ] || continue
         if [ "$redact" = 'yes' ]; then
@@ -625,17 +739,57 @@ EOF_JSON_NODES
         else
           out_uri="$uri"
         fi
-        printf '\n'
-        if [ "$mode" = 'net' ]; then
-          agsbx_ui_node_title "$label" "[${core} | ${p} | ${host_addr}:${port}]"
+        if [ -n "$_prev_p" ] && [ "$_prev_p" != "$p" ]; then
+          printf '\n\n'
         else
-          agsbx_ui_node_title "$label" "[${core} | ${p} | :${port}]"
+          printf '\n'
+        fi
+        _pname=$(_agsbx_export_proto_human_name "$p")
+        _ob_badge=$(_agsbx_export_outbound_badge "$p" "$core" "$_has_sec" "$_has_warp")
+        if [ "$mode" = 'net' ]; then
+          agsbx_ui_node_title "$label" "[${_pname} | ${core} | ${host_addr}:${port} | ${_ob_badge}]"
+        else
+          agsbx_ui_node_title "$label" "[${_pname} | ${core} | :${port} | ${_ob_badge}]"
         fi
         printf '%s\n' "$out_uri"
+        case "$p" in
+          shypt)
+            [ -z "$_hop_shy" ] || agsbx_ui_note "UDP 埠跳躍範圍：${_hop_shy} -> ${port}"
+            [ "$_cert_mode" != 'selfsigned' ] || agsbx_ui_note '目前為自簽憑證，客戶端須允許跳過憑證驗證（insecure=1）。'
+            ;;
+          xhypt)
+            [ -z "$_hop_xhy" ] || agsbx_ui_note "UDP 埠跳躍範圍：${_hop_xhy} -> ${port}"
+            [ "$_cert_mode" != 'selfsigned' ] || agsbx_ui_note '目前為自簽憑證，客戶端須允許跳過憑證驗證（insecure=1）。'
+            ;;
+          tupt|anpt)
+            [ "$_cert_mode" != 'selfsigned' ] || agsbx_ui_note '目前為自簽憑證，客戶端須允許跳過憑證驗證（insecure=1）。'
+            ;;
+          naive)
+            if [ "$_naive_meta_shown" -eq 0 ] && [ -n "$_naive_site" ]; then
+              _naive_meta_shown=1
+              if [ "$redact" = 'yes' ]; then
+                agsbx_ui_note "偽裝反代：https://${_naive_site}  |  帳號／密碼：<redacted>"
+              else
+                agsbx_ui_note "偽裝反代：https://${_naive_site}  |  帳號：${_naive_u}  |  密碼：${_naive_p}"
+              fi
+            fi
+            ;;
+          mieru)
+            [ -z "$_m_proto" ] || agsbx_ui_note "傳輸：${_m_proto} | MTU：${_m_mtu:-1400} | 多路複用：${_m_mux:-MULTIPLEXING_LOW} | 握手：${_m_hs:-HANDSHAKE_STANDARD}"
+            ;;
+          sopt)
+            if [ "$redact" != 'yes' ] && [ -n "$_socks_u" ]; then
+              agsbx_ui_note "SOCKS5 帳號：${_socks_u}  |  密碼：${_socks_p}"
+            fi
+            agsbx_ui_warn_line 'SOCKS5 為明文代理協議，建議僅用於可信網路或上游中轉。'
+            ;;
+        esac
+        _prev_p="$p"
         node_printed=1
       done <<EOF_TEXT_NODES_HUMAN
 $nodes
 EOF_TEXT_NODES_HUMAN
+      unset _naive_p _socks_p
 
       local has_special_human=0
       for p in $protos; do
@@ -721,6 +875,9 @@ EOF_TEXT_NODES_HUMAN
           && agsbx_ui_kv_row 'Mihomo YAML：' "${AGSBX_DIR_EXPORT}/clmi.yaml" 14
       fi
       [ "$node_printed" -eq 1 ] && printf '\n'
+      if [ "${_AGSBX_IN_DEPLOY_RESULT:-0}" != '1' ]; then
+        agsbx_ui_print_shortcuts 'deployed'
+      fi
     else
       if [ "$mode" = 'full' ]; then
         printf 'Airgosbx Nodes (%s, tx=%s, redacted=%s)\n' "$ver_str" "$last_tx" "$redact"

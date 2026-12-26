@@ -151,10 +151,19 @@ agsbx_argo_wait_temp_domain() {
   local log_file="${1:-${AGSBX_DIR_LOGS:-}/cloudflared.log}"
   local max_tries="${2:-${AGSBX_ARGO_TEMP_WAIT_TRIES:-40}}"
   local sleep_sec="${3:-${AGSBX_ARGO_TEMP_POLL_SLEEP:-0.3}}"
-  local i=0 dom='' st='' insp_rc=0 pid=''
+  local i=0 dom='' st='' insp_rc=0 pid='' max_wait_sec=0
 
+  case "$sleep_sec" in
+    0.3) max_wait_sec=$(( (max_tries * 3 + 9) / 10 )) ;;
+    0.5) max_wait_sec=$(( (max_tries + 1) / 2 )) ;;
+    *[!0-9]*|'') max_wait_sec=0 ;;
+    *) max_wait_sec=$(( max_tries * sleep_sec )) ;;
+  esac
+
+  agsbx_ui_wait_start '正在等待 Cloudflare Argo 臨時隧道分配域名（完成立即退出）' "$max_wait_sec"
   while [ "$i" -lt "$max_tries" ]; do
     if dom=$(agsbx_argo_extract_temp_domain "$log_file"); then
+      agsbx_ui_wait_end ok "Argo 臨時域名已就緒：${dom}"
       printf '%s\n' "$dom"
       return 0
     fi
@@ -164,14 +173,17 @@ agsbx_argo_wait_temp_domain() {
       _agsbx_kv_get_into ARGO_WAIT_SVC 'active_state' st || st='unknown'
       _agsbx_kv_get_into ARGO_WAIT_SVC 'main_pid' pid || pid='0'
       if [ "$st" != 'active' ] || ! agsbx_proc_valid_pid "$pid"; then
+        agsbx_ui_wait_end fail "Cloudflared 進程異常退出（state=${st}）"
         agsbx_log_err "temporary Argo cloudflared exited before assigning trycloudflare domain (state=${st}, pid=${pid})"
         return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
       fi
     fi
     i=$(( i + 1 ))
+    agsbx_ui_wait_tick "$max_wait_sec"
     sleep "$sleep_sec" 2>/dev/null || sleep 1
   done
 
+  agsbx_ui_wait_end fail '等待 Cloudflare Argo 臨時隧道域名逾時'
   agsbx_log_err "timed out waiting for temporary Argo trycloudflare.com domain"
   return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
 }

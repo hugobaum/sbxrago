@@ -409,7 +409,27 @@ _agsbx_http_fetch_via_wget() {
     wget_args+=( -- "$cur_url" )
 
     wget_rc=0
-    agsbx_http_run_clean_env "${wget_args[@]}" 2>"$hdr_file" || wget_rc=$?
+    if [ "$use_bar" = 'yes' ] && declare -F agsbx_ui_wait_start >/dev/null 2>&1; then
+      local w_pid=''
+      agsbx_ui_wait_start "正在下載：${cur_url##*/}" "$max_time"
+      ( agsbx_http_run_clean_env "${wget_args[@]}" ) </dev/null >/dev/null 2>"$hdr_file" 8>&- 9>&- &
+      w_pid=$!
+      while kill -0 "$w_pid" 2>/dev/null; do
+        if [ "${_AGSBX_TX_SIGNAL_CAUGHT:-0}" -ne 0 ]; then
+          kill -TERM "$w_pid" 2>/dev/null || true
+          wait "$w_pid" 2>/dev/null || true
+          agsbx_ui_wait_end fail '下載已中斷'
+          rm -f -- "$hdr_file"
+          return "$_AGSBX_TX_SIGNAL_CAUGHT"
+        fi
+        agsbx_ui_wait_tick "$max_time"
+        sleep 0.25 2>/dev/null || sleep 1
+      done
+      wait "$w_pid" || wget_rc=$?
+      agsbx_ui_wait_end clear
+    else
+      agsbx_http_run_clean_env "${wget_args[@]}" 2>"$hdr_file" || wget_rc=$?
+    fi
     http_code=$(LC_ALL=C awk '
       /^[[:space:]]*HTTP\/[0-9.]+[[:space:]]+[0-9][0-9][0-9]/ {
         c = $2

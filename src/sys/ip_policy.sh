@@ -720,8 +720,13 @@ _agsbx_ip_wait_nm_v4_state() {
   local expected="${2:-}"
   local attempts="${3:-${AGSBX_IP_POLICY_WAIT_ATTEMPTS:-5}}"
   local interval="${AGSBX_IP_POLICY_WAIT_INTERVAL:-1}"
-  local attempt=1 has_v4_addr has_v4_rt has_v6_addr has_v6_rt
+  local attempt=1 has_v4_addr has_v4_rt has_v6_addr has_v6_rt max_wait=0
+  case "${attempts}:${interval}" in
+    *[!0-9:]*) max_wait=0 ;;
+    *) max_wait=$(( attempts * interval )) ;;
+  esac
 
+  agsbx_ui_wait_start "正在等待網卡 ${dev} 套用網路狀態（完成立即退出）" "$max_wait"
   while [ "$attempt" -le "$attempts" ]; do
     has_v4_addr='no'; has_v4_rt='no'; has_v6_addr='no'; has_v6_rt='no'
     if ip -4 -o address show dev "$dev" scope global 2>/dev/null \
@@ -745,22 +750,29 @@ _agsbx_ip_wait_nm_v4_state() {
       disabled)
         if [ "$has_v4_addr" = 'no' ] && [ "$has_v4_rt" = 'no' ] \
           && [ "$has_v6_addr" = 'yes' ] && [ "$has_v6_rt" = 'yes' ]; then
+          agsbx_ui_wait_end ok "網卡 ${dev} 已切換至純 IPv6 狀態"
           return 0
         fi
         ;;
       enabled)
         if [ "$has_v4_addr" = 'yes' ] && [ "$has_v4_rt" = 'yes' ]; then
+          agsbx_ui_wait_end ok "網卡 ${dev} 已恢復 IPv4 位址與預設路由"
           return 0
         fi
         ;;
-      *) return 1 ;;
+      *)
+        agsbx_ui_wait_end clear
+        return 1
+        ;;
     esac
 
     if [ "$attempt" -lt "$attempts" ] && [ "$interval" -gt 0 ] 2>/dev/null; then
+      agsbx_ui_wait_tick "$max_wait"
       sleep "$interval" 2>/dev/null || true
     fi
     attempt=$(( attempt + 1 ))
   done
+  agsbx_ui_wait_end fail "等待網卡 ${dev} 狀態變更逾時"
   return 1
 }
 
@@ -1042,11 +1054,14 @@ agsbx_engine_restore_ip() {
   fi
 
   if [ ! -e "${AGSBX_DIR_IP_POLICY:-}" ] && [ ! -L "${AGSBX_DIR_IP_POLICY:-}" ]; then
-    agsbx_log_info "no active Airgosbx IP policy state found; nothing to restore"
+    agsbx_log_info_dual \
+      '未偵測到受管 IP 策略記錄，無須還原。' \
+      'no active Airgosbx IP policy state found; nothing to restore'
     [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
     return 0
   fi
 
+  agsbx_ui_step '正在還原主機原始 IPv4／IPv6 網路優先策略...'
   agsbx_ip_policy_restore_all || rest_rc=$?
   if [ "$rest_rc" -ne 0 ]; then
     agsbx_log_err "failed restoring original host IP policy (rc=${rest_rc}); backup state preserved under ${AGSBX_DIR_IP_POLICY}"
@@ -1055,7 +1070,9 @@ agsbx_engine_restore_ip() {
   fi
 
   # Keep deployment.kv metadata consistent if a committed deployment exists
+  local _ip_has_dep=0
   if [ -f "${AGSBX_FILE_STATE_DEPLOY:-}" ] && [ ! -L "${AGSBX_FILE_STATE_DEPLOY:-}" ]; then
+    _ip_has_dep=1
     if agsbx_kv_load "${AGSBX_FILE_STATE_DEPLOY}" IPPOL_DEP_UPD 'deployment' 1 2>/dev/null; then
       agsbx_kv_set IPPOL_DEP_UPD 'ipv.action' 'keep' || true
       agsbx_kv_set IPPOL_DEP_UPD 'ipv.value' '' || true
@@ -1063,7 +1080,12 @@ agsbx_engine_restore_ip() {
     fi
   fi
 
-  agsbx_log_ok "original host IP policy restored cleanly (R3-14)"
+  agsbx_log_ok_dual \
+    '已完整還原主機原始 IP 網路策略' \
+    'original host IP policy restored cleanly (R3-14)'
+  if [ "$_ip_has_dep" -eq 1 ]; then
+    agsbx_ui_step_note '提示：如需讓代理服務核心同步重整出站策略，可執行 agsbx res 或 agsbx rep。'
+  fi
   [ "$we_acquired_lock" = 'yes' ] && agsbx_lock_release
   return 0
 }

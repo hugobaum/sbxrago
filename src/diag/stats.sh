@@ -152,7 +152,9 @@ agsbx_diag_stats_print() {
       done
 
       if [ "$win_sec" != '0' ]; then
+        agsbx_ui_wait_start "正在採樣運行中核心的即時 CPU 與連線狀態（${win_sec} 秒）" "$win_sec"
         sleep "$win_sec" 2>/dev/null || sleep 1 2>/dev/null || true
+        agsbx_ui_wait_end clear
       fi
 
       t1=$(_agsbx_diag_stats_read_uptime 2>/dev/null) || t1='0'

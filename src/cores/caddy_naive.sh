@@ -108,6 +108,14 @@ agsbx_core_caddy_prepare_creds() {
   agsbx_kv_write "$dest_kv" CADDY_NEW_CRED 'naive_credentials' 1 0600
 }
 
+_agsbx_core_caddy_xcaddy_build_cmd() {
+  (
+    cd "$1" && env -u GODEBUG xcaddy build \
+      --with github.com/caddyserver/forwardproxy=github.com/klzgrad/forwardproxy@naive \
+      --output "$2"
+  )
+}
+
 # Stage Caddy binary (reuses existing when mode=reuse, downloads amd64 via supply_chain for dl,
 # or builds with preinstalled go + xcaddy for build — strictly D-3 exit 6 if build tools absent).
 # Args: $1=stage_dir, $2=build_mode(reuse|dl|build), $3=existing_bin(opt), $4=arch(opt)
@@ -156,6 +164,7 @@ agsbx_core_caddy_stage_binary() {
         return "${AGSBX_EXIT_PLATFORM_ERR:-6}"
       fi
       agsbx_fs_ensure_dir "$stage_dir" 0700 "$stage_dir" || return 1
+      agsbx_ui_step_note '正在下載並校驗預編譯 Caddy (NaiveProxy) 二進位檔案...'
       agsbx_sc_stage_candidate 'caddy_dl' 'latest' "$stage_dir" 'install' '' "$arch" || sc_rc=$?
       if [ "$sc_rc" -ne 0 ]; then
         return "$sc_rc"
@@ -168,6 +177,7 @@ agsbx_core_caddy_stage_binary() {
         agsbx_log_err "staged Caddy binary missing after download"
         return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
       fi
+      agsbx_ui_step_ok '預編譯 Caddy (NaiveProxy) 二進位檔案校驗完成'
       printf '%s\n' "$cand_bin"
       return 0
       ;;
@@ -177,9 +187,8 @@ agsbx_core_caddy_stage_binary() {
       build_tmp=$(mktemp -d "${stage_dir}/.xcaddy-build.XXXXXX") || return 1
       chmod 0700 -- "$build_tmp" || { rm -rf -- "$build_tmp"; return 1; }
       build_err="${build_tmp}/build.err"
-      if ! ( cd "$build_tmp" && env -u GODEBUG xcaddy build \
-        --with github.com/caddyserver/forwardproxy=github.com/klzgrad/forwardproxy@naive \
-        --output "$out_bin" ) >/dev/null 2>"$build_err"; then
+      if ! agsbx_ui_run_with_wait '正在使用本機 xcaddy 編譯 Caddy (NaiveProxy)（耗時約 1–5 分鐘，請稍候）' 0 "$build_err" \
+        _agsbx_core_caddy_xcaddy_build_cmd "$build_tmp" "$out_bin"; then
         rm -rf -- "$build_tmp"
         agsbx_log_err "xcaddy build failed for NaiveProxy Caddy binary"
         return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
@@ -191,6 +200,7 @@ agsbx_core_caddy_stage_binary() {
         agsbx_log_err "built Caddy binary failed smoke check"
         return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
       fi
+      agsbx_ui_step_ok 'Caddy (NaiveProxy) 本地編譯與冒煙驗證通過'
       printf '%s\n' "$out_bin"
       return 0
       ;;
@@ -417,13 +427,21 @@ agsbx_core_caddy_wait_and_import_cert() {
   local storage_dir="${5:-${AGSBX_DIR_CERT_CADDY:-}}"
   local max_tries="${AGSBX_CADDY_CERT_WAIT_TRIES:-40}"
   local sleep_sec="${AGSBX_CADDY_CERT_POLL_SLEEP:-0.5}"
-  local i=0 st='' pid='' insp_rc=0 imp_rc=0
+  local i=0 st='' pid='' insp_rc=0 imp_rc=0 max_wait_sec=0
 
   agsbx_valid_domain "$domain" || return "${AGSBX_EXIT_INPUT_ERR:-2}"
+  case "$sleep_sec" in
+    0.5) max_wait_sec=$(( (max_tries + 1) / 2 )) ;;
+    *[!0-9]*|'') max_wait_sec=0 ;;
+    *) max_wait_sec=$(( max_tries * sleep_sec )) ;;
+  esac
+
+  agsbx_ui_wait_start "正在等待 Caddy 自動申請並匯入 ${domain} TLS 憑證（完成立即退出）" "$max_wait_sec"
   while [ "$i" -lt "$max_tries" ]; do
     imp_rc=0
     agsbx_cert_import_from_caddy "$storage_dir" "$domain" "$certs_dir" "$out_ns" "$prev_gen" 2>/dev/null || imp_rc=$?
     if [ "$imp_rc" -eq 0 ]; then
+      agsbx_ui_wait_end ok "Caddy 已簽發並匯入 ${domain} TLS 憑證"
       return 0
     fi
     insp_rc=0
@@ -432,14 +450,17 @@ agsbx_core_caddy_wait_and_import_cert() {
       _agsbx_kv_get_into CADDY_CWAIT_SVC 'active_state' st || st='unknown'
       _agsbx_kv_get_into CADDY_CWAIT_SVC 'main_pid' pid || pid='0'
       if [ "$st" != 'active' ] || ! agsbx_proc_valid_pid "$pid"; then
+        agsbx_ui_wait_end fail "Caddy 進程異常停止（state=${st}）"
         agsbx_log_err "Caddy stopped while waiting for ACME certificate issuance for ${domain} (state=${st})"
         return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
       fi
     fi
     i=$(( i + 1 ))
+    agsbx_ui_wait_tick "$max_wait_sec"
     sleep "$sleep_sec" 2>/dev/null || sleep 1
   done
 
+  agsbx_ui_wait_end fail "等待 Caddy 簽發 ${domain} TLS 憑證逾時"
   agsbx_log_err "timed out waiting for Caddy to issue TLS certificate for ${domain} under ${storage_dir}"
   return "${AGSBX_EXIT_RUNTIME_ERR:-1}"
 }
