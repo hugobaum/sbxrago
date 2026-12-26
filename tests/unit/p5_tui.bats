@@ -63,8 +63,10 @@ teardown() {
   [ "$(printf '?' | _agsbx_tui_read_nav_key)" = 'HELP' ]
   [ "$(printf '\033[A' | _agsbx_tui_read_nav_key)" = 'UP' ]
   [ "$(printf '\033[B' | _agsbx_tui_read_nav_key)" = 'DOWN' ]
-  # High-RTT SSH split escape sequence must NEVER trigger accidental Back
+  # High-RTT SSH split escape sequence must NEVER trigger accidental Back;
+  # 3-4 byte CSI sequences (e.g. PageUp \033[5~) must flush cleanly without leaking digits.
   [ "$(printf '\033' | _agsbx_tui_read_nav_key)" = 'NOOP' ]
+  [ "$(printf '\033[5~q' | { _agsbx_tui_read_nav_key; _agsbx_tui_read_nav_key; } | tr '\n' ',')" = 'NOOP,QUIT,' ]
 
   # 1C. Text prompt treats q/b/0 and spaces strictly as literal text; secret prompt masks stdout
   local captured='' sec_out='' sec_val=''

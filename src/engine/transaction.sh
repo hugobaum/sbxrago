@@ -1502,14 +1502,31 @@ agsbx_tx_status() {
     last_tx='CORRUPTED'
   fi
 
-  printf 'takeover_state=%s\n' "$takeover_st"
-  printf 'committed_last_tx_id=%s\n' "$last_tx"
-  printf 'committed_implementation=%s\n' "$impl"
-  printf 'committed_updated_at=%s\n' "$updated"
+  local human=0 c_g='' c_y='' c_r='' c_0=''
+  agsbx_ui_is_human && human=1
+  if [ "$human" -eq 1 ] && agsbx_tty_supports_color 1; then
+    c_g=$'\033[32m'; c_y=$'\033[33m'; c_r=$'\033[31m'; c_0=$'\033[0m'
+  fi
+
+  if [ "$human" -eq 1 ]; then
+    agsbx_ui_subsection '部署交易狀態'
+    agsbx_ui_kv_row '接管狀態：' "$takeover_st" 14 '36'
+    agsbx_ui_kv_row '最近提交：' "$last_tx" 14
+    agsbx_ui_kv_row '實作版本：' "${impl}  ·  最後更新：${updated}" 14
+  else
+    printf 'takeover_state=%s\n' "$takeover_st"
+    printf 'committed_last_tx_id=%s\n' "$last_tx"
+    printf 'committed_implementation=%s\n' "$impl"
+    printf 'committed_updated_at=%s\n' "$updated"
+  fi
 
   leftovers=$(agsbx_tx_scan_leftovers) || tx_rc=$?
   if [ "$tx_rc" -eq 0 ]; then
-    printf 'leftover_tx_count=0\n'
+    if [ "$human" -eq 1 ]; then
+      agsbx_ui_kv_row '未結交易：' "${c_g}0 筆（狀態潔淨）${c_0}" 14
+    else
+      printf 'leftover_tx_count=0\n'
+    fi
     return 0
   fi
 
@@ -1525,19 +1542,37 @@ agsbx_tx_status() {
       _agsbx_kv_get_into TX_STAT_MAN 'implementation' man_impl || man_impl='unknown'
       _agsbx_kv_get_into TX_STAT_MAN 'pending_finalize_reason' pend_reason || pend_reason=''
       if [ "$last_tx" = "$base" ]; then
-        printf 'tx=%s op=%s stage=%s impl=%s action=finalize_post_commit reason=%s\n' \
-          "$base" "$man_op" "$man_stage" "$man_impl" "${pend_reason:-interrupted_after_commit}"
+        if [ "$human" -eq 1 ]; then
+          printf '  %s!%s %s  (%s · %s)  建議：提交後收尾 (%s)\n' \
+            "$c_y" "$c_0" "$base" "$man_op" "$man_stage" "${pend_reason:-interrupted_after_commit}"
+        else
+          printf 'tx=%s op=%s stage=%s impl=%s action=finalize_post_commit reason=%s\n' \
+            "$base" "$man_op" "$man_stage" "$man_impl" "${pend_reason:-interrupted_after_commit}"
+        fi
       else
-        printf 'tx=%s op=%s stage=%s impl=%s action=rollback_pre_commit\n' \
-          "$base" "$man_op" "$man_stage" "$man_impl"
+        if [ "$human" -eq 1 ]; then
+          printf '  %s!%s %s  (%s · %s)  建議：提交前回滾 (agsbx tx recover)\n' \
+            "$c_y" "$c_0" "$base" "$man_op" "$man_stage"
+        else
+          printf 'tx=%s op=%s stage=%s impl=%s action=rollback_pre_commit\n' \
+            "$base" "$man_op" "$man_stage" "$man_impl"
+        fi
       fi
     else
-      printf 'tx=%s stage=CORRUPT action=manual_inspection\n' "$base"
+      if [ "$human" -eq 1 ]; then
+        printf '  %s✗%s %s  狀態損壞（需人工檢查證據）\n' "$c_r" "$c_0" "$base"
+      else
+        printf 'tx=%s stage=CORRUPT action=manual_inspection\n' "$base"
+      fi
     fi
   done <<EOF_TX_STAT_LIST
 $leftovers
 EOF_TX_STAT_LIST
-  printf 'leftover_tx_count=%s\n' "$count"
+  if [ "$human" -eq 1 ]; then
+    agsbx_ui_kv_row '未結交易：' "${c_y}${count} 筆（請執行 agsbx tx recover）${c_0}" 14
+  else
+    printf 'leftover_tx_count=%s\n' "$count"
+  fi
   return 0
 }
 

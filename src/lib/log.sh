@@ -14,41 +14,256 @@ agsbx_tty_supports_color() {
   esac
 }
 
+# Human-readable terminal presentation mode: enabled on interactive TTY stdout
+# (or explicit AGSBX_UI_HUMAN=1); disabled automatically on pipes/files/CI.
+agsbx_ui_is_human() {
+  case "${AGSBX_UI_HUMAN:-}" in
+    1|y|yes|true) return 0 ;;
+    0|n|no|false) return 1 ;;
+  esac
+  [ -t 1 ] && [ "${TERM:-dumb}" != 'dumb' ]
+}
+
 agsbx_log_info() {
   if agsbx_tty_supports_color 1; then
-    printf '\033[36m[INFO]\033[0m %s\n' "$*"
+    printf '  \033[36m·\033[0m %s\n' "$*"
   else
-    printf '[INFO] %s\n' "$*"
+    printf '· %s\n' "$*"
   fi
 }
 
 agsbx_log_ok() {
   if agsbx_tty_supports_color 1; then
-    printf '\033[32m[OK]\033[0m %s\n' "$*"
+    printf '  \033[32m✓\033[0m %s\n' "$*"
   else
-    printf '[OK] %s\n' "$*"
+    printf '✓ %s\n' "$*"
   fi
 }
 
 agsbx_log_warn() {
   if agsbx_tty_supports_color 2; then
-    printf '\033[33m[WARN]\033[0m %s\n' "$*" >&2
+    printf '  \033[33m!\033[0m %s\n' "$*" >&2
   else
-    printf '[WARN] %s\n' "$*" >&2
+    printf '! %s\n' "$*" >&2
   fi
 }
 
 agsbx_log_err() {
   if agsbx_tty_supports_color 2; then
-    printf '\033[31m[ERR]\033[0m %s\n' "$*" >&2
+    printf '  \033[31m✗\033[0m %s\n' "$*" >&2
   else
-    printf '[ERR] %s\n' "$*" >&2
+    printf '✗ %s\n' "$*" >&2
   fi
 }
 
 agsbx_log_debug() {
   [ "${AGSBX_DEBUG:-0}" = '1' ] || return 0
   printf '[DEBUG] %s\n' "$*" >&2
+}
+
+# --- Shared Human-First Terminal Layout Primitives (64-col safe, CJK display-width aligned) ---
+
+agsbx_ui_hr() {
+  if agsbx_tty_supports_color 1; then
+    printf '\033[2;36m----------------------------------------------------------------\033[0m\n'
+  else
+    printf -- '----------------------------------------------------------------\n'
+  fi
+}
+
+agsbx_ui_hr2() {
+  if agsbx_tty_supports_color 1; then
+    printf '\033[36m================================================================\033[0m\n'
+  else
+    printf -- '================================================================\n'
+  fi
+}
+
+agsbx_ui_section() {
+  local title="${1:-}" sub="${2:-}"
+  printf '\n'
+  agsbx_ui_hr2
+  if agsbx_tty_supports_color 1; then
+    if [ -n "$sub" ]; then
+      printf '  \033[1m%s\033[0m  \033[2m%s\033[0m\n' "$title" "$sub"
+    else
+      printf '  \033[1m%s\033[0m\n' "$title"
+    fi
+  else
+    if [ -n "$sub" ]; then
+      printf '  %s  (%s)\n' "$title" "$sub"
+    else
+      printf '  %s\n' "$title"
+    fi
+  fi
+  agsbx_ui_hr2
+}
+
+agsbx_ui_subsection() {
+  local title="${1:-}"
+  printf '\n'
+  if agsbx_tty_supports_color 1; then
+    printf '\033[36m── %s ──\033[0m\n' "$title"
+  else
+    printf -- '-- %s --\n' "$title"
+  fi
+}
+
+agsbx_ui_vg() {
+  local title="${1:-}"
+  printf '\n'
+  if agsbx_tty_supports_color 1; then
+    printf '\033[1;32m%s\033[0m\n' "$title"
+  else
+    printf '%s\n' "$title"
+  fi
+}
+
+agsbx_ui_vrow() {
+  local key="${1:-}" desc="${2:-}" width="${3:-18}"
+  if agsbx_tty_supports_color 1; then
+    printf '  \033[33m%-*s\033[0m %s\n' "$width" "$key" "$desc"
+  else
+    printf '  %-*s %s\n' "$width" "$key" "$desc"
+  fi
+}
+
+agsbx_ui_note() {
+  if agsbx_tty_supports_color 1; then
+    printf '  \033[2m· %s\033[0m\n' "$*"
+  else
+    printf '  · %s\n' "$*"
+  fi
+}
+
+agsbx_ui_warn_line() {
+  if agsbx_tty_supports_color 1; then
+    printf '  \033[33m! %s\033[0m\n' "$*"
+  else
+    printf '  ! %s\n' "$*"
+  fi
+}
+
+agsbx_ui_ok_line() {
+  if agsbx_tty_supports_color 1; then
+    printf '  \033[32m✓ %s\033[0m\n' "$*"
+  else
+    printf '  ✓ %s\n' "$*"
+  fi
+}
+
+agsbx_ui_err_line() {
+  if agsbx_tty_supports_color 1; then
+    printf '  \033[31m✗ %s\033[0m\n' "$*"
+  else
+    printf '  ✗ %s\n' "$*"
+  fi
+}
+
+agsbx_ui_node_title() {
+  local title="${1:-}" meta="${2:-}"
+  if agsbx_tty_supports_color 1; then
+    if [ -n "$meta" ]; then
+      printf '\033[1;36m▸ %s\033[0m  \033[2m%s\033[0m\n' "$title" "$meta"
+    else
+      printf '\033[1;36m▸ %s\033[0m\n' "$title"
+    fi
+  else
+    if [ -n "$meta" ]; then
+      printf '▸ %s  %s\n' "$title" "$meta"
+    else
+      printf '▸ %s\n' "$title"
+    fi
+  fi
+}
+
+# CJK display-width aligned key-value row (zero subshells, Bash 3.2 safe).
+# Usage: agsbx_ui_kv_row "標籤：" "值" [width=16] [ansi_color_code='']
+agsbx_ui_kv_row() {
+  local label="${1:-}" value="${2:-}" width="${3:-16}" ccode="${4:-}"
+  local ascii non_ascii_bytes display_width pad
+  local LC_ALL=C
+  ascii=${label//[! -~]/}
+  non_ascii_bytes=$(( ${#label} - ${#ascii} ))
+  display_width=$(( ${#ascii} + (non_ascii_bytes / 3) * 2 ))
+  pad=$(( width - display_width ))
+  [ "$pad" -ge 1 ] || pad=1
+  if [ -n "$ccode" ] && agsbx_tty_supports_color 1; then
+    printf '  %s%*s\033[%sm%s\033[0m\n' "$label" "$pad" '' "$ccode" "$value"
+  else
+    printf '  %s%*s%s\n' "$label" "$pad" '' "$value"
+  fi
+}
+
+# Render the 2 walking-cat rows positioned above the extended horizontal stroke of み.
+# Args: $1=pos (1..50), $2=dir (1=right, -1=left), $3=frame (0|1)
+agsbx_ui_print_cat_rows() {
+  local pos="${1:-16}" dir="${2:-1}" frame="${3:-0}"
+  local r1='' r2=''
+  case "$pos" in ''|*[!0-9]*) pos=16 ;; esac
+  [ "$pos" -lt 1 ] && pos=1
+  [ "$pos" -gt 50 ] && pos=50
+
+  if [ "$dir" = '-1' ]; then
+    r1=' /\_/\     '
+    if [ "$frame" = '1' ]; then
+      r2='( •.• )-~~ '
+    else
+      r2='( •.• )--~ '
+    fi
+  else
+    r1='     /\_/\ '
+    if [ "$frame" = '1' ]; then
+      r2=' ~~-( •.• )'
+    else
+      r2=' ~--( •.• )'
+    fi
+  fi
+
+  if agsbx_tty_supports_color 1; then
+    printf '%*s\033[33m%s\033[0m\n' "$pos" '' "$r1"
+    printf '%*s\033[33m%s\033[0m\n' "$pos" '' "$r2"
+  else
+    printf '%*s%s\n' "$pos" '' "$r1"
+    printf '%*s%s\n' "$pos" '' "$r2"
+  fi
+}
+
+# Render the upright pure-ASCII AirGoSBXみ brand banner (top bar of み extends leftward over Air).
+# Args: $1=version_str(opt), $2=badge_text(opt), $3=badge_color(opt), $4=cat_pos(opt), $5=cat_dir(opt), $6=cat_frame(opt)
+agsbx_ui_print_brand_banner() {
+  local ver="${1:-${AGSBX_VERSION:-v2.0.0 (261225.11)}}"
+  local badge="${2:-}"
+  local bcolor="${3:-36}"
+  local cpos="${4:-16}" cdir="${5:-1}" cframe="${6:-0}"
+  local c_g='' c_c='' c_d='' c_b='' c_0=''
+
+  if agsbx_tty_supports_color 1; then
+    c_g=$'\033[32m'
+    c_c=$'\033[36m'
+    c_d=$'\033[2m'
+    c_b=$'\033[1m'
+    c_0=$'\033[0m'
+  fi
+
+  agsbx_ui_print_cat_rows "$cpos" "$cdir" "$cframe"
+  printf '%s%s%s\n' "$c_c" ' ______________________________________________________________' "$c_0"
+  printf '%s%s%s%s%s\n' "$c_g" '   ___   _         ____         ____   ____  __  __' "$c_c" '           /' "$c_0"
+  printf '%s%s%s%s%s\n' "$c_g" '  / _ \ (_) _ __  / ___|  ___  / ___| | __ ) \ \/ /' "$c_c" '          /    /' "$c_0"
+  printf '%s%s%s%s%s\n' "$c_g" ' | |_| || || '\''__|| |  _  / _ \ \___ \ |  _ \  \  / ' "$c_c" '    .----/----/--.' "$c_0"
+  printf '%s%s%s%s%s\n' "$c_g" ' | | | || || |   | |_| || (_) | ___) || |_) | /  \ ' "$c_c" '   (    /    /    \' "$c_0"
+  printf '%s%s%s%s%s\n' "$c_g" ' |_| |_||_||_|    \____| \___/ |____/ |____/ /_/\_\' "$c_c" '    \__/    /' "$c_0"
+
+  if [ -n "$badge" ]; then
+    if agsbx_tty_supports_color 1; then
+      printf '\n  %sAirGoSBX%s  %s%s%s  %s·%s  \033[%sm%s\033[0m\n' \
+        "$c_b" "$c_0" "$c_d" "$ver" "$c_0" "$c_d" "$c_0" "$bcolor" "$badge"
+    else
+      printf '\n  AirGoSBX  %s  [%s]\n' "$ver" "$badge"
+    fi
+  else
+    printf '\n  %sAirGoSBX%s  %s%s%s\n' "$c_b" "$c_0" "$c_d" "$ver" "$c_0"
+  fi
 }
 
 agsbx_redact_value() {

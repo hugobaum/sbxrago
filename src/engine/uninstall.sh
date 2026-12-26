@@ -41,6 +41,48 @@ agsbx_engine_uninstall_preview() {
     fi
   done
 
+  if agsbx_ui_is_human; then
+    agsbx_ui_subsection '卸載影響預覽'
+    if [ "$scope" = 'clear-deploy' ]; then
+      agsbx_ui_kv_row '清理範圍：' '清空部署，重新搭建 (clear-deploy)' 14 '1;33'
+      agsbx_ui_kv_row '將移除：'   '全部受管代理服務（含受管 Caddy）、設定、核心二進位、憑據、匯出檔、受管排程與 meta/install.json' 14 '31'
+      agsbx_ui_kv_row '將保留：'   "${AGSBX_ROOT:?}/app/、${AGSBX_LAUNCHER_PATH:?}、${AGSBX_DIR_SYS_TUNING:?} 及一切外部檔案" 14 '32'
+    else
+      agsbx_ui_kv_row '清理範圍：' '完整卸載 (del)' 14 '1;31'
+      agsbx_ui_kv_row '將還原：'   '仍等於上次套用值之獨立主機調優（保留管理員事後修改項）' 14 '36'
+      agsbx_ui_kv_row '將移除：'   "全部受管代理與排程，最後移除 ${AGSBX_ROOT:?}/app/ 與 ${AGSBX_LAUNCHER_PATH:?}" 14 '31'
+      agsbx_ui_kv_row '將保留：'   '一切未知／外部檔案、外部服務與外部憑證原件' 14 '32'
+    fi
+    [ -n "$managed_units" ] && agsbx_ui_kv_row '受管服務：' "$managed_units" 14
+    [ -n "$foreign_units" ] && agsbx_ui_kv_row '外部服務：' "${foreign_units}（保留）" 14 '32'
+    if [ -f "${AGSBX_FILE_STATE_MITA:-}" ] && [ ! -L "${AGSBX_FILE_STATE_MITA:-}" ]; then
+      agsbx_ui_kv_row 'Mita 套件：' "存在（${AGSBX_FILE_STATE_MITA}，將卸載並回收殘留）" 14
+    fi
+    if [ -f "${AGSBX_FILE_STATE_FIREWALL:-}" ] && [ ! -L "${AGSBX_FILE_STATE_FIREWALL:-}" ]; then
+      agsbx_ui_kv_row '防火牆跳埠：' "存在（${AGSBX_FILE_STATE_FIREWALL}，將回收）" 14
+    fi
+    if [ -d "${AGSBX_DIR_IP_POLICY:-}" ] && [ ! -L "${AGSBX_DIR_IP_POLICY:-}" ]; then
+      agsbx_ui_kv_row 'IP 策略：' "存在（${AGSBX_DIR_IP_POLICY}，將還原）" 14
+    fi
+    if [ -f "${AGSBX_FILE_SYS_TUNING_STATE:-}" ] && [ ! -L "${AGSBX_FILE_SYS_TUNING_STATE:-}" ]; then
+      agsbx_ui_kv_row '獨立調優：' "存在（${AGSBX_FILE_SYS_TUNING_STATE}）" 14
+    fi
+    if [ -e "${AGSBX_WEBSBX_DIR:-}" ] || [ -L "${AGSBX_WEBSBX_DIR:-}" ]; then
+      local w_rc=0
+      if declare -F agsbx_sub_tree_is_owned >/dev/null 2>&1; then
+        agsbx_sub_tree_is_owned "${AGSBX_WEBSBX_DIR}" || w_rc=$?
+      else
+        w_rc=3
+      fi
+      if [ "$w_rc" -eq 0 ]; then
+        agsbx_ui_kv_row '訂閱目錄：' "受管目錄 ${AGSBX_WEBSBX_DIR}（將移除）" 14
+      elif [ "$w_rc" -eq 3 ]; then
+        agsbx_ui_kv_row '外部目錄：' "${AGSBX_WEBSBX_DIR}（保留，不刪除）" 14 '32'
+      fi
+    fi
+    return 0
+  fi
+
   if [ "$scope" = 'clear-deploy' ]; then
     printf '範圍：清空部署，重新搭建 (clear-deploy)\n'
     printf '將移除：全部受管代理服務（含受管 Caddy）、設定、核心二進位、憑據、匯出檔、受管排程與 meta/install.json\n'

@@ -1160,13 +1160,27 @@ agsbx_engine_cert_run() {
       fi
     fi
 
-    printf 'Certificate Status (redacted)\n'
-    printf '  Generation:  %s (previous: %s)\n' "$cur_gen" "$cur_prev"
-    printf '  Source/Mode: %s (%s)\n' "$cur_src" "$cur_mode"
-    printf '  SNI:         %s\n' "$cur_sni"
-    printf '  SHA-256:     %s\n' "$cur_sha"
-    printf '  Valid:       %s UTC -> %s UTC (remaining_days=%s)\n' "$nb_iso" "$na_iso" "$rem_days"
-    printf '  Config Sync: %s\n' "$sync_st"
+    if agsbx_ui_is_human; then
+      local c_g='' c_r='' c_d='' c_0=''
+      if agsbx_tty_supports_color 1; then
+        c_g=$'\033[32m'; c_r=$'\033[31m'; c_d=$'\033[2m'; c_0=$'\033[0m'
+      fi
+      agsbx_ui_subsection 'TLS 憑證狀態（脫敏）'
+      agsbx_ui_kv_row '當前世代：'   "${cur_gen}  ${c_d}(上一世代：${cur_prev})${c_0}" 14 '36'
+      agsbx_ui_kv_row '來源／模式：' "${cur_src} (${cur_mode})" 14
+      agsbx_ui_kv_row 'SNI 識別：'   "$cur_sni" 14 '1'
+      agsbx_ui_kv_row 'SHA-256：'    "$cur_sha" 14 '2'
+      agsbx_ui_kv_row '有效期間：'   "${nb_iso} UTC -> ${na_iso} UTC  (剩餘 ${rem_days} 天)" 14
+      agsbx_ui_kv_row '配置同步：'   "$([ "$sync_st" = 'in_sync' ] && printf '%s✓ 已與核心配置同步%s' "$c_g" "$c_0" || printf '%s✗ 已偏移（請執行 cert rotate 或 rep）%s' "$c_r" "$c_0")" 14
+    else
+      printf 'Certificate Status (redacted)\n'
+      printf '  Generation:  %s (previous: %s)\n' "$cur_gen" "$cur_prev"
+      printf '  Source/Mode: %s (%s)\n' "$cur_src" "$cur_mode"
+      printf '  SNI:         %s\n' "$cur_sni"
+      printf '  SHA-256:     %s\n' "$cur_sha"
+      printf '  Valid:       %s UTC -> %s UTC (remaining_days=%s)\n' "$nb_iso" "$na_iso" "$rem_days"
+      printf '  Config Sync: %s\n' "$sync_st"
+    fi
     [ "$we_lock" = 'yes' ] && agsbx_lock_release
     return 0
   fi

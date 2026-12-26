@@ -125,16 +125,34 @@ _agsbx_diag_tools_check() {
     fi
   done
 
-  if [ -z "$req_missing" ]; then
-    printf '  Required Tools: OK (all present)\n'
+  if agsbx_ui_is_human; then
+    local c_g='' c_r='' c_d='' c_0=''
+    if agsbx_tty_supports_color 1; then
+      c_g=$'\033[32m'; c_r=$'\033[31m'; c_d=$'\033[2m'; c_0=$'\033[0m'
+    fi
+    if [ -z "$req_missing" ]; then
+      agsbx_ui_kv_row '必備工具：' "${c_g}✓ 全部齊全${c_0}" 14
+    else
+      agsbx_ui_kv_row '必備工具：' "${c_r}✗ 缺少 [${req_missing}]${c_0}" 14
+      agsbx_ui_note "手動安裝提示 (${pm})：${hints:-請透過套件管理器補齊}"
+    fi
+    if [ -z "$opt_missing" ]; then
+      agsbx_ui_kv_row '選用工具：' "${c_g}✓ 全部齊全${c_0}" 14
+    else
+      agsbx_ui_kv_row '選用工具：' "${c_d}未安裝 [${opt_missing}]（僅 cron/zip/xz/跳埠/訂閱需要）${c_0}" 14
+    fi
   else
-    printf '  Required Tools: MISSING [%s] (D-3 manual install hint via %s: %s)\n' \
-      "$req_missing" "$pm" "${hints:-install missing tools}"
-  fi
-  if [ -z "$opt_missing" ]; then
-    printf '  Optional Tools: OK (all present)\n'
-  else
-    printf '  Optional Tools: absent [%s] (needed only for cron/zip/xz/hop/subscription features)\n' "$opt_missing"
+    if [ -z "$req_missing" ]; then
+      printf '  Required Tools: OK (all present)\n'
+    else
+      printf '  Required Tools: MISSING [%s] (D-3 manual install hint via %s: %s)\n' \
+        "$req_missing" "$pm" "${hints:-install missing tools}"
+    fi
+    if [ -z "$opt_missing" ]; then
+      printf '  Optional Tools: OK (all present)\n'
+    else
+      printf '  Optional Tools: absent [%s] (needed only for cron/zip/xz/hop/subscription features)\n' "$opt_missing"
+    fi
   fi
   return 0
 }
@@ -333,55 +351,119 @@ EOF_DF
   ntp_st="${ntp_line%%|*}"
   ntp_det="${ntp_line#*|}"
 
-  printf 'Airgosbx Environment Check [mode=%s] (read-only)\n' "$mode"
-  printf '  OS/Distro:   %s (%s) | kernel=%s | arch=%s\n' "$os_name" "$os_rel" "$kernel" "$arch"
-  printf '  Init/PkgMgr: init=%s | pkg_mgr=%s\n' "$init_be" "$pm"
-  printf '  CPU/Mem:     %s (%s cores) | RAM total=%s avail=%s\n' "$cpu_model" "$cpu_cores" "$mem_tot" "$mem_avail"
-  printf '  Root Disk:   total=%s used=%s (%s) avail=%s\n' "$disk_tot" "$disk_used" "$disk_pct" "$disk_avail"
-  printf '  TCP/Clock:   congestion=%s bbr=%s | clock=%s (%s)\n' "$cc" "$bbr" "$ntp_st" "$ntp_det"
+  local human=0 c_g='' c_y='' c_d='' c_0=''
+  agsbx_ui_is_human && human=1
+  if [ "$human" -eq 1 ] && agsbx_tty_supports_color 1; then
+    c_g=$'\033[32m'; c_y=$'\033[33m'; c_d=$'\033[2m'; c_0=$'\033[0m'
+  fi
 
-  case "$mode" in
-    local)
-      loc4=$(_agsbx_diag_local_global_ips 4)
-      loc6=$(_agsbx_diag_local_global_ips 6)
-      dns_s=$(_agsbx_diag_dns_servers)
-      printf '  Local IPv4:  %s\n' "${loc4:-none (zero external probes run)}"
-      printf '  Local IPv6:  %s\n' "${loc6:-none (zero external probes run)}"
-      printf '  System DNS:  %s\n' "${dns_s:-unknown}"
-      printf '  Scope Note:  local mode performs ZERO external network requests (use '\''agsbx check full'\'' for public IP/GeoIP)\n'
-      ;;
-    basic)
-      if _agsbx_diag_probe_external_net 'basic' DIAG_CHK_EXT; then
-        _agsbx_kv_get_into DIAG_CHK_EXT 'pub_ipv4' pub4 || pub4=''
-        _agsbx_kv_get_into DIAG_CHK_EXT 'pub_ipv6' pub6 || pub6=''
-      else
-        agsbx_log_warn "external public IP probe failed during check basic (non-fatal)"
-      fi
-      [ -n "$pub4" ] || [ -n "$pub6" ] || agsbx_log_warn "no public IPv4 or IPv6 detected by external probe"
-      printf '  Public IPv4: %s\n' "${pub4:-unavailable}"
-      printf '  Public IPv6: %s\n' "${pub6:-unavailable}"
-      printf '  Scope Note:  basic mode probes public IPv4/IPv6 only (no GeoIP/ASN or OpenSSH scan)\n'
-      ;;
-    full)
-      loc4=$(_agsbx_diag_local_global_ips 4)
-      loc6=$(_agsbx_diag_local_global_ips 6)
-      dns_s=$(_agsbx_diag_dns_servers)
-      if _agsbx_diag_probe_external_net 'full' DIAG_CHK_EXT; then
-        _agsbx_kv_get_into DIAG_CHK_EXT 'pub_ipv4' pub4 || pub4=''
-        _agsbx_kv_get_into DIAG_CHK_EXT 'pub_ipv6' pub6 || pub6=''
-        _agsbx_kv_get_into DIAG_CHK_EXT 'geo_ipv4' geo4 || geo4=''
-        _agsbx_kv_get_into DIAG_CHK_EXT 'geo_ipv6' geo6 || geo6=''
-      else
-        agsbx_log_warn "external network diagnostic probe failed during check full (non-fatal)"
-      fi
-      printf '  Local IPv4:  %s | Public IPv4: %s%s\n' "${loc4:-none}" "${pub4:-unavailable}" "${geo4:+ [${geo4}]}"
-      printf '  Local IPv6:  %s | Public IPv6: %s%s\n' "${loc6:-none}" "${pub6:-unavailable}" "${geo6:+ [${geo6}]}"
-      printf '  System DNS:  %s\n' "${dns_s:-unknown}"
-      ;;
-  esac
+  if [ "$human" -eq 1 ]; then
+    case "$mode" in
+      local) agsbx_ui_section 'AirGoSBX 本機環境檢查' 'mode=local · 唯讀 · 零外網請求' ;;
+      basic) agsbx_ui_section 'AirGoSBX 公網 IP 探測' 'mode=basic · 唯讀' ;;
+      full)  agsbx_ui_section 'AirGoSBX 完整環境與網路診斷' 'mode=full · 唯讀' ;;
+    esac
+    agsbx_ui_subsection '系統硬體與核心環境'
+    agsbx_ui_kv_row '作業系統：' "${os_name} (${os_rel}) · kernel ${kernel} · ${arch}" 14
+    agsbx_ui_kv_row '服務管理：' "${init_be}  ·  套件管理器：${pm}" 14
+    agsbx_ui_kv_row 'CPU / 記憶體：' "${cpu_model} (${cpu_cores} 核)  ·  RAM ${mem_tot}（可用 ${mem_avail}）" 14
+    agsbx_ui_kv_row '根分區磁碟：' "已用 ${disk_used} / 總計 ${disk_tot} (${disk_pct})  ·  可用 ${disk_avail}" 14
+    agsbx_ui_kv_row 'TCP / 時鐘：' "擁塞控制 ${cc} · BBR $([ "$bbr" = 'available' ] && printf '%s可用%s' "$c_g" "$c_0" || printf '%s不可用%s' "$c_d" "$c_0") · 時鐘 $([ "$ntp_st" = 'synced' ] && printf '%s已同步%s' "$c_g" "$c_0" || printf '%s%s%s' "$c_y" "$ntp_st" "$c_0")" 14
 
-  printf 'Tooling Check (D-3 read-only):\n'
-  _agsbx_diag_tools_check
+    agsbx_ui_subsection '網路位址與 DNS'
+    case "$mode" in
+      local)
+        loc4=$(_agsbx_diag_local_global_ips 4)
+        loc6=$(_agsbx_diag_local_global_ips 6)
+        dns_s=$(_agsbx_diag_dns_servers)
+        agsbx_ui_kv_row '本機 IPv4：' "${loc4:-無（零外網探測）}" 14 '36'
+        agsbx_ui_kv_row '本機 IPv6：' "${loc6:-無（零外網探測）}" 14 '36'
+        agsbx_ui_kv_row '系統 DNS：'  "${dns_s:-未知}" 14
+        agsbx_ui_note "local 模式零外網請求；如需公網 IP 與 GeoIP/ASN 請執行 agsbx check full。"
+        ;;
+      basic)
+        if _agsbx_diag_probe_external_net 'basic' DIAG_CHK_EXT; then
+          _agsbx_kv_get_into DIAG_CHK_EXT 'pub_ipv4' pub4 || pub4=''
+          _agsbx_kv_get_into DIAG_CHK_EXT 'pub_ipv6' pub6 || pub6=''
+        else
+          agsbx_log_warn "external public IP probe failed during check basic (non-fatal)"
+        fi
+        [ -n "$pub4" ] || [ -n "$pub6" ] || agsbx_log_warn "no public IPv4 or IPv6 detected by external probe"
+        agsbx_ui_kv_row '公網 IPv4：' "${pub4:-不可用}" 14 '32'
+        agsbx_ui_kv_row '公網 IPv6：' "${pub6:-不可用}" 14 '32'
+        agsbx_ui_note 'basic 模式僅探測公網 IPv4/IPv6（不含 GeoIP/ASN 與 OpenSSH 掃描）。'
+        ;;
+      full)
+        loc4=$(_agsbx_diag_local_global_ips 4)
+        loc6=$(_agsbx_diag_local_global_ips 6)
+        dns_s=$(_agsbx_diag_dns_servers)
+        if _agsbx_diag_probe_external_net 'full' DIAG_CHK_EXT; then
+          _agsbx_kv_get_into DIAG_CHK_EXT 'pub_ipv4' pub4 || pub4=''
+          _agsbx_kv_get_into DIAG_CHK_EXT 'pub_ipv6' pub6 || pub6=''
+          _agsbx_kv_get_into DIAG_CHK_EXT 'geo_ipv4' geo4 || geo4=''
+          _agsbx_kv_get_into DIAG_CHK_EXT 'geo_ipv6' geo6 || geo6=''
+        else
+          agsbx_log_warn "external network diagnostic probe failed during check full (non-fatal)"
+        fi
+        agsbx_ui_kv_row 'IPv4 位址：' "本機 ${loc4:-無}  ·  公網 ${pub4:-不可用}${geo4:+ [${geo4}]}" 14 '36'
+        agsbx_ui_kv_row 'IPv6 位址：' "本機 ${loc6:-無}  ·  公網 ${pub6:-不可用}${geo6:+ [${geo6}]}" 14 '36'
+        agsbx_ui_kv_row '系統 DNS：'  "${dns_s:-未知}" 14
+        ;;
+    esac
+
+    agsbx_ui_subsection '系統工具檢查（唯讀）'
+    _agsbx_diag_tools_check
+  else
+    printf 'Airgosbx Environment Check [mode=%s] (read-only)\n' "$mode"
+    printf '  OS/Distro:   %s (%s) | kernel=%s | arch=%s\n' "$os_name" "$os_rel" "$kernel" "$arch"
+    printf '  Init/PkgMgr: init=%s | pkg_mgr=%s\n' "$init_be" "$pm"
+    printf '  CPU/Mem:     %s (%s cores) | RAM total=%s avail=%s\n' "$cpu_model" "$cpu_cores" "$mem_tot" "$mem_avail"
+    printf '  Root Disk:   total=%s used=%s (%s) avail=%s\n' "$disk_tot" "$disk_used" "$disk_pct" "$disk_avail"
+    printf '  TCP/Clock:   congestion=%s bbr=%s | clock=%s (%s)\n' "$cc" "$bbr" "$ntp_st" "$ntp_det"
+
+    case "$mode" in
+      local)
+        loc4=$(_agsbx_diag_local_global_ips 4)
+        loc6=$(_agsbx_diag_local_global_ips 6)
+        dns_s=$(_agsbx_diag_dns_servers)
+        printf '  Local IPv4:  %s\n' "${loc4:-none (zero external probes run)}"
+        printf '  Local IPv6:  %s\n' "${loc6:-none (zero external probes run)}"
+        printf '  System DNS:  %s\n' "${dns_s:-unknown}"
+        printf '  Scope Note:  local mode performs ZERO external network requests (use '\''agsbx check full'\'' for public IP/GeoIP)\n'
+        ;;
+      basic)
+        if _agsbx_diag_probe_external_net 'basic' DIAG_CHK_EXT; then
+          _agsbx_kv_get_into DIAG_CHK_EXT 'pub_ipv4' pub4 || pub4=''
+          _agsbx_kv_get_into DIAG_CHK_EXT 'pub_ipv6' pub6 || pub6=''
+        else
+          agsbx_log_warn "external public IP probe failed during check basic (non-fatal)"
+        fi
+        [ -n "$pub4" ] || [ -n "$pub6" ] || agsbx_log_warn "no public IPv4 or IPv6 detected by external probe"
+        printf '  Public IPv4: %s\n' "${pub4:-unavailable}"
+        printf '  Public IPv6: %s\n' "${pub6:-unavailable}"
+        printf '  Scope Note:  basic mode probes public IPv4/IPv6 only (no GeoIP/ASN or OpenSSH scan)\n'
+        ;;
+      full)
+        loc4=$(_agsbx_diag_local_global_ips 4)
+        loc6=$(_agsbx_diag_local_global_ips 6)
+        dns_s=$(_agsbx_diag_dns_servers)
+        if _agsbx_diag_probe_external_net 'full' DIAG_CHK_EXT; then
+          _agsbx_kv_get_into DIAG_CHK_EXT 'pub_ipv4' pub4 || pub4=''
+          _agsbx_kv_get_into DIAG_CHK_EXT 'pub_ipv6' pub6 || pub6=''
+          _agsbx_kv_get_into DIAG_CHK_EXT 'geo_ipv4' geo4 || geo4=''
+          _agsbx_kv_get_into DIAG_CHK_EXT 'geo_ipv6' geo6 || geo6=''
+        else
+          agsbx_log_warn "external network diagnostic probe failed during check full (non-fatal)"
+        fi
+        printf '  Local IPv4:  %s | Public IPv4: %s%s\n' "${loc4:-none}" "${pub4:-unavailable}" "${geo4:+ [${geo4}]}"
+        printf '  Local IPv6:  %s | Public IPv6: %s%s\n' "${loc6:-none}" "${pub6:-unavailable}" "${geo6:+ [${geo6}]}"
+        printf '  System DNS:  %s\n' "${dns_s:-unknown}"
+        ;;
+    esac
+
+    printf 'Tooling Check (D-3 read-only):\n'
+    _agsbx_diag_tools_check
+  fi
 
   if [ "$mode" = 'local' ] || [ "$mode" = 'full' ]; then
     if declare -F agsbx_diag_pqc_check_openssl_ssh >/dev/null 2>&1; then
@@ -577,8 +659,42 @@ agsbx_diag_doctor_collect_findings() {
 _agsbx_diag_doctor_print_findings() {
   local ns="${1:-DOC_FIND}"
   local cnt='0' i=1 sev='' code='' summ='' act='' hint=''
+  local human=0 c_r='' c_y='' c_c='' c_d='' c_0=''
 
   _agsbx_kv_get_into "$ns" 'count' cnt || cnt='0'
+  agsbx_ui_is_human && human=1
+  if [ "$human" -eq 1 ]; then
+    if agsbx_tty_supports_color 1; then
+      c_r=$'\033[1;31m'; c_y=$'\033[33m'; c_c=$'\033[36m'; c_d=$'\033[2m'; c_0=$'\033[0m'
+    fi
+    agsbx_ui_subsection "診斷結論（共 ${cnt} 項）"
+    if [ "$cnt" -eq 0 ]; then
+      agsbx_ui_ok_line '未偵測到需要處理的異常項目。'
+      return 0
+    fi
+    while [ "$i" -le "$cnt" ]; do
+      _agsbx_kv_get_into "$ns" "f.${i}.sev" sev || sev='WARN'
+      _agsbx_kv_get_into "$ns" "f.${i}.code" code || code='UNKNOWN'
+      _agsbx_kv_get_into "$ns" "f.${i}.summary" summ || summ=''
+      _agsbx_kv_get_into "$ns" "f.${i}.action" act || act='manual'
+      case "$act" in
+        tx_recover)       hint='agsbx tx recover' ;;
+        restore_ip)       hint='agsbx restore-ip' ;;
+        restart:*)        hint="agsbx restart ${act#restart:}" ;;
+        sub_close_or_rep) hint='關閉公網訂閱並攜明確 subauth=y|n 執行 agsbx rep' ;;
+        *)                hint='請人工檢視相關日誌與狀態證據' ;;
+      esac
+      if [ "$sev" = 'CRITICAL' ]; then
+        printf '  %d. %s[嚴重]%s %s(%s)%s %s\n' "$i" "$c_r" "$c_0" "$c_d" "$code" "$c_0" "$summ"
+      else
+        printf '  %d. %s[警告]%s %s(%s)%s %s\n' "$i" "$c_y" "$c_0" "$c_d" "$code" "$c_0" "$summ"
+      fi
+      printf '     %s建議處理：%s %s\n' "$c_c" "$c_0" "$hint"
+      i=$(( i + 1 ))
+    done
+    return 0
+  fi
+
   printf 'Doctor Findings (total=%s):\n' "$cnt"
   if [ "$cnt" -eq 0 ]; then
     printf '  [OK] No actionable issues detected.\n'
@@ -681,7 +797,7 @@ agsbx_diag_doctor_run() {
 
   # Phase 2 (Interactive TTY): Offer confirmed repairs in strict priority order
   if [ "$has_tx" = 'yes' ]; then
-    printf '\nApply Priority-1 recovery now (agsbx tx recover)? [y/N]: '
+    printf '\n  是否立即執行優先修復 (agsbx tx recover)？[y/N]: '
     IFS= read -r ans || ans=''
     case "$ans" in
       y|Y|yes|YES)
@@ -703,7 +819,7 @@ agsbx_diag_doctor_run() {
   fi
 
   if [ "$has_ip" = 'yes' ]; then
-    printf '\nRestore incomplete IP policy state (agsbx restore-ip)? [y/N]: '
+    printf '\n  是否還原不完整的 IP 優先策略 (agsbx restore-ip)？[y/N]: '
     IFS= read -r ans || ans=''
     case "$ans" in
       y|Y|yes|YES)
@@ -716,7 +832,7 @@ agsbx_diag_doctor_run() {
   if [ -n "$stopped" ] && [ "$has_tx" != 'yes' ]; then
     local IFS=$' \t\n'
     for core in $stopped; do
-      printf '\nRestart stopped managed core [%s] (agsbx restart %s)? [y/N]: ' "$core" "$core"
+      printf '\n  是否重啟已停止的受管核心 [%s] (agsbx restart %s)？[y/N]: ' "$core" "$core"
       IFS= read -r ans || ans=''
       case "$ans" in
         y|Y|yes|YES)
@@ -729,7 +845,11 @@ agsbx_diag_doctor_run() {
 
   # Phase 3: Re-check after confirmed fixes under brief shared lock
   if [ "$did_fix" = 'yes' ]; then
-    printf '\nRe-checking system state after repair...\n'
+    if agsbx_ui_is_human; then
+      agsbx_ui_subsection '修復後自動複查'
+    else
+      printf '\nRe-checking system state after repair...\n'
+    fi
     agsbx_lock_acquire shared || return $?
     agsbx_diag_doctor_collect_findings DOC_RECHK || { agsbx_lock_release; return 1; }
     _agsbx_diag_doctor_print_findings DOC_RECHK

@@ -595,101 +595,222 @@ EOF_JSON_NODES
       printf '\n  ]\n}\n'
     fi
   else
-    if [ "$mode" = 'full' ]; then
-      printf 'Airgosbx Nodes (%s, tx=%s, redacted=%s)\n' "$ver_str" "$last_tx" "$redact"
-      printf 'Server: %s  |  Protocols: %s  |  Export: %s\n' "$host_addr" "$protos" "${AGSBX_DIR_EXPORT:?}"
-      [ -n "$sni_xr" ] && printf 'Xray REALITY SNI: %s\n' "$sni_xr"
-      [ -n "$sni_sb" ] && printf 'Sing-box REALITY SNI: %s\n' "$sni_sb"
-      [ -n "$sni_tls" ] && printf 'Shared TLS SNI: %s\n' "$sni_tls"
-      printf -- '------------------------------------------------------------\n'
-    elif [ "$mode" = 'net' ]; then
-      printf 'Network Endpoints (server=%s, redacted=%s)\n' "$host_addr" "$redact"
-    fi
+    local human=0
+    agsbx_ui_is_human && human=1
 
-    while IFS=$'\t' read -r p core port label uri; do
-      [ -n "$p" ] || continue
-      if [ "$redact" = 'yes' ]; then
-        out_uri=$(agsbx_export_redact_uri "$uri")
-      else
-        out_uri="$uri"
+    if [ "$human" -eq 1 ]; then
+      local title_sub="$host_addr"
+      [ "$redact" = 'yes' ] && title_sub="${host_addr} · 脫敏模式"
+      agsbx_ui_section 'AirGoSBX 節點配置' "$title_sub"
+      if [ "$mode" = 'full' ]; then
+        agsbx_ui_kv_row '版本／提交：' "${ver_str}  (${last_tx})" 14
+        agsbx_ui_kv_row '伺服器位址：' "$host_addr" 14 '1'
+        agsbx_ui_kv_row '已啟用協議：' "$protos" 14 '36'
+        agsbx_ui_kv_row '匯出目錄：' "${AGSBX_DIR_EXPORT:?}" 14
+        [ -n "$sni_xr" ] && agsbx_ui_kv_row 'Xray SNI：' "$sni_xr" 14
+        [ -n "$sni_sb" ] && agsbx_ui_kv_row 'Sing-box SNI：' "$sni_sb" 14
+        [ -n "$sni_tls" ] && agsbx_ui_kv_row '共用 TLS SNI：' "$sni_tls" 14
+        agsbx_ui_hr
+      elif [ "$mode" = 'net' ]; then
+        agsbx_ui_kv_row '伺服器位址：' "$host_addr" 14 '1'
+        agsbx_ui_kv_row '檢視模式：' "端點對照 ($([ "$redact" = 'yes' ] && printf '脫敏' || printf '明文'))" 14
+        agsbx_ui_hr
       fi
-      case "$mode" in
-        basic)
-          printf '[%s] %s\n' "$label" "$out_uri"
-          ;;
-        full)
-          printf '[%s] core=%s proto=%s port=%s\n%s\n' "$label" "$core" "$p" "$port" "$out_uri"
-          ;;
-        net)
-          printf 'proto=%s core=%s listen=%s:%s uri=%s\n' "$p" "$core" "$host_addr" "$port" "$out_uri"
-          ;;
-      esac
-    done <<EOF_TEXT_NODES
+
+      local node_printed=0
+      while IFS=$'\t' read -r p core port label uri; do
+        [ -n "$p" ] || continue
+        if [ "$redact" = 'yes' ]; then
+          out_uri=$(agsbx_export_redact_uri "$uri")
+        else
+          out_uri="$uri"
+        fi
+        printf '\n'
+        if [ "$mode" = 'net' ]; then
+          agsbx_ui_node_title "$label" "[${core} · ${p} · ${host_addr}:${port}]"
+        else
+          agsbx_ui_node_title "$label" "[${core} · ${p} · :${port}]"
+        fi
+        printf '%s\n' "$out_uri"
+        node_printed=1
+      done <<EOF_TEXT_NODES_HUMAN
+$nodes
+EOF_TEXT_NODES_HUMAN
+
+      local has_special_human=0
+      for p in $protos; do
+        case "$p" in
+          xdns|xicmp|xdrive)
+            if [ "$has_special_human" -eq 0 ]; then
+              agsbx_ui_subsection '專用隧道客戶端配置（不入通用訂閱）'
+              has_special_human=1
+            fi
+            _agsbx_kv_get_into EXP_LIST_PORTS "port.${p}" port || port='0'
+            cjson_path="${AGSBX_DIR_EXPORT:?}/${p}-client.json"
+            agsbx_ui_kv_row "${node_name}-${p}：" "$cjson_path" 20 '33'
+            if [ "$p" = 'xdrive' ]; then
+              agsbx_ui_note '權限 0600，僅顯示路徑（含雲端憑據）；檢視內容請執行 agsbx export --format=json --include-storage-secrets'
+            else
+              agsbx_ui_note '執行 agsbx export --format=json 可輸出完整客戶端 JSON'
+            fi
+            ;;
+        esac
+      done
+
+      local list_sub_en='no'
+      _agsbx_kv_get_into EXP_LIST_DEPLOY 'sub_enabled' list_sub_en || list_sub_en='no'
+      if [ "$list_sub_en" = 'yes' ] || { [ -f "${AGSBX_FILE_SUB_CONFIG:-}" ] && [ ! -L "${AGSBX_FILE_SUB_CONFIG:-}" ]; }; then
+        agsbx_ui_subsection 'HTTPS 訂閱分發'
+        local sub_t_ok='no'
+        if declare -F agsbx_sub_is_pending >/dev/null 2>&1 && agsbx_sub_is_pending "${AGSBX_DIR_SUB:-}"; then
+          sub_t_ok='no'
+        elif declare -F agsbx_sub_verify_live_consistent >/dev/null 2>&1 \
+          && agsbx_sub_verify_live_consistent "${AGSBX_DIR_SUB:-}" "${AGSBX_DIR_SECRETS:-}" "${AGSBX_WEBSBX_DIR:-}" 'yes' 2>/dev/null \
+          && agsbx_kv_load "${AGSBX_FILE_SUB_CONFIG}" EXP_LIST_SUB 'sub_config' 1 2>/dev/null; then
+          sub_t_ok='yes'
+        fi
+        if [ "$sub_t_ok" != 'yes' ]; then
+          agsbx_log_warn "subscription state is pending or auth-inconsistent; hiding subscription links (R3-05/R3-06)"
+        else
+          local s_tok='' s_auth='' s_fmt='' s_port='' s_sni='' s_has_clmi='no' s_host='' s_base='' s_tok_disp='' s_pass=''
+          _agsbx_kv_get_into EXP_LIST_SUB 'token' s_tok || s_tok=''
+          _agsbx_kv_get_into EXP_LIST_SUB 'auth_mode' s_auth || s_auth='yes'
+          _agsbx_kv_get_into EXP_LIST_SUB 'format' s_fmt || s_fmt='aes-v1'
+          _agsbx_kv_get_into EXP_LIST_SUB 'public_port' s_port || s_port='0'
+          _agsbx_kv_get_into EXP_LIST_SUB 'sni' s_sni || s_sni=''
+          _agsbx_kv_get_into EXP_LIST_SUB 'has_clmi' s_has_clmi || s_has_clmi='no'
+          s_host="${s_sni:-$host_addr}"
+          s_tok_disp="$s_tok"
+          [ "$redact" != 'yes' ] || s_tok_disp='<redacted>'
+          s_base="https://${s_host}:${s_port}"
+          if [ "$s_auth" = 'yes' ]; then
+            agsbx_ui_kv_row '聚合訂閱：' "${s_base}/cgi-bin/sub/${s_tok_disp}/jhsub.txt  (${s_fmt})" 14 '36'
+            if [ "$s_has_clmi" = 'yes' ]; then
+              agsbx_ui_kv_row 'Clash 訂閱：' "${s_base}/cgi-bin/sub/${s_tok_disp}/clmi.yaml  (${s_fmt})" 14 '36'
+            fi
+            agsbx_ui_kv_row '網頁檢視：' "${s_base}/index.html#${s_tok_disp}/jhsub.txt" 14
+            if [ "$redact" = 'yes' ]; then
+              agsbx_ui_kv_row '訂閱密碼：' '<redacted>' 14 '33'
+            elif declare -F _agsbx_sub_read_secret_pass_file >/dev/null 2>&1 \
+              && s_pass=$(_agsbx_sub_read_secret_pass_file "${AGSBX_FILE_SECRET_SUB_PASS:-}" 2>/dev/null); then
+              agsbx_ui_kv_row '訂閱密碼：' "$s_pass" 14 '33'
+              unset s_pass
+            fi
+          else
+            agsbx_ui_kv_row '聚合訂閱：' "${s_base}/${s_tok_disp}/jhsub.txt  (${s_fmt})" 14 '36'
+            if [ "$s_has_clmi" = 'yes' ]; then
+              agsbx_ui_kv_row 'Clash 訂閱：' "${s_base}/${s_tok_disp}/clmi.yaml  (${s_fmt})" 14 '36'
+            fi
+            agsbx_ui_kv_row '網頁檢視：' "${s_base}/index.html#${s_tok_disp}/jhsub.txt" 14
+          fi
+        fi
+      fi
+
+      if [ -f "${AGSBX_DIR_EXPORT:-}/jh.txt" ] || [ -f "${AGSBX_DIR_EXPORT:-}/clmi.yaml" ]; then
+        agsbx_ui_subsection '本地聚合檔案'
+        [ -f "${AGSBX_DIR_EXPORT}/jh.txt" ] && [ ! -L "${AGSBX_DIR_EXPORT}/jh.txt" ] \
+          && agsbx_ui_kv_row 'URI 匯出：' "${AGSBX_DIR_EXPORT}/jh.txt" 14
+        [ -f "${AGSBX_DIR_EXPORT}/clmi.yaml" ] && [ ! -L "${AGSBX_DIR_EXPORT}/clmi.yaml" ] \
+          && agsbx_ui_kv_row 'Mihomo YAML：' "${AGSBX_DIR_EXPORT}/clmi.yaml" 14
+      fi
+      [ "$node_printed" -eq 1 ] && printf '\n'
+    else
+      if [ "$mode" = 'full' ]; then
+        printf 'Airgosbx Nodes (%s, tx=%s, redacted=%s)\n' "$ver_str" "$last_tx" "$redact"
+        printf 'Server: %s  |  Protocols: %s  |  Export: %s\n' "$host_addr" "$protos" "${AGSBX_DIR_EXPORT:?}"
+        [ -n "$sni_xr" ] && printf 'Xray REALITY SNI: %s\n' "$sni_xr"
+        [ -n "$sni_sb" ] && printf 'Sing-box REALITY SNI: %s\n' "$sni_sb"
+        [ -n "$sni_tls" ] && printf 'Shared TLS SNI: %s\n' "$sni_tls"
+        printf -- '------------------------------------------------------------\n'
+      elif [ "$mode" = 'net' ]; then
+        printf 'Network Endpoints (server=%s, redacted=%s)\n' "$host_addr" "$redact"
+      fi
+
+      while IFS=$'\t' read -r p core port label uri; do
+        [ -n "$p" ] || continue
+        if [ "$redact" = 'yes' ]; then
+          out_uri=$(agsbx_export_redact_uri "$uri")
+        else
+          out_uri="$uri"
+        fi
+        case "$mode" in
+          basic)
+            printf '[%s] %s\n' "$label" "$out_uri"
+            ;;
+          full)
+            printf '[%s] core=%s proto=%s port=%s\n%s\n' "$label" "$core" "$p" "$port" "$out_uri"
+            ;;
+          net)
+            printf 'proto=%s core=%s listen=%s:%s uri=%s\n' "$p" "$core" "$host_addr" "$port" "$out_uri"
+            ;;
+        esac
+      done <<EOF_TEXT_NODES
 $nodes
 EOF_TEXT_NODES
 
-    # Path-only presentation for xdns/xicmp/xdrive client JSONs (§5.4: never dump xdrive secrets in list)
-    for p in $protos; do
-      case "$p" in
-        xdns|xicmp|xdrive)
-          _agsbx_kv_get_into EXP_LIST_PORTS "port.${p}" port || port='0'
-          cjson_path="${AGSBX_DIR_EXPORT:?}/${p}-client.json"
-          if [ "$p" = 'xdrive' ]; then
-            printf '[%s-%s] client_json=%s (mode 0600; path only - use '\''agsbx export --format=json --include-storage-secrets'\'' to inspect)\n' \
-              "$node_name" "$p" "$cjson_path"
-          else
-            printf '[%s-%s] client_json=%s (use '\''agsbx export --format=json'\'' to view)\n' \
-              "$node_name" "$p" "$cjson_path"
-          fi
-          ;;
-      esac
-    done
+      # Path-only presentation for xdns/xicmp/xdrive client JSONs (§5.4: never dump xdrive secrets in list)
+      for p in $protos; do
+        case "$p" in
+          xdns|xicmp|xdrive)
+            _agsbx_kv_get_into EXP_LIST_PORTS "port.${p}" port || port='0'
+            cjson_path="${AGSBX_DIR_EXPORT:?}/${p}-client.json"
+            if [ "$p" = 'xdrive' ]; then
+              printf '[%s-%s] client_json=%s (mode 0600; path only - use '\''agsbx export --format=json --include-storage-secrets'\'' to inspect)\n' \
+                "$node_name" "$p" "$cjson_path"
+            else
+              printf '[%s-%s] client_json=%s (use '\''agsbx export --format=json'\'' to view)\n' \
+                "$node_name" "$p" "$cjson_path"
+            fi
+            ;;
+        esac
+      done
 
-    # HTTPS subscription section (R3-05 / R3-06 fail-closed: hide links on pending or auth anomaly)
-    local list_sub_en='no'
-    _agsbx_kv_get_into EXP_LIST_DEPLOY 'sub_enabled' list_sub_en || list_sub_en='no'
-    if [ "$list_sub_en" = 'yes' ] || { [ -f "${AGSBX_FILE_SUB_CONFIG:-}" ] && [ ! -L "${AGSBX_FILE_SUB_CONFIG:-}" ]; }; then
-      local sub_t_ok='no'
-      if declare -F agsbx_sub_is_pending >/dev/null 2>&1 && agsbx_sub_is_pending "${AGSBX_DIR_SUB:-}"; then
-        sub_t_ok='no'
-      elif declare -F agsbx_sub_verify_live_consistent >/dev/null 2>&1 \
-        && agsbx_sub_verify_live_consistent "${AGSBX_DIR_SUB:-}" "${AGSBX_DIR_SECRETS:-}" "${AGSBX_WEBSBX_DIR:-}" 'yes' 2>/dev/null \
-        && agsbx_kv_load "${AGSBX_FILE_SUB_CONFIG}" EXP_LIST_SUB 'sub_config' 1 2>/dev/null; then
-        sub_t_ok='yes'
-      fi
-      if [ "$sub_t_ok" != 'yes' ]; then
-        agsbx_log_warn "subscription state is pending or auth-inconsistent; hiding subscription links (R3-05/R3-06)"
-      else
-        local s_tok='' s_auth='' s_fmt='' s_port='' s_sni='' s_has_clmi='no' s_host='' s_base='' s_tok_disp='' s_pass=''
-        _agsbx_kv_get_into EXP_LIST_SUB 'token' s_tok || s_tok=''
-        _agsbx_kv_get_into EXP_LIST_SUB 'auth_mode' s_auth || s_auth='yes'
-        _agsbx_kv_get_into EXP_LIST_SUB 'format' s_fmt || s_fmt='aes-v1'
-        _agsbx_kv_get_into EXP_LIST_SUB 'public_port' s_port || s_port='0'
-        _agsbx_kv_get_into EXP_LIST_SUB 'sni' s_sni || s_sni=''
-        _agsbx_kv_get_into EXP_LIST_SUB 'has_clmi' s_has_clmi || s_has_clmi='no'
-        s_host="${s_sni:-$host_addr}"
-        s_tok_disp="$s_tok"
-        [ "$redact" != 'yes' ] || s_tok_disp='<redacted>'
-        s_base="https://${s_host}:${s_port}"
-        if [ "$s_auth" = 'yes' ]; then
-          printf '[sub-jhsub] %s/cgi-bin/sub/%s/jhsub.txt (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
-          if [ "$s_has_clmi" = 'yes' ]; then
-            printf '[sub-clash] %s/cgi-bin/sub/%s/clmi.yaml (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
-          fi
-          printf '[sub-web] %s/index.html#%s/jhsub.txt\n' "$s_base" "$s_tok_disp"
-          if [ "$redact" = 'yes' ]; then
-            printf '[sub-pass] <redacted>\n'
-          elif declare -F _agsbx_sub_read_secret_pass_file >/dev/null 2>&1 \
-            && s_pass=$(_agsbx_sub_read_secret_pass_file "${AGSBX_FILE_SECRET_SUB_PASS:-}" 2>/dev/null); then
-            printf '[sub-pass] %s\n' "$s_pass"
-            unset s_pass
-          fi
+      # HTTPS subscription section (R3-05 / R3-06 fail-closed: hide links on pending or auth anomaly)
+      local list_sub_en='no'
+      _agsbx_kv_get_into EXP_LIST_DEPLOY 'sub_enabled' list_sub_en || list_sub_en='no'
+      if [ "$list_sub_en" = 'yes' ] || { [ -f "${AGSBX_FILE_SUB_CONFIG:-}" ] && [ ! -L "${AGSBX_FILE_SUB_CONFIG:-}" ]; }; then
+        local sub_t_ok='no'
+        if declare -F agsbx_sub_is_pending >/dev/null 2>&1 && agsbx_sub_is_pending "${AGSBX_DIR_SUB:-}"; then
+          sub_t_ok='no'
+        elif declare -F agsbx_sub_verify_live_consistent >/dev/null 2>&1 \
+          && agsbx_sub_verify_live_consistent "${AGSBX_DIR_SUB:-}" "${AGSBX_DIR_SECRETS:-}" "${AGSBX_WEBSBX_DIR:-}" 'yes' 2>/dev/null \
+          && agsbx_kv_load "${AGSBX_FILE_SUB_CONFIG}" EXP_LIST_SUB 'sub_config' 1 2>/dev/null; then
+          sub_t_ok='yes'
+        fi
+        if [ "$sub_t_ok" != 'yes' ]; then
+          agsbx_log_warn "subscription state is pending or auth-inconsistent; hiding subscription links (R3-05/R3-06)"
         else
-          printf '[sub-jhsub] %s/%s/jhsub.txt (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
-          if [ "$s_has_clmi" = 'yes' ]; then
-            printf '[sub-clash] %s/%s/clmi.yaml (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
+          local s_tok='' s_auth='' s_fmt='' s_port='' s_sni='' s_has_clmi='no' s_host='' s_base='' s_tok_disp='' s_pass=''
+          _agsbx_kv_get_into EXP_LIST_SUB 'token' s_tok || s_tok=''
+          _agsbx_kv_get_into EXP_LIST_SUB 'auth_mode' s_auth || s_auth='yes'
+          _agsbx_kv_get_into EXP_LIST_SUB 'format' s_fmt || s_fmt='aes-v1'
+          _agsbx_kv_get_into EXP_LIST_SUB 'public_port' s_port || s_port='0'
+          _agsbx_kv_get_into EXP_LIST_SUB 'sni' s_sni || s_sni=''
+          _agsbx_kv_get_into EXP_LIST_SUB 'has_clmi' s_has_clmi || s_has_clmi='no'
+          s_host="${s_sni:-$host_addr}"
+          s_tok_disp="$s_tok"
+          [ "$redact" != 'yes' ] || s_tok_disp='<redacted>'
+          s_base="https://${s_host}:${s_port}"
+          if [ "$s_auth" = 'yes' ]; then
+            printf '[sub-jhsub] %s/cgi-bin/sub/%s/jhsub.txt (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
+            if [ "$s_has_clmi" = 'yes' ]; then
+              printf '[sub-clash] %s/cgi-bin/sub/%s/clmi.yaml (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
+            fi
+            printf '[sub-web] %s/index.html#%s/jhsub.txt\n' "$s_base" "$s_tok_disp"
+            if [ "$redact" = 'yes' ]; then
+              printf '[sub-pass] <redacted>\n'
+            elif declare -F _agsbx_sub_read_secret_pass_file >/dev/null 2>&1 \
+              && s_pass=$(_agsbx_sub_read_secret_pass_file "${AGSBX_FILE_SECRET_SUB_PASS:-}" 2>/dev/null); then
+              printf '[sub-pass] %s\n' "$s_pass"
+              unset s_pass
+            fi
+          else
+            printf '[sub-jhsub] %s/%s/jhsub.txt (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
+            if [ "$s_has_clmi" = 'yes' ]; then
+              printf '[sub-clash] %s/%s/clmi.yaml (%s)\n' "$s_base" "$s_tok_disp" "$s_fmt"
+            fi
+            printf '[sub-web] %s/index.html#%s/jhsub.txt\n' "$s_base" "$s_tok_disp"
           fi
-          printf '[sub-web] %s/index.html#%s/jhsub.txt\n' "$s_base" "$s_tok_disp"
         fi
       fi
     fi

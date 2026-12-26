@@ -137,6 +137,49 @@ agsbx_diag_pqc_probe_local_tls13() {
   return 0
 }
 
+# Emit one core PQC status line (human-readable colored CJK kv_row on TTY; exact canonical line on non-TTY)
+_agsbx_diag_pqc_emit_core() {
+  local core="${1:-}" tier="${2:-unknown}" detail="${3:-}"
+  if ! agsbx_ui_is_human; then
+    printf '  PQC [%s]: %s (%s)\n' "$core" "$tier" "$detail"
+    return 0
+  fi
+
+  local label="$core" badge="$tier" c_b='' c_d='' c_0=''
+  case "$core" in
+    xray)    label='Xray：' ;;
+    singbox) label='Sing-box：' ;;
+    caddy)   label='Caddy：' ;;
+    *)       label="${core}：" ;;
+  esac
+  if agsbx_tty_supports_color 1; then
+    c_d=$'\033[2m'; c_0=$'\033[0m'
+    case "$tier" in
+      verified-live)            c_b=$'\033[1;32m'; badge='實測生效' ;;
+      'configured (unprobed)')  c_b=$'\033[32m';   badge='已配置（未探測）' ;;
+      'inferred (unprobed)')    c_b=$'\033[36m';   badge='推斷支援（未探測）' ;;
+      partial)                  c_b=$'\033[33m';   badge='部分支援' ;;
+      classical-fallback)       c_b=$'\033[31m';   badge='回落傳統演算法' ;;
+      misconfigured)            c_b=$'\033[1;31m'; badge='配置異常' ;;
+      stopped)                  c_b=$'\033[2m';    badge='已停止' ;;
+      unready)                  c_b=$'\033[33m';   badge='未就緒' ;;
+      *)                        c_b=$'\033[2m';    badge="$tier" ;;
+    esac
+  else
+    case "$tier" in
+      verified-live)            badge='實測生效' ;;
+      'configured (unprobed)')  badge='已配置（未探測）' ;;
+      'inferred (unprobed)')    badge='推斷支援（未探測）' ;;
+      partial)                  badge='部分支援' ;;
+      classical-fallback)       badge='回落傳統演算法' ;;
+      misconfigured)            badge='配置異常' ;;
+      stopped)                  badge='已停止' ;;
+      unready)                  badge='未就緒' ;;
+    esac
+  fi
+  agsbx_ui_kv_row "$label" "${c_b}${badge}${c_0}  ${c_d}(${detail})${c_0}" 14
+}
+
 # Check Xray PQC posture (VLESS ENC mlkem768x25519plus + TLS/Go 1.24+ + loopback handshake)
 agsbx_diag_pqc_check_xray() {
   local xr_bin="${AGSBX_DIR_BIN:-}/xray"
@@ -149,7 +192,7 @@ agsbx_diag_pqc_check_xray() {
 
   [ -f "$xr_cfg" ] && [ ! -L "$xr_cfg" ] && [ -s "$xr_cfg" ] || return 0
   if [ ! -x "$xr_bin" ] || [ -L "$xr_bin" ]; then
-    printf '  PQC [xray]: unready (executable binary missing)\n'
+    _agsbx_diag_pqc_emit_core 'xray' 'unready' 'executable binary missing'
     return 0
   fi
 
@@ -239,11 +282,11 @@ EOF_XR_SCAN
   [ "$gd_blk" = 'yes' ] && reason="${reason:+${reason}; }process has GODEBUG=tlsmlkem=0"
 
   if [ "$p_st" = 'classical_fallback' ]; then
-    printf '  PQC [xray]: classical-fallback (TLS 1.3 handshake negotiated %s; %s)\n' "${p_grp:-classical}" "${reason:-$ver_info}"
+    _agsbx_diag_pqc_emit_core 'xray' 'classical-fallback' "TLS 1.3 handshake negotiated ${p_grp:-classical}; ${reason:-$ver_info}"
   elif [ -n "$reason" ]; then
-    printf '  PQC [xray]: misconfigured (%s; %s)\n' "$reason" "$ver_info"
+    _agsbx_diag_pqc_emit_core 'xray' 'misconfigured' "${reason}; ${ver_info}"
   elif [ "$xr_run" != 'yes' ]; then
-    printf '  PQC [xray]: stopped (%s%s)\n' "$ver_info" "$([ "$has_vless_enc" = 'yes' ] && printf '; VLESS ENC mlkem768x25519plus configured')"
+    _agsbx_diag_pqc_emit_core 'xray' 'stopped' "${ver_info}$([ "$has_vless_enc" = 'yes' ] && printf '; VLESS ENC mlkem768x25519plus configured')"
   else
     [ "$has_vless_enc" = 'yes' ] && detail='VLESS ENC mlkem768x25519plus'
     if [ "$p_st" = 'pqc_ok' ]; then
@@ -259,15 +302,15 @@ EOF_XR_SCAN
       detail="${detail})"
     fi
     if [ "$has_legacy_vlpt" = 'yes' ]; then
-      printf '  PQC [xray]: partial (%s; legacy vlpt decryption=none; %s)\n' "$detail" "$ver_info"
+      _agsbx_diag_pqc_emit_core 'xray' 'partial' "${detail}; legacy vlpt decryption=none; ${ver_info}"
     elif [ "$p_st" = 'pqc_ok' ]; then
-      printf '  PQC [xray]: verified-live (%s; %s)\n' "$detail" "$ver_info"
+      _agsbx_diag_pqc_emit_core 'xray' 'verified-live' "${detail}; ${ver_info}"
     elif [ "$has_vless_enc" = 'yes' ]; then
-      printf '  PQC [xray]: configured (unprobed) (%s; %s)\n' "$detail" "$ver_info"
+      _agsbx_diag_pqc_emit_core 'xray' 'configured (unprobed)' "${detail}; ${ver_info}"
     elif [ "$go_ok" = 'yes' ]; then
-      printf '  PQC [xray]: inferred (unprobed) (%s; %s)\n' "$detail" "$ver_info"
+      _agsbx_diag_pqc_emit_core 'xray' 'inferred (unprobed)' "${detail}; ${ver_info}"
     else
-      printf '  PQC [xray]: unknown (%s)\n' "$ver_info"
+      _agsbx_diag_pqc_emit_core 'xray' 'unknown' "${ver_info}"
     fi
   fi
   return 0
@@ -285,7 +328,7 @@ agsbx_diag_pqc_check_singbox() {
 
   [ -f "$sb_cfg" ] && [ ! -L "$sb_cfg" ] && [ -s "$sb_cfg" ] || return 0
   if [ ! -x "$sb_bin" ] || [ -L "$sb_bin" ]; then
-    printf '  PQC [singbox]: unready (executable binary missing)\n'
+    _agsbx_diag_pqc_emit_core 'singbox' 'unready' 'executable binary missing'
     return 0
   fi
 
@@ -379,13 +422,13 @@ EOF_SB_SCAN
   [ "$has_arpt" = 'yes' ] && extra="${extra:+${extra}; }Any-Reality limited by upstream REALITY"
 
   if [ "$p_st" = 'classical_fallback' ]; then
-    printf '  PQC [singbox]: classical-fallback (TLS 1.3 handshake negotiated %s; %s)\n' "${p_grp:-classical}" "${reason:-$ver_info}"
+    _agsbx_diag_pqc_emit_core 'singbox' 'classical-fallback' "TLS 1.3 handshake negotiated ${p_grp:-classical}; ${reason:-$ver_info}"
   elif [ -n "$reason" ]; then
-    printf '  PQC [singbox]: misconfigured (%s; %s)\n' "$reason" "$ver_info"
+    _agsbx_diag_pqc_emit_core 'singbox' 'misconfigured' "${reason}; ${ver_info}"
   elif [ "$sb_run" != 'yes' ]; then
-    printf '  PQC [singbox]: stopped (%s%s)\n' "$ver_info" "${extra:+; ${extra}}"
+    _agsbx_diag_pqc_emit_core 'singbox' 'stopped' "${ver_info}${extra:+; ${extra}}"
   elif [ "$p_st" = 'pqc_ok' ]; then
-    printf '  PQC [singbox]: verified-live (local TLS 1.3 verified: %s%s; %s)\n' "$p_grp" "${extra:+; ${extra}}" "$ver_info"
+    _agsbx_diag_pqc_emit_core 'singbox' 'verified-live' "local TLS 1.3 verified: ${p_grp}${extra:+; ${extra}}; ${ver_info}"
   elif [ "$has_std_tls" = 'yes' ] && [ "$go_ok" = 'yes' ]; then
     [ "$gd_secp" = 'yes' ] && go_desc='X25519MLKEM768'
     detail="TLS inferred ${go_desc} (unprobed"
@@ -395,11 +438,11 @@ EOF_SB_SCAN
       detail="${detail}: loopback probe unreachable"
     fi
     detail="${detail})"
-    printf '  PQC [singbox]: inferred (unprobed) (%s%s; %s)\n' "$detail" "${extra:+; ${extra}}" "$ver_info"
+    _agsbx_diag_pqc_emit_core 'singbox' 'inferred (unprobed)' "${detail}${extra:+; ${extra}}; ${ver_info}"
   elif [ "$has_ss256" = 'yes' ]; then
-    printf '  PQC [singbox]: configured (unprobed) (%s; %s)\n' "$extra" "$ver_info"
+    _agsbx_diag_pqc_emit_core 'singbox' 'configured (unprobed)' "${extra}; ${ver_info}"
   else
-    printf '  PQC [singbox]: unknown (%s%s)\n' "$ver_info" "${extra:+; ${extra}}"
+    _agsbx_diag_pqc_emit_core 'singbox' 'unknown' "${ver_info}${extra:+; ${extra}}"
   fi
   return 0
 }
@@ -415,7 +458,7 @@ agsbx_diag_pqc_check_caddy() {
 
   [ -f "$cd_cfg" ] && [ ! -L "$cd_cfg" ] && [ -s "$cd_cfg" ] || return 0
   if [ ! -x "$cd_bin" ] || [ -L "$cd_bin" ]; then
-    printf '  PQC [caddy]: unready (executable binary missing)\n'
+    _agsbx_diag_pqc_emit_core 'caddy' 'unready' 'executable binary missing'
     return 0
   fi
 
@@ -474,19 +517,19 @@ EOF_CD_SCAN
   [ "$gd_blk" = 'yes' ] && reason="${reason:+${reason}; }process has GODEBUG=tlsmlkem=0"
 
   if [ "$p_st" = 'classical_fallback' ]; then
-    printf '  PQC [caddy]: classical-fallback (TLS 1.3 handshake negotiated %s; %s)\n' "${p_grp:-classical}" "${reason:-$ver_info}"
+    _agsbx_diag_pqc_emit_core 'caddy' 'classical-fallback' "TLS 1.3 handshake negotiated ${p_grp:-classical}; ${reason:-$ver_info}"
   elif [ -n "$reason" ]; then
-    printf '  PQC [caddy]: misconfigured (%s; %s)\n' "$reason" "$ver_info"
+    _agsbx_diag_pqc_emit_core 'caddy' 'misconfigured' "${reason}; ${ver_info}"
   elif [ "$cd_run" != 'yes' ]; then
-    printf '  PQC [caddy]: stopped (%s)\n' "$ver_info"
+    _agsbx_diag_pqc_emit_core 'caddy' 'stopped' "${ver_info}"
   elif [ "$p_st" = 'pqc_ok' ]; then
-    printf '  PQC [caddy]: verified-live (local TLS 1.3 verified: %s; %s)\n' "$p_grp" "$ver_info"
+    _agsbx_diag_pqc_emit_core 'caddy' 'verified-live' "local TLS 1.3 verified: ${p_grp}; ${ver_info}"
   elif [ "$explicit_mlkem" = 'yes' ]; then
-    printf '  PQC [caddy]: configured (unprobed) (Caddyfile includes ML-KEM; OpenSSL %s lacks ML-KEM or probe skipped; %s)\n' "${p_ossl:-unknown}" "$ver_info"
+    _agsbx_diag_pqc_emit_core 'caddy' 'configured (unprobed)' "Caddyfile includes ML-KEM; OpenSSL ${p_ossl:-unknown} lacks ML-KEM or probe skipped; ${ver_info}"
   elif [ "$go_ok" = 'yes' ]; then
-    printf '  PQC [caddy]: inferred (unprobed) (default %s; %s)\n' "$go_desc" "$ver_info"
+    _agsbx_diag_pqc_emit_core 'caddy' 'inferred (unprobed)' "default ${go_desc}; ${ver_info}"
   else
-    printf '  PQC [caddy]: unknown (%s)\n' "$ver_info"
+    _agsbx_diag_pqc_emit_core 'caddy' 'unknown' "${ver_info}"
   fi
   return 0
 }
@@ -496,16 +539,38 @@ agsbx_diag_pqc_check_openssl_ssh() {
   local ossl_ver='' ossl_groups='' sshd_bin='' ssh_bin='' sshd_ver='' ssh_ver=''
   local sshd_kex='' ssh_kex='' kex_src='' kex_tier='' kex_scope='' g=''
 
-  printf 'Crypto & SSH PQC (local, read-only):\n'
+  local human=0 c_g='' c_y='' c_d='' c_c='' c_0=''
+  agsbx_ui_is_human && human=1
+  if [ "$human" -eq 1 ] && agsbx_tty_supports_color 1; then
+    c_g=$'\033[32m'; c_y=$'\033[33m'; c_d=$'\033[2m'; c_c=$'\033[36m'; c_0=$'\033[0m'
+  fi
+
+  if [ "$human" -eq 1 ]; then
+    agsbx_ui_subsection '系統加密與 OpenSSH 後量子能力（本機唯讀）'
+  else
+    printf 'Crypto & SSH PQC (local, read-only):\n'
+  fi
   if command -v openssl >/dev/null 2>&1; then
     ossl_ver=$(openssl version 2>/dev/null | head -n 1)
     if ossl_groups=$(agsbx_diag_pqc_openssl_mlkem_groups); then
-      printf '  OpenSSL: %s | ML-KEM TLS groups: supported (%s)\n' "${ossl_ver:-installed}" "$ossl_groups"
+      if [ "$human" -eq 1 ]; then
+        agsbx_ui_kv_row 'OpenSSL：' "${ossl_ver:-installed}  ${c_g}支援 ML-KEM (${ossl_groups})${c_0}" 14
+      else
+        printf '  OpenSSL: %s | ML-KEM TLS groups: supported (%s)\n' "${ossl_ver:-installed}" "$ossl_groups"
+      fi
     else
-      printf '  OpenSSL: %s | ML-KEM TLS groups: not supported (requires OpenSSL >= 3.5; does not affect Go cores)\n' "${ossl_ver:-installed}"
+      if [ "$human" -eq 1 ]; then
+        agsbx_ui_kv_row 'OpenSSL：' "${ossl_ver:-installed}  ${c_d}不含 ML-KEM（需 >= 3.5；不影響 Go 核心）${c_0}" 14
+      else
+        printf '  OpenSSL: %s | ML-KEM TLS groups: not supported (requires OpenSSL >= 3.5; does not affect Go cores)\n' "${ossl_ver:-installed}"
+      fi
     fi
   else
-    printf '  OpenSSL: not installed\n'
+    if [ "$human" -eq 1 ]; then
+      agsbx_ui_kv_row 'OpenSSL：' "${c_y}未安裝${c_0}" 14
+    else
+      printf '  OpenSSL: not installed\n'
+    fi
   fi
 
   sshd_bin=$(command -v sshd 2>/dev/null || true)
@@ -538,21 +603,45 @@ agsbx_diag_pqc_check_openssl_ssh() {
   fi
 
   if [ -z "$sshd_bin" ] && [ -z "$ssh_bin" ]; then
-    printf '  OpenSSH: not installed\n'
+    if [ "$human" -eq 1 ]; then
+      agsbx_ui_kv_row 'OpenSSH：' "${c_d}未安裝${c_0}" 14
+    else
+      printf '  OpenSSH: not installed\n'
+    fi
   elif [ -z "$kex_src" ]; then
-    printf '  OpenSSH: sshd=%s ssh=%s | PQC KEX: unknown\n' "${sshd_ver:-absent}" "${ssh_ver:-absent}"
+    if [ "$human" -eq 1 ]; then
+      agsbx_ui_kv_row 'OpenSSH：' "sshd=${sshd_ver:-無} ssh=${ssh_ver:-無}  ${c_d}PQC KEX 未知${c_0}" 14
+    else
+      printf '  OpenSSH: sshd=%s ssh=%s | PQC KEX: unknown\n' "${sshd_ver:-absent}" "${ssh_ver:-absent}"
+    fi
   elif printf '%s' "$kex_src" | grep -q 'mlkem768x25519-sha256'; then
-    printf '  OpenSSH: sshd=%s ssh=%s | PQC KEX: %s (mlkem768x25519-sha256 via %s; no live SSH handshake)\n' \
-      "${sshd_ver:-absent}" "${ssh_ver:-absent}" "$kex_tier" "$kex_scope"
+    if [ "$human" -eq 1 ]; then
+      agsbx_ui_kv_row 'OpenSSH：' "${c_g}支援 mlkem768x25519-sha256${c_0}  ${c_d}(${sshd_ver:-absent} · ${kex_tier} · ${kex_scope})${c_0}" 14
+    else
+      printf '  OpenSSH: sshd=%s ssh=%s | PQC KEX: %s (mlkem768x25519-sha256 via %s; no live SSH handshake)\n' \
+        "${sshd_ver:-absent}" "${ssh_ver:-absent}" "$kex_tier" "$kex_scope"
+    fi
   elif printf '%s' "$kex_src" | grep -q 'sntrup761x25519-sha512'; then
-    printf '  OpenSSH: sshd=%s ssh=%s | PQC KEX: %s (sntrup761x25519-sha512 via %s; upgrade >= 10.0 for ML-KEM)\n' \
-      "${sshd_ver:-absent}" "${ssh_ver:-absent}" "$kex_tier" "$kex_scope"
+    if [ "$human" -eq 1 ]; then
+      agsbx_ui_kv_row 'OpenSSH：' "${c_c}支援 sntrup761x25519-sha512${c_0}  ${c_d}(${sshd_ver:-absent} · 升級 >= 10.0 可得 ML-KEM)${c_0}" 14
+    else
+      printf '  OpenSSH: sshd=%s ssh=%s | PQC KEX: %s (sntrup761x25519-sha512 via %s; upgrade >= 10.0 for ML-KEM)\n' \
+        "${sshd_ver:-absent}" "${ssh_ver:-absent}" "$kex_tier" "$kex_scope"
+    fi
   elif [ -n "$sshd_kex" ] && printf '%s' "$ssh_kex" | grep -qE 'mlkem768x25519-sha256|sntrup761x25519-sha512'; then
-    printf '  OpenSSH: sshd=%s ssh=%s | PQC KEX: disabled (supported by binary but excluded from sshd KexAlgorithms)\n' \
-      "${sshd_ver:-absent}" "${ssh_ver:-absent}"
+    if [ "$human" -eq 1 ]; then
+      agsbx_ui_kv_row 'OpenSSH：' "${c_y}已停用${c_0}  ${c_d}(二進位支援但 sshd KexAlgorithms 已排除)${c_0}" 14
+    else
+      printf '  OpenSSH: sshd=%s ssh=%s | PQC KEX: disabled (supported by binary but excluded from sshd KexAlgorithms)\n' \
+        "${sshd_ver:-absent}" "${ssh_ver:-absent}"
+    fi
   else
-    printf '  OpenSSH: sshd=%s ssh=%s | PQC KEX: unsupported (classical KEX only)\n' \
-      "${sshd_ver:-absent}" "${ssh_ver:-absent}"
+    if [ "$human" -eq 1 ]; then
+      agsbx_ui_kv_row 'OpenSSH：' "${c_d}僅傳統 KEX${c_0}  ${c_d}(sshd=${sshd_ver:-無} ssh=${ssh_ver:-無})${c_0}" 14
+    else
+      printf '  OpenSSH: sshd=%s ssh=%s | PQC KEX: unsupported (classical KEX only)\n' \
+        "${sshd_ver:-absent}" "${ssh_ver:-absent}"
+    fi
   fi
   return 0
 }
@@ -569,7 +658,11 @@ agsbx_diag_pqc_report_cores() {
   done
   [ "$any" = 'yes' ] || return 0
 
-  printf 'Post-Quantum Cryptography (PQC):\n'
+  if agsbx_ui_is_human; then
+    agsbx_ui_subsection '後量子加密 (PQC) 狀態'
+  else
+    printf 'Post-Quantum Cryptography (PQC):\n'
+  fi
   agsbx_diag_pqc_check_xray || true
   agsbx_diag_pqc_check_singbox || true
   agsbx_diag_pqc_check_caddy || true

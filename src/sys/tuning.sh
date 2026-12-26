@@ -709,13 +709,31 @@ agsbx_sys_tuning_status() {
   mem_mb="${prof#* }"
   mem_mb="${mem_mb%% *}"
 
-  printf 'System Tuning Status (scope=%s, state_file=%s)\n' \
-    "$scope" "$([ "$st_rc" -eq 0 ] && printf 'present' || printf 'absent')"
-  printf 'RAM Profile: tier=%s mem_mb=%s  |  net_managed=%s  |  journald_managed=%s\n' \
-    "$tier" "$mem_mb" "$net_m" "$jrn_m"
+  local human=0 c_c='' c_g='' c_y='' c_d='' c_0=''
+  agsbx_ui_is_human && human=1
+  if [ "$human" -eq 1 ] && agsbx_tty_supports_color 1; then
+    c_c=$'\033[36m'; c_g=$'\033[32m'; c_y=$'\033[33m'; c_d=$'\033[2m'; c_0=$'\033[0m'
+  fi
+
+  if [ "$human" -eq 1 ]; then
+    agsbx_ui_section 'AirGoSBX 系統調優狀態' "scope=${scope}"
+    agsbx_ui_kv_row '記憶體檔位：' "${tier} (${mem_mb} MiB)" 14 '36'
+    agsbx_ui_kv_row '調優狀態：' "網路 sysctl：$([ "$net_m" = 'yes' ] && printf '%s受管%s' "$c_g" "$c_0" || printf '%s未套用%s' "$c_d" "$c_0")  ·  journald：$([ "$jrn_m" = 'yes' ] && printf '%s受管%s' "$c_g" "$c_0" || printf '%s未套用%s' "$c_d" "$c_0")" 14
+  else
+    printf 'System Tuning Status (scope=%s, state_file=%s)\n' \
+      "$scope" "$([ "$st_rc" -eq 0 ] && printf 'present' || printf 'absent')"
+    printf 'RAM Profile: tier=%s mem_mb=%s  |  net_managed=%s  |  journald_managed=%s\n' \
+      "$tier" "$mem_mb" "$net_m" "$jrn_m"
+  fi
 
   if [ "$scope" = 'net' ] || [ "$scope" = 'all' ]; then
-    printf '\n[Net sysctl — 19 keys]\n'
+    if [ "$human" -eq 1 ]; then
+      agsbx_ui_subsection '網路 sysctl 參數（19 鍵）'
+      printf '  %s%-34s %-18s %-18s %s%s\n' "$c_c" '參數鍵' '目前值' '上次套用值' '狀態' "$c_0"
+      printf '  %s%-34s %-18s %-18s %s%s\n' "$c_d" '----------------------------------' '------------------' '------------------' '------------' "$c_0"
+    else
+      printf '\n[Net sysctl — 19 keys]\n'
+    fi
     for k in $AGSBX_TUNING_SYSCTL_KEYS; do
       cur_v=$(_agsbx_tune_sysctl_read "$k" 2>/dev/null) || cur_v='unavailable'
       _agsbx_kv_get_or_into TUNE_STAT_ST "orig.${k}" '-' orig_v
@@ -727,8 +745,18 @@ agsbx_sys_tuning_status() {
       else
         st_label='admin_modified'
       fi
-      printf '  %-34s live=%-20s applied=%-20s orig=%-20s [%s]\n' \
-        "$k" "$cur_v" "$app_v" "$orig_v" "$st_label"
+      if [ "$human" -eq 1 ]; then
+        local st_disp=''
+        case "$st_label" in
+          applied_untouched) st_disp="${c_g}已套用${c_0}" ;;
+          admin_modified)    st_disp="${c_y}管理員已修改${c_0}" ;;
+          *)                 st_disp="${c_d}未管理${c_0}" ;;
+        esac
+        printf '  %-34s %-18s %-18s %s\n' "$k" "$cur_v" "$app_v" "$st_disp"
+      else
+        printf '  %-34s live=%-20s applied=%-20s orig=%-20s [%s]\n' \
+          "$k" "$cur_v" "$app_v" "$orig_v" "$st_label"
+      fi
     done
   fi
 
@@ -742,11 +770,17 @@ agsbx_sys_tuning_status() {
     local app_use='-' app_ret='-'
     _agsbx_kv_get_or_into TUNE_STAT_ST 'applied.journald.system_max_use' '-' app_use
     _agsbx_kv_get_or_into TUNE_STAT_ST 'applied.journald.max_retention_sec' '-' app_ret
-    printf '\n[Journald — 2 keys]\n'
-    printf '  SystemMaxUse     managed_live=%-8s applied=%-8s external_override=%s\n' \
-      "$live_use" "$app_use" "$ext_use"
-    printf '  MaxRetentionSec  managed_live=%-8s applied=%-8s external_override=%s\n' \
-      "$live_ret" "$app_ret" "$ext_ret"
+    if [ "$human" -eq 1 ]; then
+      agsbx_ui_subsection 'systemd-journald 日誌上限（2 鍵）'
+      agsbx_ui_kv_row 'SystemMaxUse：'    "目前 ${live_use}  ·  套用 ${app_use}  ·  外部配置 $([ "$ext_use" = 'yes' ] && printf '%s有（保留）%s' "$c_y" "$c_0" || printf '%s無%s' "$c_d" "$c_0")" 18
+      agsbx_ui_kv_row 'MaxRetentionSec：' "目前 ${live_ret}  ·  套用 ${app_ret}  ·  外部配置 $([ "$ext_ret" = 'yes' ] && printf '%s有（保留）%s' "$c_y" "$c_0" || printf '%s無%s' "$c_d" "$c_0")" 18
+    else
+      printf '\n[Journald — 2 keys]\n'
+      printf '  SystemMaxUse     managed_live=%-8s applied=%-8s external_override=%s\n' \
+        "$live_use" "$app_use" "$ext_use"
+      printf '  MaxRetentionSec  managed_live=%-8s applied=%-8s external_override=%s\n' \
+        "$live_ret" "$app_ret" "$ext_ret"
+    fi
   fi
   return 0
 }
@@ -783,13 +817,33 @@ agsbx_sys_tuning_preview() {
     esac
   fi
 
-  printf 'System Tuning Preview (scope=%s, read-only)\n' "$scope"
-  printf 'RAM Profile: tier=%s mem_mb=%s  |  bbr_loaded=%s\n' "$tier" "$mem_mb" "$bbr_avail"
+  local human=0 c_c='' c_g='' c_y='' c_d='' c_0=''
+  agsbx_ui_is_human && human=1
+  if [ "$human" -eq 1 ] && agsbx_tty_supports_color 1; then
+    c_c=$'\033[36m'; c_g=$'\033[32m'; c_y=$'\033[33m'; c_d=$'\033[2m'; c_0=$'\033[0m'
+  fi
+
+  if [ "$human" -eq 1 ]; then
+    agsbx_ui_subsection "系統調優逐項預覽（唯讀 · scope=${scope}）"
+    agsbx_ui_kv_row '記憶體檔位：' "${tier} (${mem_mb} MiB)  ·  BBR 核心模組：$([ "$bbr_avail" = 'yes' ] && printf '%s可用%s' "$c_g" "$c_0" || printf '%s不可用%s' "$c_y" "$c_0")" 14
+  else
+    printf 'System Tuning Preview (scope=%s, read-only)\n' "$scope"
+    printf 'RAM Profile: tier=%s mem_mb=%s  |  bbr_loaded=%s\n' "$tier" "$mem_mb" "$bbr_avail"
+  fi
 
   if [ "$scope" = 'net' ] || [ "$scope" = 'all' ]; then
-    printf '\n[Net sysctl — 19 keys preview]\n'
+    if [ "$human" -eq 1 ]; then
+      printf '\n  %s%-34s %-18s %-18s %s%s\n' "$c_c" '網路 sysctl 鍵' '目前值' '目標值' '動作' "$c_0"
+      printf '  %s%-34s %-18s %-18s %s%s\n' "$c_d" '----------------------------------' '------------------' '------------------' '--------------' "$c_0"
+    else
+      printf '\n[Net sysctl — 19 keys preview]\n'
+    fi
     if ! command -v sysctl >/dev/null 2>&1; then
-      printf '  [SKIP] sysctl unavailable on this host (install procps manually; D-3)\n'
+      if [ "$human" -eq 1 ]; then
+        agsbx_ui_warn_line '主機未安裝 sysctl，已略過（請手動安裝 procps）。'
+      else
+        printf '  [SKIP] sysctl unavailable on this host (install procps manually; D-3)\n'
+      fi
     else
       for k in $AGSBX_TUNING_SYSCTL_KEYS; do
         cur_v=$(_agsbx_tune_sysctl_read "$k" 2>/dev/null) || cur_v=''
@@ -852,16 +906,37 @@ agsbx_sys_tuning_preview() {
             reason='unchanged'
           fi
         fi
-        printf '  %-34s cur=%-20s target=%-20s [%s]\n' "$k" "$cur_v" "$target_v" "$reason"
+        if [ "$human" -eq 1 ]; then
+          local r_disp=''
+          case "$reason" in
+            apply)                    r_disp="${c_g}將套用${c_0}" ;;
+            unchanged)                r_disp="${c_d}已達目標${c_0}" ;;
+            skip:already_higher)      r_disp="${c_d}原值更高（略過）${c_0}" ;;
+            skip:bbr_unavailable)     r_disp="${c_y}無 BBR（略過）${c_0}" ;;
+            skip:sysctl_unavailable)  r_disp="${c_y}不可讀（略過）${c_0}" ;;
+            *)                        r_disp="${c_d}${reason}${c_0}" ;;
+          esac
+          printf '  %-34s %-18s %-18s %s\n' "$k" "$cur_v" "$target_v" "$r_disp"
+        else
+          printf '  %-34s cur=%-20s target=%-20s [%s]\n' "$k" "$cur_v" "$target_v" "$reason"
+        fi
       done
     fi
   fi
 
   if [ "$scope" = 'journald' ] || [ "$scope" = 'all' ]; then
-    printf '\n[Journald — 2 keys preview]\n'
+    if [ "$human" -eq 1 ]; then
+      agsbx_ui_subsection 'systemd-journald 預覽（2 鍵）'
+    else
+      printf '\n[Journald — 2 keys preview]\n'
+    fi
     be=$(agsbx_svc_backend 2>/dev/null) || be='noinit'
     if [ "$be" != 'systemd' ]; then
-      printf '  [SKIP] init backend is %s (journald tuning applies to systemd only)\n' "$be"
+      if [ "$human" -eq 1 ]; then
+        agsbx_ui_note "目前服務管理為 ${be}，僅 systemd 環境套用 journald 上限。"
+      else
+        printf '  [SKIP] init backend is %s (journald tuning applies to systemd only)\n' "$be"
+      fi
     else
       jrn_f=$(_agsbx_tune_journald_file)
       ext_pair=$(_agsbx_tune_journald_external_check)
@@ -869,15 +944,20 @@ agsbx_sys_tuning_preview() {
       ext_ret="${ext_pair##* }"
       live_use=$(_agsbx_tune_journald_read_key "$jrn_f" 'SystemMaxUse' 2>/dev/null) || live_use='unset'
       live_ret=$(_agsbx_tune_journald_read_key "$jrn_f" 'MaxRetentionSec' 2>/dev/null) || live_ret='unset'
-      if [ "$ext_use" = 'yes' ]; then
-        printf '  SystemMaxUse     cur=%-8s target=%-8s [skip:external_override]\n' "$live_use" "$_AGSBX_TUNE_JRN_TARGET_USE"
+      if [ "$human" -eq 1 ]; then
+        agsbx_ui_kv_row 'SystemMaxUse：'    "目前 ${live_use} -> 目標 ${_AGSBX_TUNE_JRN_TARGET_USE}  $([ "$ext_use" = 'yes' ] && printf '%s[外部配置覆寫，保留]%s' "$c_y" "$c_0" || printf '%s[將套用]%s' "$c_g" "$c_0")" 18
+        agsbx_ui_kv_row 'MaxRetentionSec：' "目前 ${live_ret} -> 目標 ${_AGSBX_TUNE_JRN_TARGET_RET}  $([ "$ext_ret" = 'yes' ] && printf '%s[外部配置覆寫，保留]%s' "$c_y" "$c_0" || printf '%s[將套用]%s' "$c_g" "$c_0")" 18
       else
-        printf '  SystemMaxUse     cur=%-8s target=%-8s [apply]\n' "$live_use" "$_AGSBX_TUNE_JRN_TARGET_USE"
-      fi
-      if [ "$ext_ret" = 'yes' ]; then
-        printf '  MaxRetentionSec  cur=%-8s target=%-8s [skip:external_override]\n' "$live_ret" "$_AGSBX_TUNE_JRN_TARGET_RET"
-      else
-        printf '  MaxRetentionSec  cur=%-8s target=%-8s [apply]\n' "$live_ret" "$_AGSBX_TUNE_JRN_TARGET_RET"
+        if [ "$ext_use" = 'yes' ]; then
+          printf '  SystemMaxUse     cur=%-8s target=%-8s [skip:external_override]\n' "$live_use" "$_AGSBX_TUNE_JRN_TARGET_USE"
+        else
+          printf '  SystemMaxUse     cur=%-8s target=%-8s [apply]\n' "$live_use" "$_AGSBX_TUNE_JRN_TARGET_USE"
+        fi
+        if [ "$ext_ret" = 'yes' ]; then
+          printf '  MaxRetentionSec  cur=%-8s target=%-8s [skip:external_override]\n' "$live_ret" "$_AGSBX_TUNE_JRN_TARGET_RET"
+        else
+          printf '  MaxRetentionSec  cur=%-8s target=%-8s [apply]\n' "$live_ret" "$_AGSBX_TUNE_JRN_TARGET_RET"
+        fi
       fi
     fi
   fi

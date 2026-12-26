@@ -18,8 +18,75 @@ _B_LAUNCHER_DST="${AGSBX_LAUNCHER_PATH:-/usr/local/bin/agsbx}"
 _B_LOCK_FILE="${AGSBX_LOCK_FILE:-${_B_HOME}/.agsbx-operation.lock}"
 _B_STAGE=''
 
-_b_info() { printf '[INFO] %s\n' "$*"; }
-_b_err()  { printf '[ERR] %s\n' "$*" >&2; }
+_b_tty_color() {
+  local fd="${1:-1}"
+  [ -z "${NO_COLOR:-}" ] || return 1
+  [ "${TERM:-dumb}" != 'dumb' ] || return 1
+  case "$fd" in
+    1) [ -t 1 ] ;;
+    2) [ -t 2 ] ;;
+    *) return 1 ;;
+  esac
+}
+
+_b_info() {
+  if _b_tty_color 1; then
+    printf '  \033[36m·\033[0m %s\n' "$*"
+  else
+    printf '· %s\n' "$*"
+  fi
+}
+
+_b_ok() {
+  if _b_tty_color 1; then
+    printf '  \033[32m✓\033[0m %s\n' "$*"
+  else
+    printf '✓ %s\n' "$*"
+  fi
+}
+
+_b_err() {
+  if _b_tty_color 2; then
+    printf '  \033[31m✗\033[0m %s\n' "$*" >&2
+  else
+    printf '✗ %s\n' "$*" >&2
+  fi
+}
+
+_b_print_installed_banner() {
+  local ver="${1:-v2.0.0}"
+  local rel_id="${2:-}"
+  local c_g='' c_c='' c_y='' c_d='' c_b='' c_0=''
+  if _b_tty_color 1; then
+    c_g=$'\033[32m'
+    c_c=$'\033[36m'
+    c_y=$'\033[33m'
+    c_d=$'\033[2m'
+    c_b=$'\033[1m'
+    c_0=$'\033[0m'
+  fi
+
+  printf '\n'
+  printf '                %s     /\\_/\\ %s\n' "$c_y" "$c_0"
+  printf '                %s ~--( •.• )%s\n' "$c_y" "$c_0"
+  printf '%s%s%s\n' "$c_c" ' ______________________________________________________________' "$c_0"
+  printf '%s%s%s%s%s\n' "$c_g" '   ___   _         ____         ____   ____  __  __' "$c_c" '           /' "$c_0"
+  printf '%s%s%s%s%s\n' "$c_g" '  / _ \ (_) _ __  / ___|  ___  / ___| | __ ) \ \/ /' "$c_c" '          /    /' "$c_0"
+  printf '%s%s%s%s%s\n' "$c_g" ' | |_| || || '\''__|| |  _  / _ \ \___ \ |  _ \  \  / ' "$c_c" '    .----/----/--.' "$c_0"
+  printf '%s%s%s%s%s\n' "$c_g" ' | | | || || |   | |_| || (_) | ___) || |_) | /  \ ' "$c_c" '   (    /    /    \' "$c_0"
+  printf '%s%s%s%s%s\n' "$c_g" ' |_| |_||_||_|    \____| \___/ |____/ |____/ /_/\_\' "$c_c" '    \__/    /' "$c_0"
+  printf '\n'
+  _b_ok "${c_b}AirGoSBX ${ver}${c_0} 管理程式安裝完成（尚未部署代理服務）"
+  printf '%s----------------------------------------------------------------%s\n' "$c_d" "$c_0"
+  printf '  安裝目錄      %s/app\n' "$_B_ROOT"
+  printf '  啟動命令      %s\n' "$_B_LAUNCHER_DST"
+  [ -n "$rel_id" ] && printf '  發行版本      %s%s%s\n' "$c_c" "$rel_id" "$c_0"
+  printf '\n%s── 快速開始 ──%s\n' "$c_c" "$c_0"
+  printf '  %s%-24s%s %s\n' "$c_y" 'agsbx' "$c_0" '開啟互動式管理選單 (TUI)'
+  printf '  %s%-24s%s %s\n' "$c_y" 'vlpt=443 agsbx' "$c_0" '直接以環境變數部署（完全相容 v1 風格）'
+  printf '  %s%-24s%s %s\n' "$c_y" 'agsbx vars / cmds / help' "$c_0" '檢視變數、命令與完整速查表'
+  printf '\n'
+}
 
 _b_cleanup_stage() {
   if [ -n "$_B_STAGE" ] && [ -d "$_B_STAGE" ]; then
@@ -398,7 +465,7 @@ _b_main() {
       exit
     }
   ')
-  [ -n "$ver_line" ] || ver_line='v2.0.0 (261221)'
+  [ -n "$ver_line" ] || ver_line='v2.0.0 (261225.11)'
 
   # Acquire exclusive operation lock outside removable root before writing host files
   if [ -L "$_B_LOCK_FILE" ] || [ -d "$_B_LOCK_FILE" ]; then
@@ -501,8 +568,12 @@ _b_main() {
 
   # Entry separation (§5.3): without deploy vars or positional args, stop at app-only install
   if [ "$#" -eq 0 ] && ! _b_has_deploy_env; then
-    _b_info "Airgosbx ${ver_line} management program installed (${_B_ROOT}/app & ${_B_LAUNCHER_DST})."
-    _b_info "No proxy services deployed yet. Run 'agsbx' to open the interactive menu."
+    if [ -t 1 ] && [ "${TERM:-dumb}" != 'dumb' ]; then
+      _b_print_installed_banner "$ver_line" "$_B_RESOLVED_REL_ID"
+    else
+      _b_ok "Airgosbx ${ver_line} management program installed (${_B_ROOT}/app & ${_B_LAUNCHER_DST})."
+      _b_info "No proxy services deployed yet. Run 'agsbx' to open the interactive menu."
+    fi
     return 0
   fi
 

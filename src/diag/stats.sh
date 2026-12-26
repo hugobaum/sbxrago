@@ -81,6 +81,12 @@ agsbx_diag_stats_print() {
     [ "$want" = 'yes' ] && targets="${targets}${targets:+ }${comp}"
   done
 
+  local human=0 c_c='' c_g='' c_y='' c_r='' c_d='' c_0=''
+  agsbx_ui_is_human && human=1
+  if [ "$human" -eq 1 ] && agsbx_tty_supports_color 1; then
+    c_c=$'\033[36m'; c_g=$'\033[32m'; c_y=$'\033[33m'; c_r=$'\033[31m'; c_d=$'\033[2m'; c_0=$'\033[0m'
+  fi
+
   if [ -n "$targets" ]; then
     for comp in $targets; do
       insp_rc=0 active_st='unknown' pid='0'
@@ -203,37 +209,63 @@ agsbx_diag_stats_print() {
       fi
     fi
 
-    printf 'Core Runtime Stats (single /proc + ss snapshot):\n'
-    printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' 'Core' 'PID' 'CPU%' 'RSS' 'Uptime' 'TCPConn' 'State'
+    if [ "$human" -eq 1 ]; then
+      agsbx_ui_subsection '核心資源與連線監控'
+      printf '  %s%-12s %-8s %-7s %-11s %-9s %-8s %s%s\n' "$c_c" 'Core' 'PID' 'CPU%' 'Mem-RSS' 'Uptime' 'Conn' '狀態' "$c_0"
+      printf '  %s%-12s %-8s %-7s %-11s %-9s %-8s %s%s\n' "$c_d" '------------' '--------' '-------' '-----------' '---------' '--------' '--------------' "$c_0"
+    else
+      printf 'Core Runtime Stats (single /proc + ss snapshot):\n'
+      printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' 'Core' 'PID' 'CPU%' 'RSS' 'Uptime' 'TCPConn' 'State'
+    fi
     idx=0
     while [ "$idx" -lt "$cnt" ]; do
       comp="${st_key[$idx]}"
       pid="${st_pid[$idx]}"
       case "${st_state[$idx]}" in
         stopped)
-          printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' "$comp" '-' '-' '-' '-' '-' 'stopped'
+          if [ "$human" -eq 1 ]; then
+            printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s已停止%s\n' "$comp" '-' '-' '-' '-' '-' "$c_d" "$c_0"
+          else
+            printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' "$comp" '-' '-' '-' '-' '-' 'stopped'
+          fi
           idx=$(( idx + 1 ))
           continue
           ;;
         mita_idle)
-          printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' "$comp" "${pid:-0}" '-' '-' '-' '-' 'stopped (daemon active, proxy IDLE)'
+          if [ "$human" -eq 1 ]; then
+            printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s代理閒置 (daemon 在線)%s\n' "$comp" "${pid:-0}" '-' '-' '-' '-' "$c_y" "$c_0"
+          else
+            printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' "$comp" "${pid:-0}" '-' '-' '-' '-' 'stopped (daemon active, proxy IDLE)'
+          fi
           idx=$(( idx + 1 ))
           continue
           ;;
         mita_rpc_unknown)
-          printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' "$comp" "${pid:-0}" '-' '-' '-' '-' 'unknown (daemon active, RPC query failed; R3-23)'
+          if [ "$human" -eq 1 ]; then
+            printf '  %-12s %-8s %-7s %-11s %-9s %-8s %sRPC 未知 (查詢失敗 R3-23)%s\n' "$comp" "${pid:-0}" '-' '-' '-' '-' "$c_r" "$c_0"
+          else
+            printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' "$comp" "${pid:-0}" '-' '-' '-' '-' 'unknown (daemon active, RPC query failed; R3-23)'
+          fi
           idx=$(( idx + 1 ))
           continue
           ;;
       esac
 
       if [ "${st_s1[$idx]}" != 'yes' ]; then
-        printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' "$comp" "$pid" 'N/A' '-' '-' '-' 'exited'
+        if [ "$human" -eq 1 ]; then
+          printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s已退出%s\n' "$comp" "$pid" 'N/A' '-' '-' '-' "$c_y" "$c_0"
+        else
+          printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' "$comp" "$pid" 'N/A' '-' '-' '-' 'exited'
+        fi
         idx=$(( idx + 1 ))
         continue
       fi
       if [ "${st_s0[$idx]}" = 'yes' ] && [ "${st_st1[$idx]}" != "${st_st0[$idx]}" ]; then
-        printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' "$comp" "$pid" 'N/A' '-' '-' '-' 'pid-changed'
+        if [ "$human" -eq 1 ]; then
+          printf '  %-12s %-8s %-7s %-11s %-9s %-8s %sPID 變更%s\n' "$comp" "$pid" 'N/A' '-' '-' '-' "$c_y" "$c_0"
+        else
+          printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' "$comp" "$pid" 'N/A' '-' '-' '-' 'pid-changed'
+        fi
         idx=$(( idx + 1 ))
         continue
       fi
@@ -286,7 +318,11 @@ EOF_CONN_MAP
           conn_str='UDP'
         fi
       fi
-      printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' "$comp" "$pid" "$cpu_str" "$rss_str" "$up_str" "$conn_str" 'running'
+      if [ "$human" -eq 1 ]; then
+        printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s運行中%s\n' "$comp" "$pid" "$cpu_str" "$rss_str" "$up_str" "$conn_str" "$c_g" "$c_0"
+      else
+        printf '  %-12s %-8s %-7s %-11s %-9s %-8s %s\n' "$comp" "$pid" "$cpu_str" "$rss_str" "$up_str" "$conn_str" 'running'
+      fi
       idx=$(( idx + 1 ))
     done
   fi
@@ -306,30 +342,60 @@ EOF_CONN_MAP
       }
     ' "${proc_root}/meminfo" 2>/dev/null) || mem_str='unknown'
   fi
-  printf 'System Overview: load=[%s]  |  memory=[%s]\n' "$load_str" "$mem_str"
+  if [ "$human" -eq 1 ]; then
+    agsbx_ui_subsection '系統負載與網卡流量'
+    agsbx_ui_kv_row '系統負載：' "$load_str" 14
+    agsbx_ui_kv_row '記憶體：' "$mem_str" 14
+  else
+    printf 'System Overview: load=[%s]  |  memory=[%s]\n' "$load_str" "$mem_str"
+  fi
 
   # NIC cumulative RX/TX since boot (/proc/net/dev)
   if [ -r "${proc_root}/net/dev" ]; then
-    printf 'NIC Traffic (since boot):\n'
-    LC_ALL=C awk '
-      function h(b,  u,a,i,n) {
-        n = split("B KiB MiB GiB TiB", a, " ")
-        i = 1
-        while (b >= 1024 && i < n) { b /= 1024; i++ }
-        return sprintf((i == 1 ? "%.0f %s" : "%.2f %s"), b, a[i])
-      }
-      NR > 2 {
-        sub(/:/, " ")
-        ifc = $1
-        if (ifc == "lo" || ifc ~ /^(docker|veth|br-|virbr|tailscale|wg|tun|cni)/) next
-        printf "  %-12s RX=%-14s TX=%-14s\n", ifc, h($2 + 0), h($10 + 0)
-        trx += ($2 + 0); ttx += ($10 + 0); c++
-      }
-      END {
-        if (c > 1) printf "  %-12s RX=%-14s TX=%-14s\n", "Total", h(trx), h(ttx)
-        if (c == 0) print "  (no billable network interfaces found)"
-      }
-    ' "${proc_root}/net/dev" 2>/dev/null || true
+    if [ "$human" -eq 1 ]; then
+      printf '\n  %s%-12s %-18s %-18s%s\n' "$c_c" '網卡介面' '累計下載 (RX)' '累計上傳 (TX)' "$c_0"
+      printf '  %s%-12s %-18s %-18s%s\n' "$c_d" '------------' '--------------' '--------------' "$c_0"
+      AGSBX_C_G="$c_g" AGSBX_C_C="$c_c" AGSBX_C_0="$c_0" LC_ALL=C awk '
+        function h(b,  u,a,i,n) {
+          n = split("B KiB MiB GiB TiB", a, " ")
+          i = 1
+          while (b >= 1024 && i < n) { b /= 1024; i++ }
+          return sprintf((i == 1 ? "%.0f %s" : "%.2f %s"), b, a[i])
+        }
+        NR > 2 {
+          sub(/:/, " ")
+          ifc = $1
+          if (ifc == "lo" || ifc ~ /^(docker|veth|br-|virbr|tailscale|wg|tun|cni)/) next
+          printf "  %-12s %s%-14s%s   %s%-14s%s\n", ifc, ENVIRON["AGSBX_C_G"], h($2 + 0), ENVIRON["AGSBX_C_0"], ENVIRON["AGSBX_C_C"], h($10 + 0), ENVIRON["AGSBX_C_0"]
+          trx += ($2 + 0); ttx += ($10 + 0); c++
+        }
+        END {
+          if (c > 1) printf "  %-12s %s%-14s%s   %s%-14s%s\n", "Total", ENVIRON["AGSBX_C_G"], h(trx), ENVIRON["AGSBX_C_0"], ENVIRON["AGSBX_C_C"], h(ttx), ENVIRON["AGSBX_C_0"]
+          if (c == 0) print "  （未發現可計費實體網卡介面）"
+        }
+      ' "${proc_root}/net/dev" 2>/dev/null || true
+    else
+      printf 'NIC Traffic (since boot):\n'
+      LC_ALL=C awk '
+        function h(b,  u,a,i,n) {
+          n = split("B KiB MiB GiB TiB", a, " ")
+          i = 1
+          while (b >= 1024 && i < n) { b /= 1024; i++ }
+          return sprintf((i == 1 ? "%.0f %s" : "%.2f %s"), b, a[i])
+        }
+        NR > 2 {
+          sub(/:/, " ")
+          ifc = $1
+          if (ifc == "lo" || ifc ~ /^(docker|veth|br-|virbr|tailscale|wg|tun|cni)/) next
+          printf "  %-12s RX=%-14s TX=%-14s\n", ifc, h($2 + 0), h($10 + 0)
+          trx += ($2 + 0); ttx += ($10 + 0); c++
+        }
+        END {
+          if (c > 1) printf "  %-12s RX=%-14s TX=%-14s\n", "Total", h(trx), h(ttx)
+          if (c == 0) print "  (no billable network interfaces found)"
+        }
+      ' "${proc_root}/net/dev" 2>/dev/null || true
+    fi
   fi
 
   # Cloudflare active ESTABLISHED TCP snapshot (excludes UDP/QUIC/WARP)
@@ -355,8 +421,13 @@ ${cf_line:-0 0 0}
 EOF_CF_STAT
     cf_in_h=$(_agsbx_diag_stats_human_bytes "${cf_in:-0}") || cf_in_h='0 B'
     cf_out_h=$(_agsbx_diag_stats_human_bytes "${cf_out:-0}") || cf_out_h='0 B'
-    printf 'Cloudflare TCP Snapshot: active_conns=%s rx=%s tx=%s (active ESTABLISHED TCP only; excludes UDP/QUIC)\n' \
-      "${cf_conn:-0}" "$cf_in_h" "$cf_out_h"
+    if [ "$human" -eq 1 ]; then
+      printf '\n'
+      agsbx_ui_kv_row 'CF TCP 快照：' "${cf_conn:-0} 條活躍連線  ·  RX ${cf_in_h}  ·  TX ${cf_out_h}  ${c_d}(僅 ESTABLISHED TCP，不含 UDP/QUIC)${c_0}" 14
+    else
+      printf 'Cloudflare TCP Snapshot: active_conns=%s rx=%s tx=%s (active ESTABLISHED TCP only; excludes UDP/QUIC)\n' \
+        "${cf_conn:-0}" "$cf_in_h" "$cf_out_h"
+    fi
   fi
   return 0
 }

@@ -453,33 +453,61 @@ agsbx_engine_deploy_preview_text() {
   fi
 
   agsbx_port_plan_compute "$rport" || plan_rc=$?
-  printf '操作類型: %s  |  目標協議: %s  |  推導核心: %s\n' "$op" "${protos:-none}" "${cores:-none}"
+  if agsbx_ui_is_human; then
+    agsbx_ui_kv_row '操作類型：' "$op" 14 '1'
+    agsbx_ui_kv_row '目標協議：' "${protos:-無}" 14 '36'
+    agsbx_ui_kv_row '推導核心：' "${cores:-無}" 14 '32'
+  else
+    printf '操作類型: %s  |  目標協議: %s  |  推導核心: %s\n' "$op" "${protos:-none}" "${cores:-none}"
+  fi
 
   if [ "$plan_rc" -eq 0 ]; then
     for p in $protos; do
       next_p=$(agsbx_kv_get PLAN "port.${p}" 2>/dev/null) || next_p=''
       [ -n "$next_p" ] || [ "$p" != 'mieru' ] || next_p=$(agsbx_kv_get PLAN 'range.mieru' 2>/dev/null) || next_p=''
       prev_p=$(agsbx_kv_get PREV "prev.port.${p}" 2>/dev/null) || prev_p=''
-      if [ -z "$next_p" ]; then
-        printf '埠規劃 (%s): 無公網監聽\n' "$p"
-      elif [ "$op" = 'rep' ] && [ -n "$prev_p" ]; then
-        printf '埠規劃 (%s): %s -> %s\n' "$p" "$prev_p" "$next_p"
+      if agsbx_ui_is_human; then
+        if [ -z "$next_p" ]; then
+          agsbx_ui_kv_row "${p}：" '無公網監聽' 14 '2'
+        elif [ "$op" = 'rep' ] && [ -n "$prev_p" ]; then
+          agsbx_ui_kv_row "${p}：" "${prev_p} -> ${next_p}" 14 '33'
+        else
+          agsbx_ui_kv_row "${p}：" "$next_p" 14 '33'
+        fi
       else
-        printf '埠規劃 (%s): %s\n' "$p" "$next_p"
+        if [ -z "$next_p" ]; then
+          printf '埠規劃 (%s): 無公網監聽\n' "$p"
+        elif [ "$op" = 'rep' ] && [ -n "$prev_p" ]; then
+          printf '埠規劃 (%s): %s -> %s\n' "$p" "$prev_p" "$next_p"
+        else
+          printf '埠規劃 (%s): %s\n' "$p" "$next_p"
+        fi
       fi
     done
     if [ "$(agsbx_kv_get SPEC 'sub.enabled' 2>/dev/null)" = 'yes' ]; then
-      printf '埠規劃 (sub_proxy): %s  |  回源 (sub_backend): 127.0.0.1:%s\n' \
-        "$(agsbx_kv_get PLAN 'port.sub_proxy' 2>/dev/null || printf 'unset')" \
-        "$(agsbx_kv_get PLAN 'port.sub_backend' 2>/dev/null || printf 'unset')"
+      if agsbx_ui_is_human; then
+        agsbx_ui_kv_row 'sub_proxy：' "$(agsbx_kv_get PLAN 'port.sub_proxy' 2>/dev/null || printf 'unset')  (回源 127.0.0.1:$(agsbx_kv_get PLAN 'port.sub_backend' 2>/dev/null || printf 'unset'))" 14 '36'
+      else
+        printf '埠規劃 (sub_proxy): %s  |  回源 (sub_backend): 127.0.0.1:%s\n' \
+          "$(agsbx_kv_get PLAN 'port.sub_proxy' 2>/dev/null || printf 'unset')" \
+          "$(agsbx_kv_get PLAN 'port.sub_backend' 2>/dev/null || printf 'unset')"
+      fi
     fi
     return 0
   fi
 
-  printf '埠規劃衝突（尚未改動主機）：\n'
+  if agsbx_ui_is_human; then
+    agsbx_ui_err_line '埠規劃衝突（尚未改動主機）：'
+  else
+    printf '埠規劃衝突（尚未改動主機）：\n'
+  fi
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    printf '  - %s\n' "$line"
+    if agsbx_ui_is_human; then
+      agsbx_ui_warn_line "$line"
+    else
+      printf '  - %s\n' "$line"
+    fi
   done <<EOF_PREV_CONF
 $AGSBX_PLAN_CONFLICTS
 EOF_PREV_CONF
