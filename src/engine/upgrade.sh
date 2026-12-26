@@ -1154,7 +1154,8 @@ agsbx_engine_upgrade_core() {
     retry_interval="${AGSBX_HEALTH_RETRY_INTERVAL:-1}"
     [[ "$max_retries" =~ $re_pos ]] || max_retries=5
     [[ "$retry_interval" =~ $re_pos ]] || retry_interval=1
-    local _uc_wait_max=$(( max_retries * retry_interval ))
+    local _uc_wait_max=0
+    _uc_wait_max=$(( max_retries * retry_interval ))
     agsbx_ui_wait_start "正在驗證新版 ${core} v${cand_ver} 進程與監聽埠（通過後立即退出）" "$_uc_wait_max"
     retries=0
     while [ "$retries" -lt "$max_retries" ]; do
@@ -1441,7 +1442,8 @@ agsbx_engine_upgrade_mita() {
     retry_interval="${AGSBX_HEALTH_RETRY_INTERVAL:-1}"
     [[ "$max_retries" =~ $re_pos ]] || max_retries=5
     [[ "$retry_interval" =~ $re_pos ]] || retry_interval=1
-    local _um_wait_max=$(( max_retries * retry_interval ))
+    local _um_wait_max=0
+    _um_wait_max=$(( max_retries * retry_interval ))
     agsbx_ui_wait_start "正在驗證新版 Mita v${cand_ver} 監聽埠與 RPC 狀態（通過後立即退出）" "$_um_wait_max"
     retries=0
     while [ "$retries" -lt "$max_retries" ]; do

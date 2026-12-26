@@ -1099,7 +1099,8 @@ _agsbx_cert_apply_generation_tx() {
   retry_interval="${AGSBX_HEALTH_RETRY_INTERVAL:-1}"
   [[ "$max_retries" =~ $re_pos ]] || max_retries=5
   [[ "$retry_interval" =~ $re_pos ]] || retry_interval=1
-  local _c_wait_max=$(( max_retries * retry_interval ))
+  local _c_wait_max=0
+  _c_wait_max=$(( max_retries * retry_interval ))
   agsbx_ui_wait_start '正在驗證核心健康與實際呈現的 TLS 指紋（通過後立即退出）' "$_c_wait_max"
   retries=0
   while [ "$retries" -lt "$max_retries" ]; do

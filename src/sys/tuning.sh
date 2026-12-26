@@ -810,7 +810,6 @@ agsbx_sys_tuning_preview() {
 
   prof=$(_agsbx_tune_mem_profile)
   IFS=' ' read -r tier mem_mb tcp_max udp_max def_buf <<< "$prof"
-  agsbx_ui_step_note "正在套用網路 sysctl 參數調優（檔位: ${tier} / ${mem_mb} MiB）..."
 
   if command -v sysctl >/dev/null 2>&1; then
     avail_cc=$(_agsbx_tune_sysctl_read 'net.ipv4.tcp_available_congestion_control' 2>/dev/null) || avail_cc=''

@@ -2358,7 +2358,8 @@ EOF_DEPLOY_CONFLICTS
 
   [[ "$max_retries" =~ $re_pos ]] || max_retries=5
   [[ "$retry_interval" =~ $re_pos ]] || retry_interval=1
-  local _h_wait_max=$(( max_retries * retry_interval ))
+  local _h_wait_max=0
+  _h_wait_max=$(( max_retries * retry_interval ))
   agsbx_ui_wait_start '正在驗證多核心進程、監聽埠與 TLS 指紋（通過後立即退出）' "$_h_wait_max"
   retries=0
   while [ "$retries" -lt "$max_retries" ]; do
@@ -2465,7 +2466,8 @@ EOF_DEPLOY_CONFLICTS
     return "$rc"
   fi
 
-  local _deploy_elapsed=$(( ${SECONDS:-0} - _deploy_t0 ))
+  local _deploy_elapsed=0
+  _deploy_elapsed=$(( ${SECONDS:-0} - _deploy_t0 ))
   [ "$_deploy_elapsed" -ge 0 ] || _deploy_elapsed=0
   agsbx_ui_step_ok "部署交易已正式提交（耗時 ${_deploy_elapsed} 秒），正在輸出摘要與節點資訊"
   _AGSBX_DEPLOY_ELAPSED_SEC="$_deploy_elapsed" agsbx_summary_print_deploy_result "$showlinks_policy" "$op" || true
